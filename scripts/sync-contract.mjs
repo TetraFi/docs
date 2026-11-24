@@ -222,7 +222,7 @@ function errorCodesPage() {
   };
   const AREAS = [
     ['Requests, keys and access', 'Malformed requests, credentials, request signing, permissions, workspaces, idempotency, paging and batch reads.', [
-      'ACCESS', 'ACCOUNT_KEY', 'API_KEY_ID', 'API_KEY_UNAVAILABLE', 'API_VERSION', 'AUTH', 'AUTHORIZATION', 'BATCH', 'CATEGORY', 'CHANNEL',
+      'ACCESS', 'ACCOUNT_KEY', 'API_KEY_ID', 'API_KEY_UNAVAILABLE', 'AUTH', 'AUTHORIZATION', 'BATCH', 'CATEGORY', 'CHANNEL',
       'CREDENTIAL', 'CSV', 'CURSOR',
       'EMAIL', 'EXPORT', 'FORBIDDEN', 'IDEMPOTENCY', 'IDEMPOTENT', 'INCLUDE', 'INSUFFICIENT_PERMISSION', 'INSUFFICIENT_SCOPE',
       'INSUFFICIENT_WORKSPACE_PERMISSION', 'INTEGRATION', 'INVALID', 'IP', 'JWT', 'KEY', 'METADATA', 'METHOD', 'MFA', 'MISSING',
