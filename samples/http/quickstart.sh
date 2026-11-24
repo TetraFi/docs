@@ -194,9 +194,7 @@ check_order_answer() {
 # tetrafi METHOD PATH [BODY] [HEADER]: sends one request with your key and prints the response body.
 tetrafi() {
   local method=$1 path=$2 body=${3:-} extra=${4:-}
-  # TetraFi-Version names the API version this code was written for; without it, the key's own
-  # pinned version applies. Every response names the version it answered in.
-  local headers=(-H "X-API-Key: $TETRAFI_API_KEY" -H "Accept: application/json" -H "TetraFi-Version: 2026-11-17")
+  local headers=(-H "X-API-Key: $TETRAFI_API_KEY" -H "Accept: application/json")
   if [[ -n $body ]]; then headers+=(-H "Content-Type: application/json"); fi
   if [[ -n $extra ]]; then headers+=(-H "$extra"); fi
   # With request signing on, sign every request: X-Timestamp and X-Signature, plus X-Nonce on writes.

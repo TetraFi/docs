@@ -138,8 +138,7 @@ def main():
 
     def tetrafi(method, path, body="", extra=None):
         data = body.encode()
-        headers = {"X-API-Key": api_key, "Accept": "application/json",
-                   "TetraFi-Version": "2026-11-17"}
+        headers = {"X-API-Key": api_key, "Accept": "application/json"}
         headers.update(extra or {})
         if data:
             headers["Content-Type"] = "application/json"

@@ -111,7 +111,6 @@ async function main() {
     const headers = {
       'X-API-Key': apiKey,
       Accept: 'application/json',
-      'TetraFi-Version': '2026-11-17',
       ...extra,
     };
     if (body) headers['Content-Type'] = 'application/json';
