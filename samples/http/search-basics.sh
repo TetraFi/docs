@@ -271,15 +271,15 @@ results=$(jq -c --argjson q "$quote_events" --argjson s "$source_events" \
   '.[-1] += {quoteEvents: $q, sourceEvents: $s}' <<<"$results")
 
 # region search-prices
-# Prices for the pair from memory: no venue is asked, so it costs no quote request.
-# Each row is one venue, location and variant pair. A price is not an order: to trade, ask POST /quotes.
-path="/api/v1/prices?sell=$sell&buy=$buy&sellAmount=$amount"
+# The market's books from memory: no venue is asked, so it costs no quote request.
+# One source per venue account or public book, each with its bids and asks. A price is not an order: to trade, ask POST /quotes.
+path="/api/v1/prices?base=$sell&quote=$buy"
 prices=$(tetrafi GET "$path")
-jq -c '{referenceMid: .referenceMid.buyPerSell, rows: [.rows[] | {venue: .venue.id,
-  location: .location.kind, status, buy: .sizes[0].buy}]}' <<<"$prices" >&2
+jq -c '{referenceMid: .referenceMid.price, sources: [.sources[] | {source: .sourceId, kind, firmness, sizeMeaning,
+  status, bestBid: .bids[0].price, bestAsk: .asks[0].price}]}' <<<"$prices" >&2
 # endregion
-prices_summary=$(jq -c '{request: "prices", rows: (.rows | length),
-  referenceMid: (.referenceMid != null), statuses: (reduce .rows[] as $r ({}; .[$r.status] += 1))}' <<<"$prices")
+prices_summary=$(jq -c '{request: "prices", sources: (.sources | length),
+  referenceMid: (.referenceMid != null), statuses: (reduce .sources[] as $s ({}; .[$s.status] += 1))}' <<<"$prices")
 
 jq -nc --arg sell "$sell" --arg buy "$buy" --argjson assets "$(jq '.items | length' <<<"$assets")" \
   --argjson results "$results" --argjson prices "$prices_summary" \
