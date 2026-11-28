@@ -60,7 +60,7 @@ Any member or key of the workspace with Read orders can read an order; one that 
 <OrderStatus />
 
 ```json Example output
-{"kind":"basicTrade","status":"settled","terminal":true,"next":null}
+{"kind":"market","mode":"basic","status":"settled","terminal":true,"filledQuantity":"5.923099","averagePrice":{"amount":"59230.99","base":"BTC","quote":"USDT"},"next":null}
 ```
 
 ## The envelope
@@ -70,13 +70,19 @@ Stop on `terminal`, never on a particular `status`; `next` says what to do meanw
 <Accordion title="Envelope fields">
 
 <ResponseField name="orderId" type="string">The order's id.</ResponseField>
-<ResponseField name="kind" type="string">`basicTrade` today: one venue trade. New kinds may be added, such as routes over several venues (coming); every kind carries `orderId`, `kind`, `status`, `terminal` and `statusUrl`, and `next` while there is something to do. For a kind you do not recognise, keep following `status` and `terminal`, and never resubmit it ([Designed to grow](/reference/conventions#designed-to-grow)).</ResponseField>
+<ResponseField name="kind" type="string">What was ordered: `quote` (a firm quote), `market` or `limit`. An open set: for a kind you do not recognise, keep following `status` and `terminal`, and never resubmit it ([Designed to grow](/reference/conventions#designed-to-grow)).</ResponseField>
+<ResponseField name="mode" type="string">How it executes: `basic` (directly at the venue, from your account or wallet) or `advanced` (TetraFi's protocol). An open set.</ResponseField>
 <ResponseField name="status" type="string">Where the order is (below).</ResponseField>
 <ResponseField name="terminal" type="boolean">`true` when the order can no longer change. Stop on this, never on a particular `status`.</ResponseField>
+<ResponseField name="pendingAction" type="string | null">A change you asked for that is still in flight, or `null`. An open set.</ResponseField>
 <ResponseField name="next" type="object">Present only while there is something to do meanwhile (below).</ResponseField>
 <ResponseField name="statusUrl" type="string">Where to read the order again.</ResponseField>
-<ResponseField name="quoteId" type="string">The quote it was placed from, when known.</ResponseField>
-<ResponseField name="operation" type="object">The venue trade's own detail, on a `basicTrade` order only.</ResponseField>
+<ResponseField name="timeInForce, quantity, quantityAsset" type="string">`fok` or `ioc`, and the amount ordered in its asset (the side your request fixed).</ResponseField>
+<ResponseField name="filledQuantity, remainingQuantity" type="string">How much of `quantity` filled, and what is left; `remainingQuantity` is `"0"` once the order is final.</ResponseField>
+<ResponseField name="averagePrice" type="object | null">The fill-weighted price `{amount, base, quote}`, or `null` before a fill.</ResponseField>
+<ResponseField name="children" type="object[]">The venue orders it sent: `venue`, `venueAccountId`, `venueOrderId`, `side`, `quantity`, `timeInForce`, `status`, `filledQuantity`, `averagePrice`. Empty before anything is sent.</ResponseField>
+<ResponseField name="quoteId or marketQuoteId, requestId" type="string">The quote it was placed from and its quote request, when known.</ResponseField>
+<ResponseField name="operation" type="object">The venue trade's own detail, on a `mode: "basic"` order only.</ResponseField>
 
 The TypeScript SDK marks a kind it does not know with `unknownKind: true` and keeps `kind`, `orderId`, `status`, `terminal` and `statusUrl`. It is an SDK marker, not a wire field.
 
@@ -96,7 +102,7 @@ The top row is an order that fills and settles; an order can skip statuses, and 
 
 | Not final | Final |
 | --- | --- |
-| `pending`, `working`, `filled`, `reviewRequired`, `outcomeUnknown` | `settled`, `unfilled`, `cancelled`, `failed`, `refunded`, `refused`, and `filled` when `terminal` is `true` |
+| `pending`, `working`, `filled`, `partiallyFilled`, `reviewRequired`, `outcomeUnknown` | `settled`, `unfilled`, `cancelled`, `failed`, `refunded`, `refused`, `expired`, and `filled` or `partiallyFilled` when `terminal` is `true` |
 
 <Accordion title="Every other transition">
 
@@ -130,6 +136,8 @@ The top row is an order that fills and settles; an order can skip statuses, and 
 | `cancelled` | Final. Cancelled before it was sent. To trade, order a new quote. |
 | `failed` | Final. Failed; nothing more will happen. A `failed` order does not by itself prove nothing traded. Read the fills, the settlement detail and its failure reason (below). |
 | `refunded` | Final. Your funds were returned. Read its failure reason (below). |
+| `partiallyFilled` | Part of `quantity` filled, at least one lot was not: read `filledQuantity` and `remainingQuantity`. Final when `terminal` is `true`, as for an `ioc` order whose rest was not placed. |
+| `expired` | Final. A resting order reached its end time; what filled before stays filled. |
 
 An `unfilled` order that was never sent names the cause in `operation.dispatch.notSentCause`; for a `refused` one, `operation.complianceRefusal` says why.
 
@@ -151,12 +159,12 @@ Without `next`, poll every 10 to 15 seconds.
 
 ## What the order did
 
-A `basicTrade` order records what it actually did, not the quote: its `fills`, `fees` and the amounts that landed.
+A `mode: "basic"` order records what it actually did, not the quote: its `fills`, `fees` and the amounts that landed.
 
 <AccordionGroup>
   <Accordion title="Execution fields">
 
-<ResponseField name="fills" type="object[]">Each confirmed fill in execution order: `fillId` (stable: deduplicate repeated reads by it), `legId` (the quote leg it fills), `amount` delivered and `sellAmount` spent (each `{amount, asset}`), `price`, `at`, `venue`, `network`, and `txHash` for an on-chain fill. Empty until a fill is confirmed; a field not recorded is `null`.</ResponseField>
+<ResponseField name="fills" type="object[]">Each confirmed fill in execution order: `fillId` (stable: deduplicate repeated reads by it), `legId` (the quote leg it fills), `amount` delivered and `sellAmount` spent (each `{amount, asset}`), `price`, `fee` (`{amount, asset}`, when the venue reported one), `at`, `venue`, `network`, and `txHash` for an on-chain fill. Empty until a fill is confirmed; a field not recorded is `null`.</ResponseField>
 <ResponseField name="quotedBuyAmount" type="object">What the executed quote said would land, as `{amount, asset}`. `null` when not known.</ResponseField>
 <ResponseField name="settledBuyAmount" type="object">What actually landed, as `{amount, asset}`. `null` until measured.</ResponseField>
 <ResponseField name="fees" type="object[]">Each fee charged: `kind`, `amount`, `asset`, `network` (CAIP-2) for an on-chain charge, and `includedInPrice` (`true`: the venue took it inside its price, so it is not charged on top).</ResponseField>
@@ -172,14 +180,14 @@ A fee's `kind` is `trading`, `relayer`, `forwarding`, `transfer`, `network` (gas
     <OrderExecution />
 
     ```json Example output
-    {"orderId":"9410e38e-…","kind":"basicTrade","quotedBuyAmount":{"amount":"0.499751","asset":"USDC"},"settledBuyAmount":{"amount":"0.499751","asset":"USDC"},"fills":[{"amount":{"amount":"0.499751","asset":"USDC"},"at":"2026-11-02T01:37:12Z","network":"eip155:11155111"}],"fees":[{"kind":"relayer","amount":"0.000249","asset":"USDC","includedInPrice":false},{"kind":"network","amount":"0.000000332622","asset":"ETH","includedInPrice":false},{"kind":"network","amount":"0.000000438318","asset":"ETH","includedInPrice":false},{"kind":"platform","amount":"0.000049","asset":"USDC","includedInPrice":false}],"unrecordedFees":[],"settlesBy":null}
+    {"orderId":"9410e38e-…","kind":"market","quotedBuyAmount":{"amount":"0.499751","asset":"USDC"},"settledBuyAmount":{"amount":"0.499751","asset":"USDC"},"fills":[{"amount":{"amount":"0.499751","asset":"USDC"},"at":"2026-11-02T01:37:12Z","network":"eip155:11155111"}],"fees":[{"kind":"relayer","amount":"0.000249","asset":"USDC","includedInPrice":false},{"kind":"network","amount":"0.000000332622","asset":"ETH","includedInPrice":false},{"kind":"network","amount":"0.000000438318","asset":"ETH","includedInPrice":false},{"kind":"platform","amount":"0.000049","asset":"USDC","includedInPrice":false}],"unrecordedFees":[],"settlesBy":null}
     ```
   </Accordion>
 </AccordionGroup>
 
 ## When it settles
 
-A quote's `expiresAt` is its ordering deadline and `eta` an expected delivery time; neither says the order settled. The order's `settlesBy` is the recorded deadline.
+A quote's `expiresAt` or `orderableUntil` is its ordering deadline and `settles` an expected time; neither says the order settled. The order's `settlesBy` is the recorded deadline.
 
 <Accordion title="How to read settlesBy">
   - For an on-chain Basic swap, it is the last wallet step's send-by time.
@@ -197,7 +205,8 @@ A quote's `expiresAt` is its ordering deadline and `eta` an expected delivery ti
   <Accordion title="Filters and paging">
 
 <ParamField query="status" type="string">One status from the list above.</ParamField>
-<ParamField query="kind" type="string">`basicTrade` or `advancedTrade`.</ParamField>
+<ParamField query="kind" type="string">`quote`, `market` or `limit`.</ParamField>
+<ParamField query="mode" type="string">`basic` or `advanced`. Another value answers `400 INVALID_REQUEST` naming the parameter.</ParamField>
 <ParamField query="sell, buy" type="string">The asset sold or bought, such as `USDC`, as the quote request names them.</ParamField>
 <ParamField query="from, to" type="string">Created at or after, and at or before, an RFC 3339 time.</ParamField>
 <ParamField query="limit, cursor" type="integer, string">Up to 20 orders a page (the default); the previous page's `nextCursor`.</ParamField>
@@ -211,8 +220,8 @@ A quote's `expiresAt` is its ordering deadline and `eta` an expected delivery ti
 
     ```json Example output (shortened)
     orders: 100 across 5 pages
-    {"orderId":"b7670e34-…","kind":"basicTrade","status":"unfilled","terminal":true}
-    {"orderId":"dad901ac-…","kind":"basicTrade","status":"settled","terminal":true}
+    {"orderId":"b7670e34-…","kind":"quote","mode":"basic","status":"unfilled","terminal":true}
+    {"orderId":"dad901ac-…","kind":"market","mode":"basic","status":"settled","terminal":true}
     ```
   </Accordion>
 </AccordionGroup>

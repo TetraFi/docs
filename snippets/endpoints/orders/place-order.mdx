@@ -2,7 +2,7 @@
 | --- | --- |
 | **Once per quote** | A second order on it answers `QUOTE_ALREADY_ORDERED`. |
 | **Idempotency-Key** | Required: the same key and body return the first answer. |
-| **minReceive** | Required when `minReceiveRequired` is `true` ([more](/trade/orders#minimum-receive)). |
+| **Kind** | `quote` (a `quoteId`) or `market` ([one protection](/trade/orders#minimum-receive)). |
 | **No answer?** | Never order again: [recover it by its quote](/trade/orders#retries-and-recovery). |
 
 <Accordion title="On-chain orders">
@@ -17,12 +17,12 @@ A refusal found after the order is claimed but before its wallet is asked (the L
 Broker trading is coming. Send `onBehalfOf`, the principal you trade for (a user or client workspace id), exactly as on the quote request; any other value is refused with 403 `DIRECT_USER_MISMATCH`.
 </Accordion>
 
-<Accordion title="Order a Live price (rolling out)">
-Send `{kind: "stream", priceId, minReceive | slippageBps}` to order a row of `GET /api/v1/prices`.
+<Accordion title="Order a market quote">
+Send `{kind: "market", marketQuoteId, slippageBps | minReceive | maxPay, timeInForce?}` ([Market orders](/trade/market-orders)).
 
-1. The `priceId` is checked for your workspace and its `validFor` before anything is sent (`PRICE_ID_INVALID`, `PRICE_EXPIRED`).
-2. The venue is asked for that exact size; the order then runs like a quote order of that venue, with the same permission, order and outcome fields.
-3. Your limit is `minReceive`, or `slippageBps` below the price's receive amount (rounded up to the asset's precision). A price outside it is refused with `details.remediation` `widenLimit`, `details.currentReceive` and `details.requiredSlippageBps`.
+1. Exactly one protection: `minReceive` on a quote asked by `sellAmount`, `maxPay` by `buyAmount`, or `slippageBps` against the estimate (the bound rounded toward you). Otherwise `400 PROTECTION_REQUIRED`.
+2. `timeInForce` is `fok` by default; one the venue does not take answers `400 TIME_IN_FORCE_UNSUPPORTED` with `details.allowed`.
+3. A price outside your bound is refused with `details.remediation` `widenLimit`, `details.currentReceive` and `details.requiredSlippageBps`.
 </Accordion>
 
 <Accordion title="Example response">
@@ -31,7 +31,16 @@ Send `{kind: "stream", priceId, minReceive | slippageBps}` to order a row of `GE
   "executionMethod": "RFQ",
   "fees": [],
   "fills": [],
-  "kind": "basicTrade",
+  "kind": "quote",
+  "mode": "basic",
+  "timeInForce": "fok",
+  "quantity": "25000",
+  "quantityAsset": "USD",
+  "filledQuantity": "0",
+  "remainingQuantity": "25000",
+  "averagePrice": null,
+  "children": [],
+  "pendingAction": null,
   "operation": {
     "bounds": {
       "buy": {
@@ -73,7 +82,8 @@ Send `{kind: "stream", priceId, minReceive | slippageBps}` to order a row of `GE
 
 | Field | What it tells you |
 | --- | --- |
-| `kind` | `basicTrade` for a venue trade (`advancedTrade` is not open yet). New kinds carry the same `orderId`, `status`, `terminal` and `statusUrl`, and `next` when there is one. |
+| `kind`, `mode` | The product (`quote`, `market`, `limit`) and how it executes (`basic` for a venue trade; `advanced` is not open yet). New values carry the same `orderId`, `status`, `terminal` and `statusUrl`, and `next` when there is one. |
+| `quantity`, `filledQuantity`, `averagePrice`, `children` | What was ordered, what filled, at what average price, and the venue orders sent ([Order status](/trade/order-status)). |
 | `status`, `terminal` | `working` until the order ends. Read it until `terminal` is `true` ([Order status](/trade/order-status)). |
 | `statusUrl` | Where to read it: `GET /api/v1/orders/{orderId}`. Or subscribe to `order.updated`. |
 | `operation.dispatch.outcomeCode` | `not_sent` when nothing reached the venue; `notSentReason` says why. |
@@ -86,26 +96,29 @@ A refusal before the order exists (limits, compliance, funds or authority) answe
 
 | Status and code | Why, and what to do |
 | --- | --- |
-| 400 `INVALID_REQUEST` | A field is unknown or malformed, or `priceProtectionBps` was sent on a Basic quote. Fix the field `message` names. |
+| 400 `INVALID_REQUEST` | A field is unknown or malformed, or `kind` is missing. Fix the field `message` names. |
 | 400 `SIGNATURE_NOT_ACCEPTED` | A `signature` was sent on a quote that takes none. Leave it out. |
-| 400 `MIN_RECEIVE_REQUIRED`, `MIN_RECEIVE_INVALID` | `minReceive` is missing on a quote that needs it, or is not a positive amount. |
+| 400 `PROTECTION_NOT_ACCEPTED` | A firm quote order carried `minReceive`, `maxPay`, `slippageBps` or `acknowledgeHighSlippage` (`details.field`). Remove it. |
+| 400 `PROTECTION_REQUIRED`, `MIN_RECEIVE_INVALID` | A market order without exactly one protection, or a `minReceive` that is not a positive amount. |
+| 400 `QUOTE_KIND_MISMATCH` | An `mq_` id with `kind: "quote"`, or a `q_` id with `kind: "market"`. |
+| 400 `TIME_IN_FORCE_UNSUPPORTED` | The venue does not take that `timeInForce`; `details.allowed` lists what it takes. |
 | 403 `ADVANCED_MODE_DISABLED` | The quote is Advanced, which is not open yet. Order a Basic quote. |
 | 403 `DIRECT_USER_MISMATCH` | `onBehalfOf` differs from the quote's. Send the `onBehalfOf` the quote was requested with. |
-| 403 `WORKSPACE_SLIPPAGE_LIMIT_EXCEEDED` | `minReceive` is further below the quote than your workspace allows ([Slippage limits](/trade/orders#slippage-limits)). |
-| 422 `HIGH_SLIPPAGE_ACK_REQUIRED` | `minReceive` is more than 10% below the quote: raise it, or send `acknowledgeHighSlippage: true`. |
+| 403 `WORKSPACE_SLIPPAGE_LIMIT_EXCEEDED` | A market order's bound is further from the estimate than your workspace allows ([Slippage limits](/trade/orders#slippage-limits)). |
+| 422 `HIGH_SLIPPAGE_ACK_REQUIRED` | A market order's bound is more than 10% from the estimate: tighten it, or send `acknowledgeHighSlippage: true`. |
 | 404 `QUOTE_NOT_FOUND` | No quote with this id is available to you. |
 | 409 `QUOTE_NOT_EXECUTABLE`, `QUOTE_NOT_HELD` | A price for comparison, or no longer held. `next` is `requote`. |
 | 409 `VENUE_QUOTE_SEND_WINDOW_CLOSED`, `QUOTE_RECONFIRMATION_REQUIRED` | The venue's firm price could not be sent in time. Request a new quote. |
 | 409 `QUOTE_ALREADY_ORDERED` | Another order used this quote: [find it by its quote](/trade/orders#recover-an-order-by-its-quote). |
-| 409 `VENUE_QUOTE_OUTSIDE_BOUNDS` | The venue's held firm price is below your `minReceive`; nothing was sent. `details.remediation` is `requote`: the attempt used the quote (a `priceId` orders one quote for its life), so request a new price; `details.currentReceive` says what the venue's price delivers. |
+| 409 `VENUE_QUOTE_OUTSIDE_BOUNDS` | The venue's price is beyond your market order's bound; nothing was sent. Act on `details.remediation` (`widenLimit` or `requote`); `details.currentReceive` says what the venue's price delivers. |
+| 409 `PROTECTION_CHANGED` | The bound differs from the one your signed step carries, or loosens an Advanced market quote's. Ask a new quote. |
 | 409 `VENUE_ORDER_NOT_SENT` | The order was recorded and stopped before it reached the venue; nothing was sent. `details.reason` says why and `details.remediation` is `requote` or `chooseAnotherLp`. |
-| 409 `VENUE_QUOTE_OPERATION_CLOSED` | This quote, with this `minReceive`, was already refused before anything was sent. Request a new quote. |
+| 409 `VENUE_QUOTE_OPERATION_CLOSED` | This quote, with this bound, was already refused before anything was sent. Request a new quote. |
 | 409 `FUNDING_SHORTFALL` | The account holds less than the trade needs (`next: fund`). |
 | 409 `VENUE_TRADE_CAP_EXCEEDED` | Above the venue's per-trade cap. Quote a smaller amount. |
-| 410 `QUOTE_EXPIRED` | Past `expiresAt`. `next` is `requote`. |
-| 410 `REQUOTE_WINDOW_CLOSED` | Past `retainUntil`. `next` is `search`. |
+| 410 `QUOTE_EXPIRED` | Past `expiresAt` or `orderableUntil`; the venue was not asked again. `next` is `requote`. |
+| 410 `REQUOTE_WINDOW_CLOSED` | More than 10 minutes after the quote lapsed. `next` is `search`. |
 | 503 `QUOTE_STORE_UNAVAILABLE`, `VENUE_TEMPORARILY_REFUSED` | Try the same request with the same key shortly. |
-| 400 `PRICE_ID_INVALID`, 409 `PRICE_EXPIRED` | Stream orders only: the `priceId` was not issued to your workspace, or is past its `validFor`. |
 | 400 `IDEMPOTENCY_KEY_REQUIRED`, `IDEMPOTENCY_KEY_INVALID` | Send one `Idempotency-Key` of 1 to 255 characters. |
 | 409 `IDEMPOTENCY_CONFLICT` | The key was used with a different body. Never send a second body under it: [recover by the quote](/trade/orders#retries-and-recovery). |
 | 503 `IDEMPOTENCY_UNAVAILABLE` | The key's record could not be checked. Retry with the same key and body shortly. |

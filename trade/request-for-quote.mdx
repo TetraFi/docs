@@ -1,15 +1,17 @@
 ---
 title: "Request for quote"
-description: "Ask venues for a price for your exact trade, then order the quote you choose by its quoteId. A firm quote holds its price until it expires."
-keywords: ["Request for quote", "RFQ", "firm quote", "quoteId", "expiresAt", "firmness", "dayBudget", "firm-quote limit"]
+description: "Ask venues for your exact trade and get firm quotes, held until they expire, and market quotes, estimates filled within your slippage. Order the one you choose by its id."
+keywords: ["Request for quote", "RFQ", "firm quote", "market quote", "quoteId", "marketQuoteId", "expiresAt", "types", "dayBudget", "firm-quote limit"]
 ---
 
 import QuickstartQuote from '/snippets/samples/quickstart-quote.mdx';
-import QuickstartOrder from '/snippets/samples/quickstart-order.mdx';
+import OrderPlace from '/snippets/samples/order-place.mdx';
 
-Ask every venue your workspace can use for your exact trade, compare the quotes, and order the one you choose. A desk's firm quote commits to its price until it expires.
+Ask every venue your workspace can use for your exact trade, compare the quotes, and order the one you choose. A firm quote commits to its exact amount until it expires; a market quote is an estimate, filled within your slippage.
 
-Not sure this is the right flow? [Request for quote or Live prices](/trade/rfq-or-live-prices).
+A 0x quote or a Bebop JAM quote corresponds to our market quote. Our firm quote matches Bebop's PMM RFQ quote.
+
+Not sure this is the right flow? [Firm quote or market quote](/trade/rfq-or-live-prices).
 
 <View title="In the app" icon="browser">
 
@@ -18,21 +20,21 @@ Not sure this is the right flow? [Request for quote or Live prices](/trade/rfq-o
 | Step | In the app |
 | --- | --- |
 | Request quotes | **Trade**: set **You pay**, **You receive** and the amount, then **Request quotes** |
-| Order one | **Choose** a row, then **Execute order** |
+| Order one | Select a quote, then **Accept quote** or **Place market order** |
 | Follow it | **Trade history** |
 
 ## Quote and order
 
 <Steps>
   <Step title="Request quotes">
-    Pick **Sell exact** or **Buy exact**, enter the amount and select **Request quotes**. Each row shows **Venue**, **You receive**, **Cost**, **Settles** and **Valid for**; **More filters** narrows the venues.
+    Pick **Sell exact** or **Buy exact**, enter the amount and select **Request quotes**. Quotes come in two groups, **Firm quotes** and **Market**; **More filters** narrows the venues, and **Firm quotes only** asks for firm quotes alone.
 
     <Accordion title="The list filters">
-      **All**, **Firm**, **Executable**, **Order book**, **Indicative** and **Needs a step**. A row that needs a step names what is missing before it can be ordered.
+      **All**, **Firm**, **Market**, **Needs a step** and **Expired**. A quote that needs a step names what is missing before it can be ordered. A desk under **Price on request** offers **Get firm quote**.
     </Accordion>
   </Step>
   <Step title="Order the quote">
-    **Choose** a row and check it reads **Quote held**, then select **Execute order**. A row that is not firm yet offers **Get firm quote** or **Execute at the firm price**.
+    Select a quote to open Review. Accept a firm quote with **Accept quote** before its countdown ends. A market quote shows your **Slippage** and the least you receive; select **Place market order**.
   </Step>
   <Step title="Follow it to the end">
     **Trade history** shows it **In progress** until it ends **Completed**, **Failed** or **Refunded**.
@@ -47,7 +49,7 @@ Desks limit how many firm quotes they answer, per workspace and UTC day. Ask for
 
 | The app says | What to do |
 | --- | --- |
-| **Quote expired** | Select **Requote** or **Requote and execute**. Nothing was ordered. |
+| **Expired** | Select **Request again**. Nothing was ordered. |
 | **No venue serves** the pair **for this workspace.** | **Connect a counterparty to get prices**, or pick another pair. |
 | **Trading not ready** | Finish [Before your first trade](/before-you-trade). |
 
@@ -55,32 +57,32 @@ Desks limit how many firm quotes they answer, per workspace and UTC day. Ask for
 
 <View title="With the API" icon="code">
 
-A desk's firm quote delivers exactly `buy.amount` if you order it by its id before `expiresAt`.
+A firm quote (`quotes[]`, `quoteId`) delivers exactly `buy.amount` if you order it before `expiresAt`. A market quote (`marketQuotes[]`, `marketQuoteId`) fills within its bound if you order it before `orderableUntil`.
 
 ## At a glance
 
 | Step | Call |
 | --- | --- |
 | Request quotes | [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) `{kind: "pair", sell, buy, sellAmount}` (Request quotes, `quotes_write`) |
-| Order one | [`POST /api/v1/orders`](/api-reference/orders/place-order) `{kind: "quote", quoteId}` (Place orders, `orders_write`) |
+| Order one | [`POST /api/v1/orders`](/api-reference/orders/place-order) `{kind: "quote", quoteId}` or `{kind: "market", marketQuoteId, slippageBps}` (Place orders, `orders_write`) |
 | Follow it | `statusUrl` ([Order status](/trade/order-status)) |
 
 ## Quote and order
 
 <Steps>
   <Step title="Request quotes">
-    Name the pair and one amount. Quotes arrive best first; order one whose `next.kind` is `order`. Each states what it commits to in `quality` and until when in `expiresAt` ([Firmness and requotes](/search/firmness-and-lifetime)).
+    Name the pair and one amount. Each array arrives best first; order a quote whose `next.kind` is `order` ([Firm and market quotes](/search/firmness-and-lifetime)).
 
     <QuickstartQuote />
 
-    <Accordion title="Ask desks for firm prices">
-      `firmness: "firm"` asks every eligible desk for a firm price up front. With `auto`, the default, a production desk is asked only when you name it in `filters.venues.include`; `indicative` never asks. `filters.firmOnly` then keeps only firm quotes.
+    <Accordion title="Ask desks for firm quotes">
+      `types: ["firm"]` asks for firm quotes only. A desk that quotes firm only when named reads `priceOnRequest` in `sources` until you name it in `filters.venues.include`.
     </Accordion>
   </Step>
   <Step title="Order the quote">
-    Send its id before `expiresAt`, with `minReceive` when the quote reads `minReceiveRequired: true`. Each quote orders once ([Place an order](/trade/orders)).
+    A firm quote is ordered as it stands; a market quote takes exactly one protection. Each quote orders once ([Place an order](/trade/orders)).
 
-    <QuickstartOrder />
+    <OrderPlace />
   </Step>
   <Step title="Follow it to the end">
     A `2xx` means recorded, not complete: follow `statusUrl` until `terminal` is `true` ([Order status](/trade/order-status)).
@@ -104,10 +106,12 @@ A desk's firm quote delivers exactly `buy.amount` if you order it by its id befo
 
 | Status and code | Why, and what to do |
 | --- | --- |
-| `400 MIN_RECEIVE_REQUIRED` | The quote needs your minimum. Set `minReceive`. |
+| `400 PROTECTION_NOT_ACCEPTED` | A firm quote fills at its price: remove `minReceive`, `maxPay`, `slippageBps` or `acknowledgeHighSlippage` (`details.field`). |
+| `400 PROTECTION_REQUIRED` | A market quote needs exactly one protection; `details.field` names what to send. |
+| `400 QUOTE_KIND_MISMATCH` | An `mq_` id sent as `kind: "quote"`, or a `q_` id as `kind: "market"`. Send the matching kind. |
 | `409 QUOTE_ALREADY_ORDERED` | The quote was already ordered; `details.orderId` names that order. Read it, do not place it again. |
-| `409 VENUE_QUOTE_OUTSIDE_BOUNDS` | The venue's price is below your `minReceive`. Nothing was sent. Act on `details.remediation`. |
-| `410 QUOTE_EXPIRED` | Past `expiresAt`. Nothing was sent. [Requote the same id](/search/firmness-and-lifetime#refresh-an-expired-quote). |
+| `409 VENUE_QUOTE_OUTSIDE_BOUNDS` | The venue's price is beyond your market order's bound. Nothing was sent. Act on `details.remediation`. |
+| `410 QUOTE_EXPIRED` | Past `expiresAt` or `orderableUntil`. Nothing was sent, and the venue was not asked again. [Requote the same id](/search/firmness-and-lifetime#refresh-an-expired-quote). |
 | `429 VENUE_FIRM_QUOTE_LIMITED` | The venue's firm-quote budget is spent. Wait `Retry-After`. |
 
 Every refusal: [Place an order](/api-reference/orders/place-order).
@@ -119,8 +123,8 @@ Every refusal: [Place an order](/api-reference/orders/place-order).
 ## Next
 
 <CardGroup cols={2}>
-  <Card title="Live prices" icon="bolt" href="/trade/live-prices">
-    Order a desk's streamed price directly, without a quote request.
+  <Card title="Market orders" icon="bolt" href="/trade/market-orders">
+    Order a market quote within your slippage.
   </Card>
   <Card title="Place an order" icon="cart-shopping" href="/trade/orders">
     Minimum receive, retries and recovery.
