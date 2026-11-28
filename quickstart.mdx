@@ -45,11 +45,11 @@ Quoting needs your company details on file; ordering, also a funded venue accoun
   </Step>
 
   <Step title="Request quotes">
-    In **Trade**, set **You pay** to 10 USDC and **You receive** to USDT, then select **Request quotes**. Each venue's row shows **You receive**, **Cost** and **Valid for**.
+    In **Trade**, set **You pay** to 10 USDC and **You receive** to USDT, then select **Request quotes**. Quotes come under **Firm quotes** and **Market**.
   </Step>
 
   <Step title="Place the order">
-    **Choose** the best quote, then select **Execute order** while it reads **Quote held**. The venue account must hold what you sell ([fund it](/before-you-trade#fund-it)).
+    Select the best quote, then **Accept quote** or **Place market order**. The account must hold what you sell ([fund it](/before-you-trade#fund-it)).
 
     <Warning>
     An order cannot be undone; on a production venue it trades real assets. Start with a small amount.
@@ -72,7 +72,7 @@ Quoting needs your company details on file; ordering, also a funded venue accoun
 | The venue refused the key because TetraFi's IP addresses aren't on it | Add the addresses the connect step lists to your key at the venue, then **Verify again**. |
 | **Your company details are not complete** | Fill in the four facts under **Entity profile**, **Company**. |
 | **No venue serves** the pair **for this workspace** | Connect a venue that trades it, or pick another pair. |
-| **Quote expired** | Select **Requote and execute**, or request quotes again. Nothing was ordered. |
+| The quote reads expired | Select **Request again**. Nothing was ordered. |
 </Accordion>
 
 A trade that shows **Unknown** has not failed: wait for its final state before trading again.
@@ -82,7 +82,7 @@ A trade that shows **Unknown** has not failed: wait for its final state before t
 <View title="With the API" icon="code">
 
 <Accordion title="Tools and code samples">
-  The cURL, Node.js and Python tabs show the API calls of one full script per language ([below](#run-the-full-script)): run it whole, since it also signs requests, checks inputs and saves the order record. cURL needs `bash`, `curl`, `jq`, `openssl` and `bc` (for exact decimal arithmetic); the Node.js (18 or later) and Python (3.8 or later) scripts need no third-party packages. The outputs show a Binance testnet run with shortened IDs. The TypeScript SDK tab (not published yet; see [SDK and samples](/sdk)) uses a different pair, USDC for ETH, and waits for the order to end.
+  The cURL, Node.js and Python tabs show the API calls of one full script per language ([below](#run-the-full-script)): run it whole, since it also signs requests, checks inputs and saves the order record. cURL needs `bash`, `curl`, `jq` and `openssl`; the Node.js (18 or later) and Python (3.8 or later) scripts need no third-party packages. The outputs show a Binance testnet run with shortened IDs. The TypeScript SDK tab (not published yet; see [SDK and samples](/sdk)) uses a different pair, USDC for ETH, and waits for the order to end.
 </Accordion>
 
 <Steps>
@@ -131,46 +131,48 @@ A trade that shows **Unknown** has not failed: wait for its final state before t
 
     <Accordion title="Pairs and assets">
       `GET /api/v1/pairs` answers what you can trade; [`GET /api/v1/assets`](/api-reference/trading/list-assets) is the asset catalogue: each asset's variants, networks and decimals. Without `buyAsset`, `GET /api/v1/pairs?sellAsset=USDC&limit=1000` lists the assets your venues buy for USDC.
+
+      <QuickstartAssets />
     </Accordion>
   </Step>
 
   <Step title="2. Request quotes">
-    Ask each selected venue to quote your `sellAmount`. Take the first quote whose `next.kind` is `order`; if none is, read `sources` ([below](#if-something-goes-wrong)). Reference: [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes).
+    Ask each selected venue to quote your `sellAmount`: firm `quotes` and [`marketQuotes`](/search/firmness-and-lifetime). Take the first whose `next.kind` is `order`; if none is, read `sources` ([below](#if-something-goes-wrong)). Reference: [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes).
 
     <QuickstartQuote />
 
     ```json Output
     {
-      "quoteId": "q_01M7W…",
+      "quoteId": null,
+      "marketQuoteId": "mq_01M8H…",
       "venue": "binance-orderbook",
       "mode": "basic",
       "sell": "10",
       "buy": "10.0088",
+      "minReceive": { "asset": "USDT", "amount": "9.9588" },
       "next": "order",
-      "expiresAt": "2026-11-20T08:15:55.633Z"
+      "until": "2026-11-28T15:35:38.431Z"
     }
     ```
   </Step>
 
   <Step title="3. Place the order">
-    Send the quote id and a new `Idempotency-Key`, saved first ([Retries and recovery](/trade/orders#retries-and-recovery)). Reference: [`POST /api/v1/orders`](/api-reference/orders/place-order).
+    Send its id and a new `Idempotency-Key`, saved first ([Retries and recovery](/trade/orders#retries-and-recovery)). Reference: [`POST /api/v1/orders`](/api-reference/orders/place-order).
 
     <Warning>
     An order cannot be undone; in production it trades real assets. Each script orders only with `TETRAFI_PLACE_ORDER=1`. Start with the [smallest amount the venue takes](#find-the-smallest-amount-a-venue-takes).
     </Warning>
 
-    <Accordion title="The saved record and minReceive">
+    <Accordion title="The saved record and the market order's protection">
       Each script saves `{quoteId, idempotencyKey, exactBody}` to `./tetrafi-order-<quoteId>.json`, readable only by you, and reuses it for every retry.
 
-      When `minReceiveRequired` is `true`, also send [`minReceive`](/trade/orders#minimum-receive): the quoted `buy.amount` less your slippage (`TETRAFI_SLIPPAGE_BPS`, default 50 basis points), rounded down to the asset's decimals. The decimals come from the asset catalogue, read only then, narrowed to the receive network.
-
-      <QuickstartAssets />
+      A firm quote is ordered as `{kind: "quote", quoteId}`. A market quote is ordered as `{kind: "market", marketQuoteId}` with exactly one [protection](/trade/orders#minimum-receive): the market quote's own `minReceive`, or `slippageBps` when you set `TETRAFI_SLIPPAGE_BPS`.
     </Accordion>
 
     <QuickstartOrder />
 
     ```json Output
-    {"kind":"basicTrade","quoteId":"q_01M7W…"}
+    {"kind":"market","mode":"basic","quoteId":null,"marketQuoteId":"mq_01M8H…"}
     ```
   </Step>
 
@@ -180,7 +182,7 @@ A trade that shows **Unknown** has not failed: wait for its final state before t
     <QuickstartStatus />
 
     ```json Output
-    {"kind":"basicTrade","status":"settled","terminal":true,"next":null,"idempotencyKey":"eba7…"}
+    {"kind":"market","mode":"basic","status":"settled","terminal":true,"filledQuantity":"10","averagePrice":{"amount":"0.99912","base":"USDT","quote":"USDC"},"next":null,"idempotencyKey":"eba7…"}
     ```
   </Step>
 
