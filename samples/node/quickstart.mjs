@@ -28,34 +28,21 @@ function required(name) {
   return value;
 }
 
-function minimumReceive(amount, bps, decimals) {
-  if (typeof amount !== 'string' || !/^[0-9]+(?:\.[0-9]+)?$/.test(amount)
-      || !/^(0|[1-9][0-9]{0,3})$/.test(bps)
-      || !Number.isInteger(decimals) || decimals < 0 || decimals > 255) {
-    throw new Error('Invalid decimal amount, slippage (0-9999 bps), or asset decimals (0-255).');
-  }
-  const [whole, fraction = ''] = amount.split('.');
-  const units = BigInt(whole + fraction) * (10000n - BigInt(bps))
-    * 10n ** BigInt(decimals) / 10n ** BigInt(fraction.length + 4);
-  if (!units) throw new Error('Minimum receive must be positive; this amount is below the asset precision.');
-  const digits = units.toString().padStart(decimals + 1, '0');
-  return decimals ? `${digits.slice(0, -decimals)}.${digits.slice(-decimals)}` : digits;
-}
-
-function orderBody(quote, assets) {
-  const body = { kind: 'quote', quoteId: quote.id };
-  if (quote.minReceiveRequired === true) {
-    const decimals = assets.items.filter(({ asset }) => asset === quote.buy.asset)
-      .flatMap(({ variants }) => variants.filter(({ kind }) => kind === 'native'))
-      .flatMap(({ deployments }) => deployments)
-      .filter(({ network }) => !quote.buy.network || network === quote.buy.network)
-      .map(({ decimals }) => decimals);
-    if (!decimals.length) throw new Error('RECEIVE_ASSET_DECIMALS_MISSING');
-    body.minReceive = minimumReceive(quote.buy.amount,
-      process.env.TETRAFI_SLIPPAGE_BPS || '50', Math.min(...decimals));
-  }
+// A firm quote (quoteId, q_) is ordered as it stands: no protection. A market quote
+// (marketQuoteId, mq_) needs exactly one: your slippageBps against its estimate, or its own
+// minReceive (maxPay on a buyAmount request). Execution never goes past it.
+function orderBody(quote, slippageBps = process.env.TETRAFI_SLIPPAGE_BPS) {
+  if (quote.quoteId) return json({ kind: 'quote', quoteId: quote.quoteId });
+  const body = { kind: 'market', marketQuoteId: quote.marketQuoteId };
+  if (slippageBps) {
+    if (!/^(0|[1-9][0-9]{0,3})$/.test(slippageBps)) throw new Error('Slippage is 0-9999 bps.');
+    body.slippageBps = Number(slippageBps);
+  } else if (quote.minReceive) body.minReceive = quote.minReceive.amount;
+  else if (quote.maxPay) body.maxPay = quote.maxPay.amount;
+  else throw new Error('This market quote states no bound; pass TETRAFI_SLIPPAGE_BPS.');
   return json(body);
 }
+const quoteIdOf = (item) => item?.quoteId ?? item?.marketQuoteId;
 
 function recordPath(quoteId) {
   if (typeof quoteId !== 'string' || !/^[A-Za-z0-9_-]+$/.test(quoteId)) {
@@ -64,19 +51,20 @@ function recordPath(quoteId) {
   return `./tetrafi-order-${quoteId}.json`;
 }
 
-function saveAndLoad(path, quote, assets) {
+function saveAndLoad(path, quote) {
+  const id = quoteIdOf(quote);
   if (!existsSync(path)) {
-    const record = { quoteId: quote.id, idempotencyKey: randomBytes(16).toString('hex'),
-      exactBody: orderBody(quote, assets) };
+    const record = { quoteId: id, idempotencyKey: randomBytes(16).toString('hex'),
+      exactBody: orderBody(quote) };
     // Exclusive creation: a competing run cannot overwrite the first key.
     writeFileSync(path, `${json(record)}\n`, { flag: 'wx', mode: 0o600 });
   }
   if (!lstatSync(path).isFile()) throw new Error('Order record is not a regular file.');
   const record = JSON.parse(readFileSync(path, 'utf8'));
-  if (record.quoteId !== quote.id || typeof record.idempotencyKey !== 'string'
+  if (record.quoteId !== id || typeof record.idempotencyKey !== 'string'
       || !/^[a-f0-9]{32}$/.test(record.idempotencyKey)
       || typeof record.exactBody !== 'string'
-      || JSON.parse(record.exactBody)?.quoteId !== quote.id) {
+      || quoteIdOf(JSON.parse(record.exactBody)) !== id) {
     throw new Error('Order record is unreadable or mismatched. Do not replace it with a new key.');
   }
   return record;
@@ -87,7 +75,7 @@ function checkOrderAnswer(order, quoteId) {
   if (!nonempty(order?.kind) || !nonempty(order.orderId)
       || typeof order.statusUrl !== 'string' || !order.statusUrl.startsWith('/api/v1/orders/')
       || !nonempty(order.status) || typeof order.terminal !== 'boolean'
-      || (order.quoteId != null && order.quoteId !== quoteId)) {
+      || (quoteIdOf(order) != null && quoteIdOf(order) !== quoteId)) {
     throw new Error('Order answer is unreadable; it is not proof that nothing was placed.');
   }
 }
@@ -153,68 +141,58 @@ async function main() {
   if (venues) request.filters = { venues: { include: venues.split(',') } };
   const quotes = await tetrafi('POST', '/api/v1/quotes', json(request));
 
-  // Quotes arrive best first. Take the first quote you can order now.
-  const quote = quotes.quotes.find((item) => item.next?.kind === 'order');
+  // Two lists, each best first: quotes (firm, quoteId q_, exact until
+  // expiresAt) and marketQuotes (an estimate, marketQuoteId mq_, never
+  // filled below minReceive). Take the first you can order now, firm first.
+  const orderable = (item) => item.next?.kind === 'order';
+  const quote = quotes.quotes.find(orderable)
+    ?? quotes.marketQuotes.find(orderable);
   if (!quote) {
-    const sources = quotes.sources.map(({ venue, status, reason }) => ({
-      venue: venue.id, status, reason: reason ?? null,
+    const sources = quotes.sources.map(({ venue, offer, status, reason }) => ({
+      venue: venue.id, offer: offer ?? null, status, reason: reason ?? null,
     }));
     throw new Error(json({ error: 'NO_ACTIONABLE_QUOTE', sources }));
   }
-  console.error(json({ quoteId: quote.id, venue: quote.legs[0]?.venue.id,
+  console.error(json({ id: quoteIdOf(quote), venue: quote.legs[0]?.venue.id,
     mode: quote.legs[0]?.venue.integrationMode, sell: quote.sell.amount,
-    buy: quote.buy.amount, next: quote.next.kind,
-    expiresAt: quote.expiresAt }));
+    buy: quote.buy.amount, minReceive: quote.minReceive ?? null,
+    next: quote.next.kind, until: quote.expiresAt ?? quote.orderableUntil }));
   // #endregion
 
   if (process.env.TETRAFI_PLACE_ORDER !== '1') {
-    console.log(json({ quoteId: quote.id, ordered: false }));
+    console.log(json({ quoteId: quoteIdOf(quote), ordered: false }));
     return;
   }
 
-  // #region quickstart-assets
-  // The asset catalogue, read only for minReceive: the receive asset's
-  // decimals, from GET /assets narrowed to the quote's receive network.
-  const assets = { items: [] };
-  if (quote.minReceiveRequired === true) {
-    let cursor = '';
-    do { // follow nextCursor to the last page
-      const query = new URLSearchParams({ limit: '200' });
-      if (quote.buy.network) query.set('network', quote.buy.network);
-      if (cursor) query.set('cursor', cursor);
-      const page = await tetrafi('GET', `/api/v1/assets?${query}`);
-      assets.items.push(...page.items);
-      cursor = page.nextCursor ?? '';
-    } while (cursor);
-  }
-  // #endregion
-
   // #region quickstart-order
   // Save quote id, Idempotency-Key and exact body before sending.
-  // orderBody applies slippage and rounds minReceive down when required.
-  const record = recordPath(quote.id);
+  // orderBody: a firm quote as it stands, a market quote with one bound.
+  const record = recordPath(quoteIdOf(quote));
   let idempotencyKey, placed;
   try {
-    const saved = saveAndLoad(record, quote, assets);
+    const saved = saveAndLoad(record, quote);
     idempotencyKey = saved.idempotencyKey;
     placed = await tetrafi('POST', '/api/v1/orders', saved.exactBody,
       { 'Idempotency-Key': idempotencyKey });
-    checkOrderAnswer(placed, quote.id);
+    checkOrderAnswer(placed, quoteIdOf(quote));
   } catch (error) {
     console.error(error.message);
-    recovery(record, quote.id);
+    recovery(record, quoteIdOf(quote));
     process.exitCode = 1;
     return;
   }
   console.error(`Order request saved in ${record}; reuse it for every retry.`);
-  console.error(json({ kind: placed.kind, quoteId: placed.quoteId ?? null }));
+  console.error(json({ kind: placed.kind, mode: placed.mode,
+    quoteId: quoteIdOf(placed) ?? null }));
   // #endregion
 
   // #region quickstart-status
   // terminal says whether status can still change; next says what to do.
   const order = await tetrafi('GET', placed.statusUrl);
-  const { kind, status, terminal, next = null } = order;
-  console.log(json({ kind, status, terminal, next, idempotencyKey }));
+  const { kind, mode, status, terminal, filledQuantity, averagePrice = null,
+    next = null } = order;
+  console.log(json({ kind, mode, status, terminal, filledQuantity,
+    averagePrice, next, idempotencyKey }));
   // #endregion
 
   // #region quickstart-trade
@@ -244,10 +222,13 @@ function selfTest() {
   assert.equal(read['X-Nonce'], undefined);
   assert.notEqual(signRequest(secret, 'POST', path, body.replace('9.95', '9.96'),
     1795000000, nonce)['X-Signature'], write['X-Signature']);
-  assert.equal(minimumReceive('10.003', '50', 2), '9.95');
-  assert.equal(minimumReceive('9007199254740993.23', '0', 2), '9007199254740993.23');
-  assert.throws(() => minimumReceive('0.01', '50', 2), /positive/);
-  console.log('Node.js quickstart: signing vectors and exact minimum receive pass');
+  assert.equal(orderBody({ quoteId: 'q_1', expiresAt: 'x' }, '50'), '{"kind":"quote","quoteId":"q_1"}');
+  assert.equal(orderBody({ marketQuoteId: 'mq_1', minReceive: { asset: 'ETH', amount: '0.0031' } }, ''),
+    '{"kind":"market","marketQuoteId":"mq_1","minReceive":"0.0031"}');
+  assert.equal(orderBody({ marketQuoteId: 'mq_1', minReceive: { asset: 'ETH', amount: '0.0031' } }, '30'),
+    '{"kind":"market","marketQuoteId":"mq_1","slippageBps":30}');
+  assert.throws(() => orderBody({ marketQuoteId: 'mq_1' }, ''), /no bound/);
+  console.log('Node.js quickstart: signing vectors and order bodies pass');
 }
 
 if (process.argv.includes('--self-test')) selfTest();

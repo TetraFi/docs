@@ -3,28 +3,29 @@
 <CodeGroup>
 
 ```bash cURL
-# Keep only firm quotes: the venue is bound to the price until expiresAt. Indicative quotes and
-# executable estimates held to minOut (order-book and AMM quotes) are dropped once venues answer,
-# so a venue that gave only those still reads answered in sources, with no quote in quotes.
+# Ask for firm quotes only: each venue holds its price until expiresAt. Venues that sell only
+# market quotes (order books, AMMs, bridges) are not asked and read typeNotRequested in sources.
+# A desk that quotes firm only when named reads priceOnRequest: name it to get its firm quote.
 request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" '{
   kind: "pair",
   sell: {asset: $sell},
   buy: {asset: $buy},
   sellAmount: $amount,
-  filters: {firmOnly: true}
+  types: ["firm"]
 }')
 firm_only=$(quote_request "$request")
-jq -c '[.quotes[] | {venue: .legs[0].venue.id, quality, expiresAt}]' <<<"$firm_only" >&2
-jq -c '[.quotes[].legs[0].venue.id] as $quoted
-  | [.sources[] | select(.status == "answered" and (.venue.id | IN($quoted[]) | not)) | .venue.id]' <<<"$firm_only" >&2
+jq -c '[.quotes[] | {venue: .legs[0].venue.id, quoteId, lastLook, expiresAt}]' <<<"$firm_only" >&2
+jq -c '[.sources[] | select(.reason == "typeNotRequested" or .status == "priceOnRequest")
+  | {venue: .venue.id, offer, status, reason}]' <<<"$firm_only" >&2
 ```
 
 ```typescript TypeScript SDK
-const firm = await client.quote({
+const firm = await client.getTradeOptions({
   sell: { asset: sell.asset },
   buy: { asset: buy.asset },
   sellAmount,
-  filters: { locations: ['offChain'], firmOnly: true },
+  types: ['firm'],
+  filters: { locations: ['offChain'], ...venues },
 });
 ```
 

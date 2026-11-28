@@ -3,21 +3,24 @@
 <CodeGroup>
 
 ```bash cURL
-# Ask that venue only. Its quote trades on your account there: tradingSource names it (kind venueAccount).
+# Ask that venue only. Its quotes trade on your account there: tradingSource names it (kind venueAccount).
+# A desk answers a firm quote (quotes, quoteId) when you name it; an exchange's order book answers
+# a market quote (marketQuotes, marketQuoteId) with the least it fills at, minReceive.
 request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" --arg venue "$venue" '{
   kind: "pair", sell: {asset: $sell}, buy: {asset: $buy}, sellAmount: $amount,
   filters: {venues: {include: [$venue]}}
 }')
 quotes=$(quote "$request")
-jq -c '.sources[] | select(.status != "filteredOut") | {venue: .venue.id, status, reason}' <<<"$quotes" >&2
-quote=$(jq -c 'first(.quotes[] | select(.tradingSource.kind == "venueAccount")) // empty' <<<"$quotes")
+jq -c '.sources[] | select(.status != "filteredOut") | {venue: .venue.id, offer, status, reason}' <<<"$quotes" >&2
+quote=$(jq -c 'first((.quotes + .marketQuotes)[] | select(.tradingSource.kind == "venueAccount")) // empty' <<<"$quotes")
 if [[ -z $quote ]]; then
-  jq -c --arg v "$venue" '{venue: $v, orderable: false, sources: [.sources[] | {venue: .venue.id, status, reason}]}' <<<"$quotes"
+  jq -c --arg v "$venue" '{venue: $v, orderable: false, sources: [.sources[] | {venue: .venue.id, offer, status, reason}]}' <<<"$quotes"
   exit 0
 fi
-jq -c '{quoteId: .id, venue: .legs[0].venue.id, mode: .legs[0].venue.integrationMode, quality,
-  sell: .sell.amount, buy: .buy.amount, minOut, next: .next.kind, expiresAt}' <<<"$quote" >&2
-quote_id=$(jq -r '.id' <<<"$quote")
+jq -c '{quoteId, marketQuoteId, venue: .legs[0].venue.id, mode: .legs[0].venue.integrationMode,
+  sell: .sell.amount, buy: .buy.amount, minReceive, next: .next.kind,
+  until: (.expiresAt // .orderableUntil)}' <<<"$quote" >&2
+quote_id=$(jq -r '.quoteId // .marketQuoteId' <<<"$quote")
 ```
 
 </CodeGroup>

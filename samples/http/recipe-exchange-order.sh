@@ -11,7 +11,7 @@
 #   TETRAFI_VENUE           the venue id of your exchange account (default: the venue of the best
 #                           off-chain quote a plain search returns)
 #   TETRAFI_SELL, TETRAFI_BUY, TETRAFI_AMOUNT  the pair and the amount you sell (default 5 USDC for USDT)
-#   TETRAFI_SLIPPAGE_BPS    how far below an indicative quote you accept, in basis points (default 50)
+#   TETRAFI_SLIPPAGE_BPS    on a market quote, how far below its estimate you accept, in basis points (default 50)
 #   TETRAFI_PLACE_ORDER=1   places the order (yes also works); without it the script stops before ordering
 #
 # Progress goes to stderr; the last line printed is one JSON summary. A search with no quote you
@@ -97,21 +97,24 @@ fi
 # endregion
 
 # region recipe-exchange-quote
-# Ask that venue only. Its quote trades on your account there: tradingSource names it (kind venueAccount).
+# Ask that venue only. Its quotes trade on your account there: tradingSource names it (kind venueAccount).
+# A desk answers a firm quote (quotes, quoteId) when you name it; an exchange's order book answers
+# a market quote (marketQuotes, marketQuoteId) with the least it fills at, minReceive.
 request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" --arg venue "$venue" '{
   kind: "pair", sell: {asset: $sell}, buy: {asset: $buy}, sellAmount: $amount,
   filters: {venues: {include: [$venue]}}
 }')
 quotes=$(quote "$request")
-jq -c '.sources[] | select(.status != "filteredOut") | {venue: .venue.id, status, reason}' <<<"$quotes" >&2
-quote=$(jq -c 'first(.quotes[] | select(.tradingSource.kind == "venueAccount")) // empty' <<<"$quotes")
+jq -c '.sources[] | select(.status != "filteredOut") | {venue: .venue.id, offer, status, reason}' <<<"$quotes" >&2
+quote=$(jq -c 'first((.quotes + .marketQuotes)[] | select(.tradingSource.kind == "venueAccount")) // empty' <<<"$quotes")
 if [[ -z $quote ]]; then
-  jq -c --arg v "$venue" '{venue: $v, orderable: false, sources: [.sources[] | {venue: .venue.id, status, reason}]}' <<<"$quotes"
+  jq -c --arg v "$venue" '{venue: $v, orderable: false, sources: [.sources[] | {venue: .venue.id, offer, status, reason}]}' <<<"$quotes"
   exit 0
 fi
-jq -c '{quoteId: .id, venue: .legs[0].venue.id, mode: .legs[0].venue.integrationMode, quality,
-  sell: .sell.amount, buy: .buy.amount, minOut, next: .next.kind, expiresAt}' <<<"$quote" >&2
-quote_id=$(jq -r '.id' <<<"$quote")
+jq -c '{quoteId, marketQuoteId, venue: .legs[0].venue.id, mode: .legs[0].venue.integrationMode,
+  sell: .sell.amount, buy: .buy.amount, minReceive, next: .next.kind,
+  until: (.expiresAt // .orderableUntil)}' <<<"$quote" >&2
+quote_id=$(jq -r '.quoteId // .marketQuoteId' <<<"$quote")
 # endregion
 
 # region recipe-exchange-funds
@@ -120,26 +123,25 @@ quote_id=$(jq -r '.id' <<<"$quote")
 # …/balances?accountId={venueAccountId} reads what the account holds.
 jq -c '{readiness}' <<<"$quote" >&2
 if [[ $(jq -r '.next.kind' <<<"$quote") != order ]]; then
-  jq -c '{quoteId: .id, orderable: false, next: .next.kind, readiness}' <<<"$quote"
+  jq -c '{quoteId, marketQuoteId, orderable: false, next: .next.kind, readiness}' <<<"$quote"
   exit 0
 fi
 # endregion
 
 if [[ ${TETRAFI_PLACE_ORDER:-} != 1 && ${TETRAFI_PLACE_ORDER:-} != yes ]]; then
-  jq -c '{quoteId: .id, venue: .legs[0].venue.id, orderable: true, ordered: false}' <<<"$quote"
+  jq -c '{quoteId, marketQuoteId, venue: .legs[0].venue.id, orderable: true, ordered: false}' <<<"$quote"
   exit 0
 fi
 
 # region recipe-exchange-order
-# When the quote's minReceiveRequired is true, the venue executes within your limit: send minReceive,
-# here the quoted amount less TETRAFI_SLIPPAGE_BPS (default 50), rounded down to 8 decimal places.
-order_body=$(jq -c --argjson bps "${TETRAFI_SLIPPAGE_BPS:-50}" '{kind: "quote", quoteId: .id}
-  + (if .minReceiveRequired == true then {minReceive: ((.buy.amount | tonumber) * (10000 - $bps) / 10000
-      | . * 100000000 | floor | . / 100000000 | tostring)} else {} end)' <<<"$quote")
+# A firm quote is ordered as it stands. A market quote needs one protection: here slippageBps,
+# TETRAFI_SLIPPAGE_BPS (default 50) below its estimate. It fills whole within it or not at all.
+order_body=$(jq -c --argjson bps "${TETRAFI_SLIPPAGE_BPS:-50}" 'if .quoteId then {kind: "quote", quoteId}
+  else {kind: "market", marketQuoteId, slippageBps: $bps, timeInForce: "fok"} end' <<<"$quote")
 # Store the Idempotency-Key with your record of the order before you send it.
 idempotency_key=$(openssl rand -hex 16)
 if placed=$(tetrafi POST /api/v1/orders "$order_body" "Idempotency-Key: $idempotency_key"); then
-  jq -c '{kind, quoteId, operation: (.operation | {connectionId, operationId})}' <<<"$placed" >&2
+  jq -c '{kind, mode, quoteId, marketQuoteId, status, children: [.children[]? | {venue, venueOrderId, status}]}' <<<"$placed" >&2
 elif [[ -n $(jq -r '.error // empty' <<<"$placed" 2>/dev/null) ]]; then
   # A refusal names its code, for example FUNDING_SHORTFALL, and nothing was placed.
   exit 1
@@ -164,7 +166,7 @@ fi
 status_url=$(jq -r '.statusUrl' <<<"$recovered")
 for _ in $(seq 1 30); do
   trade=$(tetrafi GET "$status_url")
-  jq -c '{status, terminal, next}' <<<"$trade" >&2
+  jq -c '{status, terminal, filledQuantity, averagePrice, next}' <<<"$trade" >&2
   if jq -e '.terminal == true' <<<"$trade" >/dev/null; then break; fi
   wait=$(jq -r '.next | select(.kind == "wait") | .retryAfter | capture("^PT(?<s>[0-9]+)S$").s' <<<"$trade" 2>/dev/null || true)
   sleep "${wait:-10}"
@@ -176,4 +178,4 @@ jq -c '.operation | {executionStatus, legsSettlementStatus, bounds: (.bounds | {
 # endregion
 
 jq -c --arg q "$quote_id" --arg v "$venue" --arg k "$idempotency_key" --argjson t "$trade" \
-  '{venue: $v, quoteId: $q, kind: .order.kind, id: .orderId, status: $t.status, terminal: $t.terminal, idempotencyKey: $k}' <<<"$recovered"
+  '{venue: $v, quoteId: $q, kind: $t.kind, mode: $t.mode, id: .orderId, status: $t.status, terminal: $t.terminal, idempotencyKey: $k}' <<<"$recovered"
