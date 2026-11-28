@@ -157,6 +157,12 @@
               "value": "<address>",
               "disabled": true,
               "description": "A token address on `network`, in that chain's own form (EVM hex, Solana base58, Tron\nbase58check or hex; a form of another chain family matches nothing); needs `network` (otherwise 400 `ASSET_FILTER_INCOMPLETE` with `details.field`\n`address`). A token the registry does not list matches nothing, whatever it\ncalls itself."
+            },
+            {
+              "key": "ids",
+              "value": "<ids>",
+              "disabled": true,
+              "description": "Batch get: comma-separated Asset ids (`asset`), at most 100 (more is 400 `INVALID_REQUEST` naming `ids`), with no `limit` or `cursor`. The page holds, in request order, each named Asset as the listing shows it; an id this workspace cannot trade now, or no Asset, is left out. `nextCursor` is null. Combines with the other filters."
             }
           ]
         }
@@ -273,7 +279,7 @@
             "value": "application/json"
           }
         ],
-        "description": "List orders\n\nLists your workspace's orders, newest first, each in the same envelope as one order read. Filter by status, kind, assets, created time or your own order reference.",
+        "description": "List orders\n\nLists your workspace's orders, newest first, each in the same envelope as one order read. Filter by status, product (`kind`: `quote`, `market`, `limit`), integration mode (`mode`: `basic`, `advanced`), assets, created time or your own order reference. `kind=limit` lists limit orders and also takes `base`, `quote` and `venueAccountId`; `origin=external` lists, read-only, the orders seen on your connected venue accounts that were placed at the venue directly (`origin` `external`; TetraFi never acts on them).",
         "url": {
           "raw": "{{baseUrl}}/api/v1/orders",
           "host": [
@@ -305,9 +311,15 @@
             },
             {
               "key": "kind",
-              "value": "basicTrade",
+              "value": "quote",
               "disabled": true,
-              "description": ""
+              "description": "The product: `quote`, `market` or `limit` (`limit` also takes `base`, `quote` and\n`venueAccountId`)."
+            },
+            {
+              "key": "mode",
+              "value": "basic",
+              "disabled": true,
+              "description": "The integration mode: `basic` or `advanced`."
             },
             {
               "key": "from",
@@ -338,6 +350,30 @@
               "value": "<clientOrderId>",
               "disabled": true,
               "description": "Exact caller reference, including terminal orders with a reused reference."
+            },
+            {
+              "key": "base",
+              "value": "<base>",
+              "disabled": true,
+              "description": "Limit and external orders only: the base asset id of the pair, for example BTC."
+            },
+            {
+              "key": "quote",
+              "value": "<quote>",
+              "disabled": true,
+              "description": "Limit and external orders only: the quote asset id of the pair, for example USDT."
+            },
+            {
+              "key": "venueAccountId",
+              "value": "<venueAccountId>",
+              "disabled": true,
+              "description": "Limit and external orders only: the venue account the order works at, by the id its\nchildren name (children[].venueAccountId, the venue account UUID); a comma list matches\nany of them."
+            },
+            {
+              "key": "origin",
+              "value": "tetrafi",
+              "disabled": true,
+              "description": "Who placed the order: TetraFi (the default), or external: orders seen on a connected\nvenue account that were placed at the venue directly (read-only)."
             }
           ]
         }
@@ -446,10 +482,10 @@
             "key": "Idempotency-Key",
             "value": "<Idempotency-Key>",
             "disabled": true,
-            "description": "Required for API keys. Cancellation is naturally idempotent by order id."
+            "description": "Required for API keys, and for every caller of a limit order. Cancellation is naturally idempotent by order id."
           }
         ],
-        "description": "Cancel an order\n\nCancels an order before it is sent, or a pay-in still waiting for funds. The answer is the order; read its `status` and `terminal`. A `basicTrade` already sent to its venue is never cancelled at the venue: that is a 409.",
+        "description": "Cancel an order\n\nCancels an order before it is sent, or a pay-in still waiting for funds. The answer is the order; read its `status` and `terminal`. A one-shot `basic` order already sent to its venue is never cancelled at the venue: that is a 409. A limit order (`kind` `limit`) is cancelled at its venue: send an Idempotency-Key from every caller; the answer is the order with `pendingAction` `cancel`, and it reads `cancelled` once the venue confirms. A place never sent is withdrawn at once. Cancelling is always allowed, also while the workspace is frozen or the venue account is paused; an order that already ended is 409 ORDER_NOT_CANCELLABLE.",
         "url": {
           "raw": "{{baseUrl}}/api/v1/orders/:orderId/cancel",
           "host": [
@@ -657,7 +693,7 @@
             "value": "application/json"
           }
         ],
-        "description": "Get indicative prices\n\nReturns each venue's indicative price for one pair, from prices already observed; no venue is asked. Use it to show prices or size a trade, then request quotes to trade.",
+        "description": "Get indicative prices\n\nReturns every source that prices one pair for this workspace, two-sided: each venue book's bids and asks, labelled by kind, firmness and size meaning, from prices already observed; no venue is asked. Use it to show a book or size a trade, then request quotes to trade.",
         "url": {
           "raw": "{{baseUrl}}/api/v1/prices",
           "host": [
@@ -667,6 +703,88 @@
             "api",
             "v1",
             "prices"
+          ],
+          "query": [
+            {
+              "key": "base",
+              "value": "<base>",
+              "disabled": false,
+              "description": "The Asset priced (BTC), an id from GET /assets; level sizes are in its units"
+            },
+            {
+              "key": "quote",
+              "value": "<quote>",
+              "disabled": false,
+              "description": "The Asset prices are in (USDT): a level's price is quote units per one base unit"
+            },
+            {
+              "key": "depth",
+              "value": "0",
+              "disabled": true,
+              "description": "Levels per side per source, 1 to 50; default 20"
+            },
+            {
+              "key": "pricing",
+              "value": "<pricing>",
+              "disabled": true,
+              "description": "raw (default): levels as published; allIn: each venue account's own taker fee applied to exchange levels (asks up, bids down)"
+            },
+            {
+              "key": "scope",
+              "value": "<scope>",
+              "disabled": true,
+              "description": "connected (default): the workspace's venue accounts and the keyless public books it may use; all: every public book too, those it cannot use marked reference"
+            },
+            {
+              "key": "aggregate",
+              "value": "<aggregate>",
+              "disabled": true,
+              "description": "Comma-separated indicative, derived, estimates, routes: the source kinds also merged into the aggregated book and the sweep besides live depth. Sources always list every source"
+            },
+            {
+              "key": "network",
+              "value": "<network>",
+              "disabled": true,
+              "description": "testnet or mainnet: the one network every source runs on. Default: the deployment's own (testnet where testnet sites exist)"
+            },
+            {
+              "key": "venues.include",
+              "value": "<venues.include>",
+              "disabled": true,
+              "description": "Comma-separated venue ids to keep"
+            },
+            {
+              "key": "venues.exclude",
+              "value": "<venues.exclude>",
+              "disabled": true,
+              "description": "Comma-separated venue ids to drop"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Get corridor estimates",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "description": "Get corridor estimates\n\nReturns one venue's historical estimate for each corridor of a pair it was recently observed on: estimates from recent quotes, not live prices. Nothing can be ordered from them and no venue is asked.",
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/prices/corridors",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "prices",
+            "corridors"
           ],
           "query": [
             {
@@ -683,21 +801,21 @@
             },
             {
               "key": "sellAmount",
-              "value": "<sellAmount>",
+              "value": "10000",
               "disabled": true,
-              "description": "The exact sell amount, a decimal in Asset units; send exactly one of sellAmount, buyAmount or sizes"
+              "description": "The exact sell amount, a decimal in Asset units; send exactly one of sellAmount or buyAmount"
             },
             {
               "key": "buyAmount",
-              "value": "<buyAmount>",
+              "value": "10000",
               "disabled": true,
               "description": "The exact buy amount, a decimal in Asset units"
             },
             {
-              "key": "sizes",
-              "value": "<sizes>",
-              "disabled": true,
-              "description": "1 to 8 comma-separated positive sell amounts"
+              "key": "venues.include",
+              "value": "<venues.include>",
+              "disabled": false,
+              "description": "Exactly one venue id: the venue whose corridors are estimated"
             },
             {
               "key": "sell.network",
@@ -712,16 +830,16 @@
               "description": "CAIP-2 network pin for the buy side"
             },
             {
-              "key": "venues.include",
-              "value": "<venues.include>",
+              "key": "networks.sell",
+              "value": "<networks.sell>",
               "disabled": true,
-              "description": "Comma-separated venue ids to keep"
+              "description": "Comma-separated CAIP-2 networks the sell side may use; non-empty"
             },
             {
-              "key": "venues.exclude",
-              "value": "<venues.exclude>",
+              "key": "networks.buy",
+              "value": "<networks.buy>",
               "disabled": true,
-              "description": "Comma-separated venue ids to drop"
+              "description": "Comma-separated CAIP-2 networks the buy side may use; non-empty"
             },
             {
               "key": "variants.sell",
@@ -734,18 +852,6 @@
               "value": "<variants.buy>",
               "disabled": true,
               "description": "any | nativeOnly"
-            },
-            {
-              "key": "locations",
-              "value": "<locations>",
-              "disabled": true,
-              "description": "Comma-separated singleChain, crossChain, offChain"
-            },
-            {
-              "key": "modalities",
-              "value": "<modalities>",
-              "disabled": true,
-              "description": "Comma-separated amm, solver, bridge, rfq, orderBook, fiat"
             }
           ]
         }
@@ -762,7 +868,7 @@
             "value": "application/json"
           }
         ],
-        "description": "Stream indicative prices\n\nStreams indicative prices for up to 25 pairs as server-sent events. You get a `snapshot` event, shaped like a Get prices answer for one pair, whenever that pair's prices change.",
+        "description": "Stream indicative prices\n\nStreams up to 25 pairs as server-sent events: a `snapshot` event, shaped like a Get prices answer for one pair with its `seq`, whenever that pair's sources change, at most once per `throttleMs`.",
         "url": {
           "raw": "{{baseUrl}}/api/v1/prices/stream",
           "host": [
@@ -779,37 +885,43 @@
               "key": "pairs",
               "value": "<pairs>",
               "disabled": false,
-              "description": "1 to 25 comma-separated SELL:BUY Asset pairs (USDC:USDT,USDC:ZAR)"
+              "description": "1 to 25 comma-separated BASE:QUOTE Asset pairs (BTC:USDT,ETH:USDT)"
             },
             {
-              "key": "sellAmount",
-              "value": "<sellAmount>",
+              "key": "throttleMs",
+              "value": "0",
+              "disabled": true,
+              "description": "At most one frame per pair this often, in milliseconds: 100 to 60000; default 250"
+            },
+            {
+              "key": "depth",
+              "value": "0",
               "disabled": true,
               "description": "As GET /prices, applied to every pair"
             },
             {
-              "key": "buyAmount",
-              "value": "<buyAmount>",
+              "key": "pricing",
+              "value": "<pricing>",
               "disabled": true,
               "description": "As GET /prices, applied to every pair"
             },
             {
-              "key": "sizes",
-              "value": "<sizes>",
+              "key": "scope",
+              "value": "<scope>",
               "disabled": true,
-              "description": "1 to 8 comma-separated positive sell amounts, applied to every pair; pairs × sizes at most 125"
+              "description": "As GET /prices, applied to every pair"
             },
             {
-              "key": "sell.network",
-              "value": "<sell.network>",
+              "key": "aggregate",
+              "value": "<aggregate>",
               "disabled": true,
-              "description": "CAIP-2 network pin for the sell side"
+              "description": "As GET /prices, applied to every pair"
             },
             {
-              "key": "buy.network",
-              "value": "<buy.network>",
+              "key": "network",
+              "value": "<network>",
               "disabled": true,
-              "description": "CAIP-2 network pin for the buy side"
+              "description": "As GET /prices, applied to every pair"
             },
             {
               "key": "venues.include",
@@ -822,30 +934,6 @@
               "value": "<venues.exclude>",
               "disabled": true,
               "description": "Comma-separated venue ids to drop"
-            },
-            {
-              "key": "variants.sell",
-              "value": "<variants.sell>",
-              "disabled": true,
-              "description": "any | nativeOnly"
-            },
-            {
-              "key": "variants.buy",
-              "value": "<variants.buy>",
-              "disabled": true,
-              "description": "any | nativeOnly"
-            },
-            {
-              "key": "locations",
-              "value": "<locations>",
-              "disabled": true,
-              "description": "Comma-separated singleChain, crossChain, offChain"
-            },
-            {
-              "key": "modalities",
-              "value": "<modalities>",
-              "disabled": true,
-              "description": "Comma-separated amm, solver, bridge, rfq, orderBook, fiat"
             }
           ]
         }
@@ -865,14 +953,14 @@
             "key": "Idempotency-Key",
             "value": "<Idempotency-Key>",
             "disabled": true,
-            "description": "Makes a retry safe; optional. 1 to 255 bytes; a UUID is a good choice. A retry with the same key and the same body, from the same credential's owner in the same workspace within 24 hours, returns the first answer (header Idempotent-Replayed: true; its quotes may have expired since) and asks no venue again. The same key with a different body answers 409 IDEMPOTENCY_CONFLICT; a retry while the first is still running waits for its answer. Refusals are not stored. Not accepted with Accept: text/event-stream (400 IDEMPOTENCY_KEY_INVALID): a streamed answer cannot be replayed."
+            "description": "Makes a retry safe; optional. 1 to 255 bytes; a UUID is a good choice. A retry with the same key and the same body, from the same quote owner (the same API key, or the same member's session; a sibling key or the key's member is another owner, 403 IDEMPOTENCY_AUTHORITY_REQUIRED) in the same workspace within 24 hours, returns the first answer (header Idempotent-Replayed: true) and asks no venue again. The answer is returned only while its quotes are still held under the venue connection, key and control revisions, the API key's wallet grants and the member's Trade right on each paying wallet they were priced under; otherwise 409 QUOTE_REPLAY_SCOPE_CHANGED. Once any of its quotes is past retention (its retainUntil), 410 QUOTE_REPLAY_EXPIRED. In both cases nothing is asked. The same key with a different body answers 409 IDEMPOTENCY_CONFLICT; a retry while the first is still running waits for its answer. Refusals are not stored; a firm request (firmness firm) keeps its claim once admitted, so a retry after its refusal answers 409 IDEMPOTENCY_OUTCOME_UNKNOWN and asks no desk again. A replay of an answer whose prices were not confirmed in time answers 504 QUOTE_RELEASE_DEADLINE_EXCEEDED. Not accepted with Accept: text/event-stream (400 IDEMPOTENCY_KEY_INVALID): a streamed answer cannot be replayed."
           },
           {
             "key": "Content-Type",
             "value": "application/json"
           }
         ],
-        "description": "Request quotes\n\nOne request covers every venue your workspace can use, and filters narrow it. You get `quotes`, best first, and each venue's outcome in `sources`; `answeredFrom` says where the answer came from: `venues` when any venue was contacted, `cache` otherwise. Order a quote by its `id`.",
+        "description": "Request quotes\n\nOne request covers every venue your workspace can use, and filters narrow it. You get `quotes`, best first, and each venue's outcome in `sources`; `answeredFrom` says where the answer came from: `venues` when any venue was contacted, `cache` otherwise. Order a quote by its `id`. `kind: requote` asks a quote's venue again; `kind: venue` asks one venue again inside an earlier request and answers that venue's row, with `askedWithin` naming the request.",
         "url": {
           "raw": "{{baseUrl}}/api/v1/quotes",
           "host": [
@@ -940,7 +1028,7 @@
             "value": "application/json"
           }
         ],
-        "description": "Every account the workspace holds, with positions and reading states\n\nOne row per custody vault, company wallet and venue account the credential may discover, ordered by a keyset cursor (limit 1 to 500, default 20). Filter with kind (kind=venueAccount for the venue accounts), venue, ids and environment; an API key reads the workspace scope only, and scope=personal is refused SCOPE_NOT_SUPPORTED. Every reading carries its state and observedAt. unreachable names each account whose amounts are not current: source account, id its account id, and reason the reading's unavailable reason, stale or partial.",
+        "description": "Every account the workspace holds, with positions and reading states\n\nOne row per custody vault, company wallet and venue account the credential may discover, keyset-paged (limit 1 to 500, default 20). Every reading carries its state and observedAt; unreachable names each account whose amounts are not current. An API key reads the workspace scope only (scope=personal is SCOPE_NOT_SUPPORTED).",
         "url": {
           "raw": "{{baseUrl}}/api/v1/workspaces/:workspaceId/accounts",
           "host": [
@@ -1160,15 +1248,9 @@
           {
             "key": "Accept",
             "value": "application/json"
-          },
-          {
-            "key": "Cache-Control",
-            "value": "<Cache-Control>",
-            "disabled": true,
-            "description": "`no-cache` reads the venue account named by `accountId` at its venue now"
           }
         ],
-        "description": "Read balances across workspace accounts\n\nOne row per account, asset and network the workspace can see, from recorded balances. `Cache-Control: no-cache` with one venue `accountId` reads that venue now; any other `no-cache` read is 400.",
+        "description": "Read balances across workspace accounts\n\nOne row per account, asset and network the workspace can see, from the balances TetraFi has stored; this read never asks a venue. `accountId` is the accounts-list id (`acct_…`) on every row and in the filter; a venue row also names its `venueAccountId`. `include=freshness` adds `included.freshness`: the freshness of each venue account the filters select, by `accountId`, on every page, including one with no rows, from the same snapshot as the rows: `asOf` is `null` until TetraFi has read the account under its current key, and `refreshing` says a read is queued or running. A signed-in member's read queues a read of each venue account whose copy is older than its target, with or without the include; an API key or OAuth client reads the stored copy and queues nothing. A row's `valueUsd` is set only at a current reference price (`usdPrice` then carries `unitPriceUsd` and `source`); a retained, unsupported or unavailable price leaves it `null` with `usdPrice` naming the state and code, and a zero amount is worth exactly 0. `read=live` with one venue account's `accountId` is a signed-in member's live read for a withdrawal: an API key or OAuth client is refused 403 VENUE_PAYMENT_ACTION_MEMBER_SESSION_REQUIRED before any venue read; any other `read=live` read is 400. `Cache-Control` changes nothing: every read without `read=live` answers the stored copy.",
         "url": {
           "raw": "{{baseUrl}}/api/v1/workspaces/:workspaceId/balances",
           "host": [
@@ -1198,7 +1280,7 @@
               "key": "accountId",
               "value": "<accountId>",
               "disabled": true,
-              "description": ""
+              "description": "One account by its accounts-list id (`acct_…`, from `GET …/accounts`), the only id this\nfilter takes: an id the workspace has no readable account under (a native id such as a venue\naccount's UUID included) is 404 ACCOUNT_NOT_FOUND, a malformed one 400."
             },
             {
               "key": "network",
@@ -1213,16 +1295,28 @@
               "description": "`field` or `-field`, field one of `id` (the default), `accountId`, `asset`, `network`,\n`valueUsd` (unvalued rows last either way) and `observedAt`."
             },
             {
+              "key": "include",
+              "value": "account",
+              "disabled": true,
+              "description": "Related objects to expand into `included`, comma-separated. It changes no row and is not\npart of the list's cursors."
+            },
+            {
               "key": "limit",
               "value": "0",
               "disabled": true,
-              "description": ""
+              "description": "Rows per page, default 25: 1 to 100, or 1 to 1000 when `accountId` names one account and the\norder is the default `id` (one account's whole reading in one page)."
             },
             {
               "key": "cursor",
               "value": "<cursor>",
               "disabled": true,
               "description": ""
+            },
+            {
+              "key": "read",
+              "value": "stored",
+              "disabled": true,
+              "description": "`stored` (the default): TetraFi's stored copy. `live`: a signed-in member reads one venue\naccount at its venue now, for a withdrawal; it needs `accountId` naming that venue account\nonce (else 400 naming `read`), and an API key or OAuth client is refused 403\nVENUE_PAYMENT_ACTION_MEMBER_SESSION_REQUIRED before any venue read."
             }
           ],
           "variable": [
@@ -1340,7 +1434,7 @@
             "value": "application/json"
           }
         ],
-        "description": "List the workspace's money movements\n\nSigned-in sessions, and API keys (unsigned) holding treasury_read or settlements_read. Every money movement of the workspace as one Movement list, newest first by occurredAt (sort=-occurredAt, the default) or oldest first (sort=occurredAt, which needs from: the window is read whole and refused past 1,000 movements): treasury transfers, payouts and agent payments, venue deposits and withdrawals, LP bank payouts and deposits, deferred deposits, withdrawals and claims, and venue accounts' settlement transfers. Each source is read through its own list route as the caller and keeps that route's permission, visibility and API-key scope rules: treasury kinds need View wallets (treasury_read for a key), venue kinds View orders and View wallets in a signed-in session, LP bank kinds an LP workspace with View settlements, deferred kinds the workspace's settlement read, and settlement transfers View settlements (settlements_read for a key), read per venue account from their settlement owner (they have no other read): the accountId values, else every venue account the caller's account list names (more than 100 is 400 asking for accountId). A source the caller cannot read is left out, never widened; when every source refuses, or the one kind named refuses, the answer is that refusal. Any other failed source read refuses the page with 503 MOVEMENTS_SOURCE_UNAVAILABLE naming the source; narrow kind to read the rest. data is the source's own record. Filters (comma = any of): kind, direction, accountId, asset, network (CAIP-2), status, tradeId (the taker's trade a venue deposit declaration or withdrawal funds), subjectId (the source record's own id), agentId (agent payments only), deskId, ownerUserId and directUserId (one value each, deferred kinds only, passed to the deferred read as its own scope), windowId (one settlement window, settlement transfers only), and the half-open window from/to over occurredAt. The first page pins the window's end, so later pages read the same selection; a cursor is bound to the sort and every filter. fields=a,b returns only those row fields (id, kind, status, direction and occurredAt always kept). include=account,trade adds each row's account by accountId and trade by tradeId, as their own GETs answer the caller, or null with their refusal. Counts and per-asset sums are GET …/movements:aggregate.",
+        "description": "List the workspace's money movements\n\nEvery money movement of the workspace as one Movement list, newest first by default, for signed-in sessions and API keys (signed or unsigned) holding treasury_read or settlements_read. Each source keeps its own route's permission and visibility; an unreadable source is left out, a failed one is 503 MOVEMENTS_SOURCE_UNAVAILABLE.",
         "url": {
           "raw": "{{baseUrl}}/api/v1/workspaces/:workspaceId/movements",
           "host": [
@@ -1370,7 +1464,7 @@
               "key": "accountId",
               "value": "<accountId>",
               "disabled": true,
-              "description": "Comma-separated account IDs"
+              "description": "Comma-separated accounts-list ids (`acct_…`, from `GET …/accounts`). An id this workspace has no account under (unknown, another workspace's, or a native id such as a venue account's) is 404 ACCOUNT_NOT_FOUND; a malformed one is 400 naming `accountId`"
             },
             {
               "key": "asset",
@@ -1454,7 +1548,7 @@
               "key": "include",
               "value": "<include>",
               "disabled": true,
-              "description": "Related objects to expand into `included`, comma-separated. `account`: each row's account by accountId; `trade`: each row's trade by tradeId; each as its own GET answers the caller, or null with that GET's refusal. `observation` (needs accountId): how current each named venue account's settlement record is, keyed by that id: lastSuccessfulReadAt, observationState, completeness, observationPeriod (of windowId), reasonCode and walletArrivalGaps, or null with the read's refusal."
+              "description": "Related objects to expand into `included`, comma-separated. `account`: each row's account by accountId; `trade`: each row's trade by tradeId; each as its own GET answers the caller, or null with that GET's refusal. `observation` (needs accountId): how current each named venue account's settlement record is, keyed by its `venueAccountId` (a wallet or bank account has none): lastSuccessfulReadAt, observationState, completeness, observationPeriod (of windowId), reasonCode and walletArrivalGaps, or null with the read's refusal."
             },
             {
               "key": "fields",
@@ -1496,7 +1590,7 @@
             "value": "application/json"
           }
         ],
-        "description": "Read one money movement\n\nSigned-in sessions, and API keys (unsigned) holding treasury_read or settlements_read. One movement by its id (kind:sourceId, as the list returns it), exactly as the list returns its row: the source is read through its own list route as the caller, with that route's permission and visibility rules, and the row is projected the same way. A source that refuses the caller answers with its own refusal; a movement that does not exist, belongs to another workspace or is hidden from the caller is 404 MOVEMENT_NOT_FOUND. A movement older than the read reaches (20 owner pages of its source) is 503 MOVEMENTS_SOURCE_UNAVAILABLE, never 404.",
+        "description": "Read one money movement\n\nOne movement by its id (kind:sourceId), exactly as the list returns its row, for signed-in sessions and API keys (signed or unsigned) holding treasury_read or settlements_read. A missing, foreign or hidden movement is 404 MOVEMENT_NOT_FOUND; one older than the read reaches is 503 MOVEMENTS_SOURCE_UNAVAILABLE.",
         "url": {
           "raw": "{{baseUrl}}/api/v1/workspaces/:workspaceId/movements/:movementId",
           "host": [
@@ -1621,13 +1715,13 @@
               "key": "kind",
               "value": "all",
               "disabled": true,
-              "description": "all, order or venueTrade. Default: all for taker and umbrella; for maker the\nfills default (on-chain orders); umbrella has orders only."
+              "description": "all, order, venueTrade or venueOrder (an order worked at the venue). Default: all for taker\nand umbrella; for maker the fills default (on-chain orders); umbrella has orders only, maker\nno venue orders."
             },
             {
               "key": "status",
               "value": "pending",
               "disabled": true,
-              "description": "The trade's order status, matched against a row's `status` (`PublicOrderStatus`, the value\nits order read answers). Taker projections (mine, workspace) only; a venue trade has none,\nso `kind=all` leaves venue trades out by name."
+              "description": "The trade's order status, matched against a row's `status` (`PublicOrderStatus`, the value\nits order read answers). Taker projections (mine, workspace) only; a venue trade has none,\nso `kind=all` leaves venue trades out by name (a venue order has one)."
             },
             {
               "key": "settlementStatus",
@@ -2093,7 +2187,7 @@
             "value": "application/json"
           }
         ],
-        "description": "Read the venue account's deposit history\n\nRead the deposits a venue credited to the account over up to 30 days, for every asset and network asked for in one read (comma lists; omit them for all). Items arrive oldest first; a pair that could not be read is named in `unreachable`, never shown as empty.",
+        "description": "Read the venue account's deposit history\n\nRead the deposits a venue credited to the account over up to 30 days, for every asset and network asked for in one read (comma lists; omit them for all). Items arrive oldest first; a pair that could not be read is named in `unreachable`, never shown as empty. Served from TetraFi's stored copy of the venue's history, refreshed in the background: `freshness` says how fresh it is and `coverage` names each pair shown from a reading (its read time and any later failed attempt). A member's read of a due copy asks for a refresh first; an API key reads the copy as it is. A pair never read under the account's current key is unreachable with VENUE_ACCOUNT_READ_NOT_OBSERVED; a reading dropped because the key or connection changed while it ran carries VENUE_ACCOUNT_READ_REBOUND; a stored pair that could not be read back, VENUE_ACCOUNT_READ_UNREADABLE.",
         "url": {
           "raw": "{{baseUrl}}/api/v1/workspaces/:workspaceId/venue-accounts/:venueAccountId/deposit-history",
           "host": [
@@ -2172,7 +2266,7 @@
             "value": "application/json"
           }
         ],
-        "description": "Read how to deposit into the venue account\n\nRead where to deposit into a venue account: an address for an asset and network, or bank details for a fiat asset sent without a network.",
+        "description": "Read how to deposit into the venue account\n\nRead where to deposit into a venue account: an address for an asset and network, or bank details for a fiat asset sent without a network. A read with any selector (asset, network, providerBankId or payInLegId) is a payment action read live at the venue and needs a signed-in member: an API key or OAuth client is refused 403 VENUE_PAYMENT_ACTION_MEMBER_SESSION_REQUIRED before any venue read. Without a selector, members and keys read TetraFi's stored copy of the account's deposit routes, with how fresh it is (`freshness`): each asset and network in `options` with the venue's own terms (`routeTerms`), and each bank currency in `bankRoutes` with what TetraFi read and the route's facts, never a deposit reference or receiving details. The answer never waits on the venue: when a signed-in member opens a copy older than an hour, TetraFi reads the venue again in the background and the answer says `refreshing`; an API key reads the copy and never starts a venue read. No reading under the account's current key yet is 409 VENUE_ACCOUNT_READ_NOT_OBSERVED, with `details.resource` `depositRoutes` and `details.freshness`.",
         "url": {
           "raw": "{{baseUrl}}/api/v1/workspaces/:workspaceId/venue-accounts/:venueAccountId/deposit-instructions",
           "host": [
@@ -2239,7 +2333,7 @@
             "value": "application/json"
           }
         ],
-        "description": "Read the venue account's signed positions and credit line\n\nRead a venue account's signed positions and credit line. A signed-in member reads the venue live; a key reads the last recorded observation.",
+        "description": "Read the venue account's signed positions and credit line\n\nRead TetraFi's stored copy of a venue account's signed positions and credit line, with how fresh each is (`freshness` for the positions, `credit.freshness` for the credit line). The answer never waits on the venue: when a signed-in member opens a copy older than its freshness target, TetraFi reads the venue again in the background and the answer says `refreshing`; an API key reads the copy and never starts a venue read. No reading under the account's current key yet is 409 VENUE_ACCOUNT_READ_NOT_OBSERVED, with `details.freshness`.",
         "url": {
           "raw": "{{baseUrl}}/api/v1/workspaces/:workspaceId/venue-accounts/:venueAccountId/ledger",
           "host": [
