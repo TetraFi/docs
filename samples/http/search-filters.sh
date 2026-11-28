@@ -93,7 +93,7 @@ outcome() {
     request: $name,
     quotes: (.quotes | length),
     marketQuotes: (.marketQuotes | length),
-    locations: ([(.quotes + .marketQuotes)[].location.kind] | unique),
+    locations: ([.quotes[], .marketQuotes[] | .location.kind] | unique),
     sources: (.sources | length),
     outcomes: (reduce .sources[] as $s ({}; .[$s.status] += 1))
   }' <<<"$2")
@@ -290,7 +290,7 @@ outcome slippageBuyExact "$protected_exact"
 # each filter left behind.
 jq -nc --arg sell "$sell" --arg buy "$buy" --arg venue "$venue" \
   --argjson assets "$(jq '.items | length' <<<"$assets")" --argjson results "$results" \
-  --argjson include "$(jq -c '[(.quotes + .marketQuotes)[].legs[0].venue.id] | unique' <<<"$only")" \
+  --argjson include "$(jq -c '[.quotes[], .marketQuotes[] | .legs[0].venue.id] | unique' <<<"$only")" \
   --argjson excluded "$(jq -c --arg v "$venue" '[.sources[] | select(.venue.id == $v) | .status]' <<<"$without")" \
   --argjson variants "$(jq -c '[(.quotes + .marketQuotes)[] | [.sell.variant.kind, .buy.variant.kind]] | unique' <<<"$native")" \
   --argjson variantReasons "$(jq -c '[.sources[] | select(.status != "answered") | .reason] | unique' <<<"$native")" \

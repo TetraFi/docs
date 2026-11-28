@@ -87,13 +87,18 @@ request=$(jq -n --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" \
 quotes=$(quote "$request")
 # A firm quote (quoteId q_) fills at its exact price; a market quote (marketQuoteId mq_) is an
 # estimate with a bound. Take the first one you can order now, firm first.
-first=$(jq -c 'first(.quotes[] | select(.next.kind == "order")) // first(.marketQuotes[] | select(.next.kind == "order")) // empty' <<<"$quotes")
-if [[ -z $first ]]; then
+firm=$(jq -c 'first(.quotes[] | select(.next.kind == "order")) // empty' <<<"$quotes")
+market=$(jq -c 'first(.marketQuotes[] | select(.next.kind == "order")) // empty' <<<"$quotes")
+if [[ -n $firm ]]; then
+  quote_id=$(jq -r '.quoteId' <<<"$firm") first_until=$(jq -r '.expiresAt' <<<"$firm")
+  jq -c '{quoteId, venue: .legs[0].venue.id, buy: .buy.amount, expiresAt}' <<<"$firm" >&2
+elif [[ -n $market ]]; then
+  quote_id=$(jq -r '.marketQuoteId' <<<"$market") first_until=$(jq -r '.orderableUntil' <<<"$market")
+  jq -c '{marketQuoteId, venue: .legs[0].venue.id, buy: .buy.amount, minReceive, orderableUntil}' <<<"$market" >&2
+else
   jq -c '{error: "NO_ORDERABLE_QUOTE", sources: [.sources[] | {venue: .venue.id, offer, status, reason}]}' <<<"$quotes" >&2
   exit 1
 fi
-quote_id=$(jq -r '.quoteId // .marketQuoteId' <<<"$first")
-jq -c '{quoteId, marketQuoteId, venue: .legs[0].venue.id, buy: .buy.amount, minReceive, expiresAt, orderableUntil}' <<<"$first" >&2
 
 # region requote-again
 # Ask the same venue again for the same pair and amount. The answer is a new quote of the same
@@ -190,7 +195,7 @@ if [[ ${TETRAFI_EXPIRED:-} == yes ]]; then
   # Ordering a quote after its expiry (expiresAt, or orderableUntil for a market quote) is refused
   # with 410 QUOTE_EXPIRED and next.kind "requote"; nothing is sent and the venue is not asked
   # again. Requote it, up to 10 minutes after it expired, to get a fresh price from that venue.
-  expires=$(jq -r '.expiresAt // .orderableUntil' <<<"$first")
+  expires=$first_until
   until [[ $(date -u +%Y-%m-%dT%H:%M:%S) > ${expires%.*} ]]; do sleep 1; done
   if [[ $quote_id == mq_* ]]; then
     lapsed_body="{\"kind\":\"market\",\"marketQuoteId\":\"$quote_id\",\"slippageBps\":50}"
@@ -209,7 +214,7 @@ if [[ ${TETRAFI_EXPIRED:-} == yes ]]; then
   fi
   # endregion
   summary=$(jq -c --arg e "$(error_of "$lapsed")" --argjson n "$(jq -c '.next' <<<"$lapsed")" \
-    --arg r "$(jq -r '(.quotes + .marketQuotes)[0].requoteOf // empty' <<<"$refreshed")" \
+    --arg r "$(jq -r 'first(.quotes[]?, .marketQuotes[]?) | .requoteOf // empty' <<<"$refreshed")" \
     '. + {expired: {error: $e, next: $n, requoteOf: $r}}' <<<"$summary")
 fi
 

@@ -103,7 +103,7 @@ jq -c '(.quotes + .marketQuotes)[0] // empty | {buy: .buy.amount, buyIsString: (
   expiresAt, orderableUntil, observedAt}' <<<"$quotes" >&2
 # endregion
 if [[ $(jq '.quotes + .marketQuotes | length' <<<"$quotes") -gt 0 ]]; then
-  jq -e '(.quotes + .marketQuotes)[0].buy.amount | type == "string"' <<<"$quotes" >/dev/null || fail AMOUNT_NOT_STRING
+  jq -e 'first(.quotes[], .marketQuotes[]) | .buy.amount | type == "string"' <<<"$quotes" >/dev/null || fail AMOUNT_NOT_STRING
   # A firm quote has expiresAt, a market quote orderableUntil and observedAt; every time present is RFC 3339.
   jq -e '(.quotes + .marketQuotes)[0] | [.expiresAt, .orderableUntil, .observedAt] | map(select(. != null))
     | all(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9:]+)$"))' <<<"$quotes" >/dev/null \

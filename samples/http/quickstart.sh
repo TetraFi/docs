@@ -204,13 +204,19 @@ quotes=$(tetrafi POST /api/v1/quotes "$request")
 # the venue's exact price until expiresAt) and marketQuotes holds market quotes (marketQuoteId mq_,
 # an estimate never filled below its minReceive). Take the best one you can order now, firm first.
 # If there is none, sources lists every venue asked with its status and reason.
-quote=$(jq -c 'first(.quotes[] | select(.next.kind == "order"))
-  // first(.marketQuotes[] | select(.next.kind == "order")) // empty' <<<"$quotes")
-[[ -n $quote ]] || fail_no_actionable_quote "$quotes"
-quote_id=$(jq -r '.quoteId // .marketQuoteId' <<<"$quote")
-jq -c '{quoteId, marketQuoteId, venue: .legs[0].venue.id, mode: .legs[0].venue.integrationMode,
-  sell: .sell.amount, buy: .buy.amount, minReceive, next: .next.kind,
-  until: (.expiresAt // .orderableUntil)}' <<<"$quote" >&2
+firm=$(jq -c 'first(.quotes[] | select(.next.kind == "order")) // empty' <<<"$quotes")
+market=$(jq -c 'first(.marketQuotes[] | select(.next.kind == "order")) // empty' <<<"$quotes")
+if [[ -n $firm ]]; then
+  quote_id=$(jq -r '.quoteId' <<<"$firm")
+  jq -c '{quoteId, venue: .legs[0].venue.id, mode: .legs[0].venue.integrationMode,
+    sell: .sell.amount, buy: .buy.amount, next: .next.kind, expiresAt}' <<<"$firm" >&2
+elif [[ -n $market ]]; then
+  quote_id=$(jq -r '.marketQuoteId' <<<"$market")
+  jq -c '{marketQuoteId, venue: .legs[0].venue.id, mode: .legs[0].venue.integrationMode,
+    sell: .sell.amount, buy: .buy.amount, minReceive, next: .next.kind, orderableUntil}' <<<"$market" >&2
+else
+  fail_no_actionable_quote "$quotes"
+fi
 # endregion
 
 if [[ ${TETRAFI_PLACE_ORDER:-} != 1 ]]; then
@@ -224,16 +230,16 @@ fi
 # A retry with the same key and body returns the first answer, never a second order.
 order_record=$(order_record_path "$quote_id")
 if [[ ! -e $order_record && ! -L $order_record ]]; then
-  if [[ $quote_id == mq_* ]]; then
+  if [[ -n $firm ]]; then
+    # A firm quote is ordered as it stands: no protection, it fills at its price or not at all.
+    order_body=$(jq -c '{kind: "quote", quoteId}' <<<"$firm")
+  else
     # A market order needs exactly one protection: your slippageBps against the estimate, or
     # the market quote's own minReceive (maxPay on a buyAmount request). It never fills past it.
     order_body=$(jq -c --arg bps "${TETRAFI_SLIPPAGE_BPS:-}" '{kind: "market", marketQuoteId}
       + if $bps != "" then {slippageBps: ($bps | tonumber)}
         elif .minReceive then {minReceive: .minReceive.amount}
-        else {maxPay: .maxPay.amount} end' <<<"$quote")
-  else
-    # A firm quote is ordered as it stands: no protection, it fills at its price or not at all.
-    order_body=$(jq -c '{kind: "quote", quoteId}' <<<"$quote")
+        else {maxPay: .maxPay.amount} end' <<<"$market")
   fi
   save_order_record "$quote_id" "$(openssl rand -hex 16)" "$order_body"
 fi

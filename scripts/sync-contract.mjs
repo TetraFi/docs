@@ -152,9 +152,9 @@ const FIRST_CODES = [
   ['INVALID_REQUEST', 'Correct the request as `message` and `details` say, then send it again.'],
   ['RATE_LIMITED', 'Wait `Retry-After` seconds, then retry ([Rate limits](/reference/rate-limits)).'],
   ['QUOTE_NOT_FOUND', 'No quote with this id is available to you. Check the id, or request a new quote.'],
-  ['QUOTE_EXPIRED', 'Past `expiresAt`; `next` is `requote`: [requote it](/search/firmness-and-lifetime#refresh-an-expired-quote).'],
+  ['QUOTE_EXPIRED', 'Past `expiresAt` or `orderableUntil`; `next` is `requote`: [requote it](/search/firmness-and-lifetime#refresh-an-expired-quote).'],
   ['QUOTE_NOT_HELD', 'The quote is no longer held, so nothing was sent: [requote it](/search/firmness-and-lifetime#requote-a-quote).'],
-  ['MIN_RECEIVE_REQUIRED', 'The quote card\'s `minReceiveRequired` is true: set `minReceive` on the order.'],
+  ['PROTECTION_REQUIRED', 'A market order needs exactly one of `slippageBps`, `minReceive` or `maxPay`; `details.field` names what to send ([Market orders](/trade/market-orders)).'],
   ['INSUFFICIENT_BALANCE', 'Add funds or lower the amount, then place the order again.'],
   ['IDEMPOTENCY_KEY_REQUIRED', 'Send an `Idempotency-Key` header with every `POST /api/v1/orders`.'],
   ['IDEMPOTENCY_CONFLICT', 'The key was used for a different body. Fix your code, then [recover by quote](/trade/orders#recover-an-order-by-its-quote).'],
@@ -227,16 +227,17 @@ function errorCodesPage() {
       'EMAIL', 'EXPORT', 'FORBIDDEN', 'IDEMPOTENCY', 'IDEMPOTENT', 'INCLUDE', 'INSUFFICIENT_PERMISSION', 'INSUFFICIENT_SCOPE',
       'INSUFFICIENT_WORKSPACE_PERMISSION', 'INTEGRATION', 'INVALID', 'IP', 'JWT', 'KEY', 'METADATA', 'METHOD', 'MFA', 'MISSING',
       'LIMIT', 'MEMBER', 'NOT', 'RATE', 'REPLAY', 'REQUEST_BODY_TOO_LARGE', 'REQUEST_UNPROCESSABLE', 'RESOURCE', 'RETURN_URL', 'SCHEMA', 'SCOPE',
-      'SECOND_PROOF', 'SERVICE_ACCOUNT', 'SESSION', 'SIGNED_KEY', 'STEP_UP', 'SUB', 'UNSUPPORTED', 'USER', 'VALIDATION', 'WORKSPACE']],
+      'SECOND_FACTOR', 'SECOND_PROOF', 'SERVICE_ACCOUNT', 'SESSION', 'SIGNED_KEY', 'STEP_UP', 'SUB', 'UNSUPPORTED', 'USER', 'VALIDATION', 'WORKSPACE']],
     ['Quotes, prices and assets', 'Asking venues for quotes, requoting, prices, assets, networks and routes.', [
       'AGGREGATION', 'ALL', 'AMOUNT', 'ASSET', 'ASSETS', 'BRIDGE', 'BUDGET', 'CHAIN', 'CONVERSION', 'CORRIDOR', 'COUNTERPARTY_NOT_READY', 'DELIVER',
-      'DESK', 'ELIGIBILITY', 'EXACT', 'MORE', 'NETWORK', 'NO', 'PRICES', 'PRODUCT', 'QUOTE', 'REFERENCE', 'REQUOTE', 'RFQ', 'ROUTING', 'SAME',
+      'DESK', 'ELIGIBILITY', 'EXACT', 'MORE', 'NETWORK', 'NO', 'PAIR', 'PRICES', 'PRODUCT', 'QUOTE', 'REFERENCE', 'REQUOTE', 'RFQ', 'ROUTING', 'SAME',
       'UNKNOWN', 'USABLE', 'VENUE_QUOTE_RATE_LIMITED']],
-    ['Orders', 'Placing, following and cancelling an order: minimum receive, slippage, caps, the source it trades from and its execution.', [
-      'ADVANCED', 'BROWSER', 'CLIENT', 'DIRECT', 'EXECUTION', 'FIRM', 'HELD', 'HIGH', 'INSUFFICIENT_BALANCE', 'INSUFFICIENT_LIQUIDITY',
-      'INSUFFICIENT_LP_BALANCE', 'LEGACY', 'MIN', 'OPERATION', 'ORDER', 'PERIOD', 'PILOT', 'PREFLIGHT', 'PRICE', 'RECORDED',
-      'RECOVERY', 'REFIRM', 'REPLACEMENT', 'REPRICING', 'ROUTE', 'SELF', 'SOURCE', 'SUBMIT', 'SWAP', 'TRADING', 'TRANSPORT', 'VENUE_QUOTE', 'WORKSPACE_ORDER_PLACING',
-      'WORKSPACE_SLIPPAGE']],
+    ['Orders', 'Placing, following and cancelling an order: protection, slippage, time in force, limits, caps, the source it trades from and its execution.', [
+      'ABOVE', 'ADVANCED', 'BELOW', 'BROWSER', 'CLIENT', 'DEFAULT_SLIPPAGE', 'DIRECT', 'EXECUTION', 'EXPIRY', 'FIRM', 'FOK', 'HELD', 'HIGH',
+      'INSUFFICIENT_BALANCE', 'INSUFFICIENT_LIQUIDITY', 'INSUFFICIENT_LP_BALANCE', 'LEGACY', 'MIN', 'NEAR_INTENTS', 'OPERATION', 'ORDER',
+      'PERIOD', 'PILOT', 'POST_ONLY', 'PREFLIGHT', 'PRICE', 'PROTECTION', 'QUANTITY', 'RECORDED', 'RECOVERY', 'REFIRM', 'REPLACEMENT',
+      'REPRICING', 'RESTING', 'ROUTE', 'SELF', 'SMART_ROUTING', 'SOURCE', 'SUBMIT', 'SWAP', 'TIME_IN_FORCE', 'TOO_MANY_OPEN_ORDERS', 'TRADING',
+      'TRANSPORT', 'VENUE_QUOTE', 'WORKSPACE_ORDER_PLACING', 'WORKSPACE_SLIPPAGE']],
     ['Signing and grants', 'Signing grants, wallet signatures, signed steps and owner authorizations.', [
       'EIP712', 'EXPIRED', 'FUNDER', 'GRANT', 'NATIVE', 'OWNER', 'PERMIT', 'RELEASE', 'SIGNATURE', 'SIGNED', 'SIGNER', 'SIGNING',
       'STEP', 'TRADER']],
@@ -256,7 +257,7 @@ function errorCodesPage() {
       'WORKSPACE_COMPLIANCE', 'WORKFLOW']],
     ['Availability', 'TetraFi or an upstream provider could not answer: retry as each row says.', [
       'CLOCK', 'DATABASE', 'INTEGRITY', 'INTERNAL', 'PLATFORM_PROVIDER', 'REQUEST_TIMEOUT', 'RESPONSE', 'SERIALIZATION', 'SERVER',
-      'SERVICE_UNAVAILABLE', 'STORAGE', 'SYNC', 'UPSTREAM']],
+      'SERVICE_BUSY', 'SERVICE_UNAVAILABLE', 'STORAGE', 'SYNC', 'UPSTREAM']],
     ['Other execution', 'Route continuations, server-side source execution and escrow settlement, mostly Advanced, which is not open yet.', [
       'CONTINUATION', 'COUNTERPARTY_ROUTER', 'DELEGATED', 'DEPLOYMENT', 'PROGRAMMABLE', 'ROUTER', 'SOLANA']],
   ];
