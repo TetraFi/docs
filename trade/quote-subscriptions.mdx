@@ -1,0 +1,111 @@
+---
+title: "Subscribe to quotes"
+description: "Keep a quote request open for up to two minutes and receive each venue's refreshed quote, with a new id, as its price moves. Order the latest by its id."
+keywords: ["subscribe", "subscription", "request for stream", "RFS", "pushedQuote", "pushedMarketQuote", "marketQuoteWithdrawn", "replaces", "text/event-stream"]
+---
+
+A subscription keeps your quote request open: each time a venue refreshes its price, you receive a new quote with a new id. Order the latest one by its id, as any quote. No desk is asked for a firm quote again while it is open.
+
+<View title="In the app" icon="browser">
+
+## Live cards
+
+The market cards in **Trade** are this subscription. Each card reads **Live** with "updated 3 s ago", and its price flashes when it moves.
+
+- **Delayed**, with its age, means the venue's price has stopped updating; hover for why.
+- **Stopped** means the venue withdrew that price. The card shows the cause and how to get a new one.
+- Executing always takes the card's latest price.
+
+A firm card does not tick: it holds its price for its countdown. An expired firm card stays, greyed out, until you select **Get new price**.
+
+</View>
+
+<View title="With the API" icon="code">
+
+## At a glance
+
+| Step | Call |
+| --- | --- |
+| Open it | [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with `Accept: text/event-stream` and `"subscribe": "PT60S"`, on `kind: "pair"` or `"venue"` |
+| Read it | The first round's events and `complete`, then `pushedQuote` and `pushedMarketQuote` as venues refresh |
+| Order | The latest `quoteId` or `marketQuoteId`, as any quote ([Place an order](/trade/orders)) |
+
+## Events
+
+`subscribed` comes first and `subscriptionEnded` last; the stream then closes.
+
+<AccordionGroup>
+  <Accordion title="Every subscription event">
+
+| Event | Carries |
+| --- | --- |
+| `subscribed` | `quoteRequestId`, `until` (when the server ends it, at most 120 seconds after it opened) and `minIntervalSeconds`. |
+| `quote`, `marketQuote`, `source`, `complete` | The first round, as without `subscribe`. `complete` marks it settled; the stream stays open. |
+| `pushedQuote`, `pushedMarketQuote` | A refreshed firm or market quote with a new id, plus `replaces`: the id it supersedes for the same venue account and offer. At most one per `minIntervalSeconds` for each. |
+| `marketQuoteWithdrawn` | `{quoteId, reason}`: that market quote stopped refreshing, with a source reason such as `feedEnded`, `priceUnavailable` or `refreshRefused`. Stop showing it as live. A later `pushedMarketQuote` whose `replaces` names it brings it back. |
+| `subscriptionEnded` | `{quoteRequestId, at, reason}`: `windowEnded`, or `serverClosed` (subscribe again). |
+| `error` | The error body; the stream ends. |
+
+A replaced or withdrawn id stays orderable until its own `expiresAt` or `orderableUntil`. Every value set is open: treat an unknown `reason` as the price being unavailable, and an unknown end as `serverClosed`.
+
+  </Accordion>
+  <Accordion title="Which venues push">
+
+- A desk that streams firm quotes (Keyrock's held RFQ) pushes a fresh `q_` on each refresh. Opening the subscription asks it once, for the whole window.
+- An order book (Binance) and a desk's FIX price stream push a refreshed `mq_` as the price is read again.
+- A pool (Uniswap, Curve) pushes a refreshed `mq_` when what you receive moves by 1 basis point or more, or 15 seconds before the latest expires. Each carries the `block` it was read at and the network fee in `fees`.
+- Any other venue, such as a desk without a stream, a bridge or a solver, answers once. No desk is asked again during the subscription.
+
+</Accordion>
+<Accordion title="Example">
+    {/* Real answer: TetraFi test workspace, rfq 7dc176a774, 2026-11-30 15:37Z (rq_01M8PHNY2YXQ5C3304Y6AZJFCB): 8 market quotes in the first round, Binance testnet pushed every 1 to 2 s; shortened to one venue. */}
+    A real answer from a test workspace, shortened to one venue:
+
+```json Request
+{ "kind": "pair", "sell": { "asset": "USDT" }, "buy": { "asset": "BTC" }, "sellAmount": "15", "subscribe": "PT40S" }
+```
+
+```text Events
+event: subscribed
+data: {"quoteRequestId":"rq_…","until":"2026-11-30T15:38:31.964Z","minIntervalSeconds":1}
+
+event: marketQuote
+data: {"marketQuoteId":"mq_…ZKER","buy":{"asset":"BTC","amount":"0.00025"},"minReceive":{"asset":"BTC","amount":"0.00024875"},"executionStyle":"fillWithinLimit","orderableUntil":"2026-11-30T15:38:52.221Z"}
+
+event: complete
+data: {"quoteRequestId":"rq_…","quotes":[],"marketQuotes":[…],"sources":[…]}
+
+event: pushedMarketQuote
+data: {"marketQuoteId":"mq_…2400","replaces":"mq_…ZKER","buy":{"asset":"BTC","amount":"0.00025"},"orderableUntil":"2026-11-30T15:38:55.324Z"}
+
+event: subscriptionEnded
+data: {"quoteRequestId":"rq_…","at":"2026-11-30T15:38:28.598Z","reason":"serverClosed"}
+```
+  </Accordion>
+</AccordionGroup>
+
+## Refusals
+
+Nothing is asked when a subscription is refused.
+
+<Accordion title="Subscription refusals">
+
+| Status and code | Why, and what to do |
+| --- | --- |
+| `400 INVALID_REQUEST` | `subscribe` without `Accept: text/event-stream`, or a zero or unreadable duration; `details.field` is `subscribe`. |
+| `429 RATE_LIMITED` | More than 4 open subscriptions for one API key or session, or 8 for the workspace; `details.limit` is `quoteSubscriptions`. Close one first. |
+
+</Accordion>
+
+</View>
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Request for quote" icon="magnifying-glass" href="/trade/request-for-quote">
+    One quote per venue, and firm quotes from every desk.
+  </Card>
+  <Card title="Streaming, RFQ or within limits" icon="arrows-split-up-and-left" href="/trade/rfq-or-live-prices">
+    Three ways to trade, side by side.
+  </Card>
+</CardGroup>
