@@ -17,10 +17,10 @@ Not sure this is the right flow? [Streaming, RFQ or within limits](/trade/rfq-or
 
 <Steps>
   <Step title="Request quotes">
-    In **Trade**, set **You pay**, **You receive** and the amount, then request quotes. Estimates are listed under **Market**, held amounts under **Firm quotes**.
+    In **Trade**, set **You pay**, **You receive** and the amount, then request quotes. Each venue shows one card; a market card reads **Live** and updates itself.
   </Step>
   <Step title="Set your slippage">
-    Select a market quote to open Review. Its **Slippage** control starts at your workspace default; the line under it names the least you receive. You can type a **Minimum receive** instead.
+    Select a market card to open Review, with **Execute at market** chosen. Its **Slippage** control starts at your workspace default; the line under it names the least you receive. You can type a **Minimum receive** instead.
   </Step>
   <Step title="Place it">
     Select **Place market order**. **Trade history** shows how it ended: filled, or **Not filled** when the price moved past your bound; nothing was traded then.
@@ -55,6 +55,9 @@ The workspace default lives in **Settings › Trading settings › Slippage**.
       <ResponseField name="slippageBps" type="integer">The slippage the bound was taken at, in whole basis points.</ResponseField>
       <ResponseField name="observedAt" type="string">When the estimate was read. `block`, where present, is the block an on-chain read used.</ResponseField>
       <ResponseField name="orderableUntil" type="string">The last instant an order on it is accepted.</ResponseField>
+      <ResponseField name="executionStyle" type="string">`fillWithinLimit`: the order executes within your bound, not at the estimate. An open set.</ResponseField>
+      <ResponseField name="lastLook" type="string">`declared` only on a quote priced from a desk stream whose desk may decline the fill. Absent means last look is not declared, not that a fill is guaranteed.</ResponseField>
+      <ResponseField name="firmAsk" type="string">When the venue gives a firm price, where it says: `onRequest` (ask with `types: ["firm"]`) or `atExecution` (the order asks when it runs). An open set.</ResponseField>
       <ResponseField name="risk" type="string[]">What can move the fill from the estimate: `bookMoves`, `venueReask`, `onChainSlippage`, `bridge`, `multiLeg`. An open set: treat an unknown value as other.</ResponseField>
     </Accordion>
   </Step>
@@ -69,7 +72,7 @@ The workspace default lives in **Settings › Trading settings › Slippage**.
       <ParamField body="slippageBps" type="integer">Your tolerance against the estimate. TetraFi rounds the bound toward you, never looser.</ParamField>
       <ParamField body="minReceive" type="string">The least you accept to receive, in the asset you buy.</ParamField>
       <ParamField body="maxPay" type="string">The most you accept to pay, in the asset you sell.</ParamField>
-      <ParamField body="timeInForce" type="string">`fok` (the default): the whole amount or nothing. `ioc` only where the venue takes it.</ParamField>
+      <ParamField body="timeInForce" type="string">`fok` (the default): the whole amount or nothing. `ioc` only where the venue takes it. `gtd`, with `expireAt`, keeps asking within an all-in limit until it fills or `expireAt` passes ([Within limits](/trade/rfq-or-live-prices)).</ParamField>
       <ParamField body="acknowledgeHighSlippage" type="boolean">`true` to accept a bound more than 10% from the estimate.</ParamField>
       <ParamField body="clientOrderId" type="string">Your reference, 1 to 64 letters, digits, underscores or hyphens.</ParamField>
     </Accordion>
@@ -84,6 +87,9 @@ The workspace default lives in **Settings › Trading settings › Slippage**.
 <AccordionGroup>
   <Accordion title="One order per market quote">
     A market quote orders once. Ordering it again answers `409 QUOTE_ALREADY_ORDERED` with `details.orderId` naming the first order. A retry with the same `Idempotency-Key` and body returns the first answer instead.
+  </Accordion>
+  <Accordion title="At a dealer: one attempt">
+    A desk's market quote (`risk` `venueReask`) asks the desk for a firm quote for exactly your size when the order runs, and accepts it only at or better than your bound. A decline, under last look where the quote's `lastLook` is `declared`, or a worse price ends the order unfilled, and nothing trades. To keep asking until a limit or deadline, use [within limits](/trade/rfq-or-live-prices).
   </Accordion>
   <Accordion title="Your bound">
     TetraFi sends the venue an order that never fills past your bound. If the venue's price is already beyond it, nothing is sent: `409 VENUE_QUOTE_OUTSIDE_BOUNDS` with `details.remediation`, either `widenLimit` (with `details.requiredSlippageBps`) or `requote`. Your workspace's maximum slippage binds whatever you send.
@@ -104,7 +110,7 @@ The workspace default lives in **Settings › Trading settings › Slippage**.
 | --- | --- |
 | `400 PROTECTION_REQUIRED` | None, two, or the wrong side's protection; `details.field` names what to send. |
 | `400 QUOTE_KIND_MISMATCH` | A firm `q_` id sent as `kind: "market"`. Send `kind: "quote"` with `quoteId`. |
-| `400 TIME_IN_FORCE_UNSUPPORTED` | The venue does not take that time in force; `details.allowed` lists what it takes. |
+| `422 TIME_IN_FORCE_UNSUPPORTED` | The venue does not take that time in force; `details.anyOf` lists what it takes. |
 | `403 WORKSPACE_SLIPPAGE_LIMIT_EXCEEDED` | The bound is beyond your workspace's maximum slippage. Tighten it. |
 | `403 STEP_UP_REQUIRED` | A signed-in member who turned on the check for orders proves it again (`X-Step-Up-Proof`). API keys never step up. |
 | `409 QUOTE_ALREADY_ORDERED` | Already ordered; `details.orderId` names that order. |

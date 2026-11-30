@@ -10,19 +10,23 @@ Three ways to trade. **Price stream**: hit a live price with a market or limit o
 
 ## At a glance
 
-| | **Firm quotes** | **Market** |
-| --- | --- | --- |
-| In **Trade** | Select a quote, then **Accept quote** | Select a quote, set **Slippage**, then **Place market order** |
-| Price certainty | Exactly the amount shown | An estimate; never less than the minimum shown |
-| How long you have | Until the countdown ends | Up to a minute from its read |
-| Venues | Desks, some only on request (**Get firm quote**) | Order books, pools, bridges and desks' streamed prices |
+In **Trade**, each venue shows one card: a market price marked **Live**, which updates itself, or a firm price with a countdown. Select a card, then choose how to execute it in Review:
+
+| Way | What happens |
+| --- | --- |
+| **Execute at market** | Fills at the venue's price when your order arrives, never worse than your floor. Where the desk can decline, Review says so: if it does, nothing trades. |
+| **Get a firm quote, then execute** | The venue holds a price for your exact size, with a countdown, and you execute exactly that price. If it expires, ask again. Offered where the venue sells firm quotes. |
+| **Execute within limits** | Keeps asking the venue until a price fills at or better than your limit, all costs included, or until your deadline. Offered where the venue supports it. |
+
+Review preselects **Execute at market** on a live card, and the firm way on a card that already holds a firm price.
 
 ## Which to use
 
-- A **firm quote** when you want an amount that will not move while you decide, or a larger size.
-- A **market quote** when you trade often or quickly and accept a small move within your slippage.
+- **At market** when you trade often or quickly and accept a small move within your slippage.
+- **A firm quote** when you want an amount that will not move while you decide, or a larger size.
+- **Within limits** when you have a price in mind and time to wait for it.
 
-Both end as the same order, followed in **Trade history**.
+All end as the same order, followed in **Trade history**.
 
 </View>
 
@@ -36,9 +40,9 @@ Both end as the same order, followed in **Trade history**.
 | Price | Within your bound | Exactly as quoted | Within an all-in `minReceive` or `maxPay` |
 | Expiry | None: levels carry no ids | `expiresAt` | `expireAt`, at most 24 hours |
 | Can it be declined | Where its market quote's `lastLook` is `declared` | Where `lastLook` is `declared` | Each attempt; it tries again |
-| Desk asks it spends | One per order at a dealer | One per desk; one per subscription | One per attempt, paced |
+| Desk asks it spends | One per order at a dealer | One per firm quote; none more inside a subscription | One per attempt, paced |
 
-**Live prices without spending desk RFQs:** `GET /api/v1/prices/stream`, or `POST /api/v1/quotes` with `types: ["market"]`, which asks no desk. With `types` unset, every firm-quote desk is asked once.
+**Live prices without spending desk RFQs:** `GET /api/v1/prices/stream`, or `POST /api/v1/quotes` with `types: ["market"]`, which asks no desk. With `types` unset, each venue gives one quote: its market quote when it has a price now, otherwise its firm quote, asked once. Send `types: ["firm"]` for held prices from every venue that sells them.
 
 ## Which to use
 
@@ -47,15 +51,17 @@ Both end as the same order, followed in **Trade history**.
     Books and desks' streamed prices, two-sided, with each source's `firmness`. A level has no id: you hit a price with a market order (a floor) or a limit order, where the venue takes limits. Read [Prices](/search/prices) and [Market orders](/trade/market-orders).
   </Accordion>
   <Accordion title="RFQ and its subscription, when the amount must not move">
-    You hold the exact amount and accept it by id before `expiresAt`. Over SSE, `"subscribe": "PT60S"` keeps the request open: a venue that streams firm quotes pushes a fresh `q_` on each refresh, for one desk RFQ in all; a price stream pushes a refreshed `mq_`; a desk without a stream answers once. Take the latest id. The JSON form refuses `subscribe` (`400 INVALID_REQUEST`). Each firm ask counts against the desk's day budget: B2C2 allows a workspace 200 per UTC day. Read [Request for quote](/trade/request-for-quote).
+    You hold the exact amount and accept it by id before `expiresAt`. Over SSE, `"subscribe": "PT60S"` keeps the request open: a venue that streams firm quotes pushes a fresh `q_` (`pushedQuote`) on each refresh, for one desk RFQ in all; a price stream pushes a refreshed `mq_` (`pushedMarketQuote`); a desk without a stream answers once. Take the latest id ([Subscribe to quotes](/trade/quote-subscriptions)). The JSON form refuses `subscribe` (`400 INVALID_REQUEST`). Each firm ask counts against the desk's day budget: B2C2 allows a workspace 200 per UTC day. Read [Request for quote](/trade/request-for-quote).
   </Accordion>
   <Accordion title="Market or within limits">
     A market order (`fok`, the default) is one attempt: at a dealer it firm-asks your size and accepts at or better than your floor, or nothing trades. `timeInForce: "gtd"` with `expireAt` repeats it when the quote is declined, expires or misses the limit.
 
-    - Where the venue's `/pairs` market `timeInForce` lacks `gtd`: `400 TIME_IN_FORCE_UNSUPPORTED` with `details.anyOf`.
-    - The limit is all-in: `minReceive` by `sellAmount`, `maxPay` by `buyAmount`. `slippageBps` is refused (`400 PROTECTION_REQUIRED`).
+    - Where the venue's `/pairs` `orderTypes.market.timeInForce` lacks `gtd`: `422 TIME_IN_FORCE_UNSUPPORTED` with `details.anyOf`. Dealers list it (`dealerAskThenExecute`, `dealerFokWithinLimit`).
+    - By `marketQuoteId`, or direct with `sell`, `buy`, one amount and `venues` (one or more account ids, asked in turn). `routing: "smart"` is refused (`422 SMART_ROUTING_UNAVAILABLE`).
+    - The limit is all-in, fees included: `minReceive` by `sellAmount`, `maxPay` by `buyAmount`. `slippageBps` is refused (`400 PROTECTION_REQUIRED`), and so is `acknowledgeHighSlippage` (`400 INVALID_REQUEST`).
     - `gtd` needs `expireAt`, later than now and at most 24 hours ahead; `expireAt` without `gtd` is refused too (`400 INVALID_REQUEST`, field `expireAt`).
-    - Each ask counts against the desk's firm-quote caps; a capped ask waits. One ask at a time.
+    - One ask at a time, at most one every 20 seconds (or a hundredth of the time left, if longer); the same decline repeated doubles the wait, up to 15 minutes. `nextAttemptAt` says when it asks next.
+    - Each ask counts against your quote rate limit and the desk's firm-quote caps; a capped ask waits. A refusal that waiting cannot clear (request, setup, permission, compliance or policy) ends it `failed`.
     - `POST /api/v1/orders/{orderId}/cancel` stops further asks; an accept already sent completes.
     - Status is `working`, then `filled`, `expired`, `cancelled` or `failed`. `attempts[]` records each ask, newest last; its `outcome` is an open set (treat an unknown value as other): `quoted` / `outsideLimit` / `refused` / `expired` / `limited` / `accepted` / `filled` / `notFilled`.
   </Accordion>
@@ -97,79 +103,54 @@ data: {"base":{"asset":"BTC"},"quote":{"asset":"USDT"},"seq":42,"sources":[{"ven
   "timeInForce": "fok", "filledQuantity": "0.0001", "averagePrice": "59326.19" }
 ```
   </Accordion>
-  <Accordion title="RFQ: firm and market quotes, accept by id">
-    {/* Real answer: B2C2 testnet through an API key, rfq 1251ba8666, artifacts/evidence/quote-shape-audit-20261130/r3-b2c2/api-key/signed-quote-matrix.json (types unset, ["firm"], ["market"]). Fenced jsonc only because executionStyle and a market quote's lastLook are not in the exported reference yet (candidate rfq 76bc30e153); fence it json again at the reference sync that carries them. */}
-    A real answer from B2C2 in a test workspace, shortened. With `types` unset the desk is firm-asked once and also gives its market quote:
+  <Accordion title="RFQ: a firm quote, accepted by id">
+    {/* Real answer: B2C2 testnet through an API key, rfq 1251ba8666, artifacts/evidence/quote-shape-audit-20261130/r3-b2c2/api-key/signed-quote-matrix.json (the types ["firm"] and ["market"] cases; the default changed to one quote per venue in rfq cc76e9b489 and answers as ["market"] does for this streaming desk). */}
+    A real answer from B2C2 in a test workspace, shortened. `types: ["firm"]` asks the desk for a firm quote:
 
 ```json Request
-{ "kind": "pair", "sell": { "asset": "USD" }, "buy": { "asset": "AAVE" }, "sellAmount": "100" }
+{ "kind": "pair", "sell": { "asset": "USD" }, "buy": { "asset": "AAVE" }, "sellAmount": "100", "types": ["firm"] }
 ```
 
-```jsonc Response
+```json Response
 { "quoteRequestId": "rq_…",
-  "quotes": [{ "quoteId": "q_…", "sell": { "asset": "USD", "amount": "100" }, "buy": { "asset": "AAVE", "amount": "1.0849" },
+  "quotes": [{ "quoteId": "q_…", "sell": { "asset": "USD", "amount": "100" }, "buy": { "asset": "AAVE", "amount": "1.0856" },
                "executionStyle": "fokAtQuotedPrice", "lastLook": "declared",
-               "expiresAt": "2026-11-30T11:58:16.594Z", "next": { "kind": "order" } }],
-  "marketQuotes": [{ "marketQuoteId": "mq_…", "sell": { "asset": "USD", "amount": "100" }, "buy": { "asset": "AAVE", "amount": "1.0849" },
-                     "minReceive": { "asset": "AAVE", "amount": "1.0794755" },
-                     "executionStyle": "fillWithinLimit", "lastLook": "declared",
-                     "observedAt": "2026-11-30T11:58:07.943Z", "orderableUntil": "2026-11-30T11:59:07.943Z", "next": { "kind": "order" } }],
-  "sources": [{ "venue": { "id": "b2c2-rfq" }, "offer": "firmQuote", "status": "answered" },
-              { "venue": { "id": "b2c2-rfq" }, "offer": "market", "status": "answered" }] }
+               "expiresAt": "2026-11-30T11:58:21.360Z", "next": { "kind": "order" } }],
+  "marketQuotes": [],
+  "sources": [{ "venue": { "id": "b2c2-rfq" }, "offer": "firmQuote", "status": "answered" }] }
 ```
 
-    `types: ["firm"]` returns only the `q_`; `types: ["market"]` only the `mq_`, and asks no desk. The market quote is orderable here for 60 seconds from `observedAt`. Accept the firm quote by id before `expiresAt`, with no protection:
+    With `types` unset or `["market"]`, the same desk answers its streamed market quote instead (`mq_…`, `executionStyle` `fillWithinLimit`, `lastLook: "declared"`), orderable for 60 seconds from `observedAt`, and is not asked for a firm quote. Accept the firm quote by id before `expiresAt`, with no protection:
 
 ```json Request
 { "kind": "quote", "quoteId": "q_…" }
 ```
+
+    A subscription keeps such a request open and pushes refreshed quotes: [Subscribe to quotes](/trade/quote-subscriptions).
   </Accordion>
-  <Accordion title="RFQ subscription: fresh quotes for a minute (draft)">
-    {/* DRAFT: no real answer yet. Shapes from the candidate spec rfq 76bc30e153 (QuoteStreamEvents: subscribed, pushedQuote with replaces, subscriptionEnded). Replace with a real answer once subscribe is live. */}
-    <Note>Draft: not live yet; to be replaced with a real answer.</Note>
+  <Accordion title="Within limits: a market order that tries until it fills">
+    {/* Real answer: B2C2 UAT testnet through a venue-trading API key, rfq 90e513823c, order bf0ed83a (root evidence artifacts/evidence/within-limits-20261130/run-1796053358451.json, commit 79187a7bd4): 7 asks, none within the limit, expired at expireAt. Shortened to one attempt; the capture tool flattened venue, restored here to the API's object. */}
+    A real answer from B2C2 in a test workspace, shortened. The limit was above the desk's price, so every ask missed it and the order ended at `expireAt`:
 
 ```json Request
-{ "kind": "pair", "sell": { "asset": "USD" }, "buy": { "asset": "AAVE" }, "sellAmount": "100",
-  "types": ["firm"], "subscribe": "PT60S" }
+{ "kind": "market", "sell": { "asset": "USD" }, "buy": { "asset": "AAVE" }, "sellAmount": "20",
+  "venues": ["acct_…"], "minReceive": "0.25", "timeInForce": "gtd", "expireAt": "2026-11-30T15:42:36.116Z" }
 ```
 
-```text Events
-event: subscribed
-data: {"quoteRequestId":"rq_…","until":"2026-11-30T12:01:00Z","minIntervalSeconds":1}
-
-event: quote
-data: {"quoteId":"q_…","buy":{"asset":"AAVE","amount":"1.0849"},"executionStyle":"fokAtQuotedPrice","lastLook":"declared","expiresAt":"2026-11-30T12:00:09Z"}
-
-event: quote
-data: {"quoteId":"q_…","replaces":"q_…","buy":{"asset":"AAVE","amount":"1.0852"},"executionStyle":"fokAtQuotedPrice","lastLook":"declared","expiresAt":"2026-11-30T12:00:17Z"}
-
-event: subscriptionEnded
-data: {"quoteRequestId":"rq_…","at":"2026-11-30T12:01:00Z"}
-```
-
-    {/* subscriptionEnded also carries its end reason (windowEnded or serverClosed in the candidate); add it back with the real answer, once the reason is exported and reason-coverage can check it. */}
-
-    Accept the latest `q_` by id before its `expiresAt`; a replaced id stays orderable until its own.
-  </Accordion>
-  <Accordion title="Within limits: a market order that tries until it fills (draft)">
-    {/* DRAFT: no real answer yet. Shapes from CONTRACT-orders 3a and the candidate spec rfq 76bc30e153 (OrderAttempt). attempts[].venue is written as that candidate has it (the venue's execution type id) and is changing in the next candidate, as are the order's sell and buy. Replace with a real answer and fence the response json again. */}
-    <Note>Draft: not live yet; to be replaced with a real answer.</Note>
-
-```json Request
-{ "kind": "market", "sell": { "asset": "USDT" }, "buy": { "asset": "BTC" }, "sellAmount": "1000",
-  "venues": ["acct_…"], "minReceive": "0.0166", "timeInForce": "gtd", "expireAt": "2026-11-30T18:00:00Z" }
-```
-
-```jsonc Draft response
-{ "orderId": "…", "kind": "market", "status": "working", "terminal": false,
-  "timeInForce": "gtd", "expireAt": "2026-11-30T18:00:00Z",
+```json Response
+{ "orderId": "bf0ed83a-…", "kind": "market", "status": "expired", "terminal": true,
+  "timeInForce": "gtd", "expireAt": "2026-11-30T15:42:36.116Z", "filledQuantity": "0",
+  "sell": { "asset": "USD" }, "buy": { "asset": "AAVE" },
   "attempts": [
-    { "attemptId": "…", "askedAt": "2026-11-30T12:00:01Z", "venue": "b2c2-rfq", "accountId": "acct_…",
-      "outcome": "outsideLimit", "quoteId": "q_…", "receive": "0.0165" },
-    { "attemptId": "…", "askedAt": "2026-11-30T12:00:31Z", "venue": "b2c2-rfq", "accountId": "acct_…",
-      "outcome": "limited", "code": "VENUE_FIRM_QUOTE_LIMITED" }
+    { "attemptId": "f234d52c-…", "askedAt": "2026-11-30T15:41:44.338Z",
+      "venue": { "id": "b2c2-rfq", "name": "B2C2 OTC", "networkClass": "testnet" }, "accountId": "acct_…",
+      "outcome": "outsideLimit", "quoteId": "q_…", "price": { "amount": "92.132658682727", "base": "AAVE", "quote": "USD" },
+      "receive": { "asset": "AAVE", "amount": "0.21707829" }, "pay": { "asset": "USD", "amount": "20" },
+      "expiresAt": "2026-11-30T15:41:57.059Z" }
   ] }
 ```
+
+    While it works, `status` is `working` and `nextAttemptAt` says when it asks next.
   </Accordion>
 </AccordionGroup>
 
