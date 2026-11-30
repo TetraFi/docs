@@ -72,12 +72,10 @@ Both end as the same order, followed in **Trade history**.
 
 ## Examples
 
-{/* DRAFT: every example below is marked draft until the backend lands real answers (subscribe, gtd + expireAt, attempts[]: trading-products CONTRACT-orders 2 and 3a, quote-list-every-venue README 3). Replace each with a real answer, and fence draft responses as json again so field-coverage checks them against the export. */}
-<Note>Draft examples, to be replaced with real answers.</Note>
-
 <AccordionGroup>
   <Accordion title="Price stream: watch, then hit a price">
-    Values from a test workspace, shortened. Watch the pair:
+    {/* Real answer: Binance testnet, TetraFi Ltd test workspace, root evidence commit 6f99b251de (Q-C3: top ask 59326.19 x 0.00642, FOK by mq_ at 50 bps filled 0.0001 at 59326.19). */}
+    A real answer from a test workspace, shortened. Watch the pair:
 
 ```bash Request
 curl -N "$TETRAFI_API/api/v1/prices/stream?pairs=BTC:USDT" -H "Authorization: Bearer $TOKEN"
@@ -88,20 +86,47 @@ event: snapshot
 data: {"base":{"asset":"BTC"},"quote":{"asset":"USDT"},"seq":42,"sources":[{"venue":{"id":"binance-orderbook"},"kind":"exchange","firmness":"firm","asks":[{"price":"59326.19","size":"0.00642"}]}]}
 ```
 
-    Then hit the ask with a market order and a floor (a limit order works the same where the venue takes limits):
+    Take a market quote for your size with `types: ["market"]`, which asks no desk, and order it within your bound (a limit order hits a level the same way, where the venue takes limits):
 
 ```json Request
-{ "kind": "market", "sell": { "asset": "USDT" }, "buy": { "asset": "BTC" }, "sellAmount": "6",
-  "venues": ["acct_…"], "minReceive": "0.0000995" }
+{ "kind": "market", "marketQuoteId": "mq_…", "slippageBps": 50 }
 ```
 
-```jsonc Draft response
+```json Response
 { "orderId": "ff7758d4-…", "kind": "market", "mode": "basic", "status": "filled", "terminal": true,
   "timeInForce": "fok", "filledQuantity": "0.0001", "averagePrice": "59326.19" }
 ```
   </Accordion>
-  <Accordion title="RFQ: subscribe, hold a firm quote, accept it by id">
-    Ask over SSE and keep the request open for a minute:
+  <Accordion title="RFQ: firm and market quotes, accept by id">
+    {/* Real answer: B2C2 testnet through an API key, rfq 1251ba8666, artifacts/evidence/quote-shape-audit-20261130/r3-b2c2/api-key/signed-quote-matrix.json (types unset, ["firm"], ["market"]). Fenced jsonc only because executionStyle and a market quote's lastLook are not in the exported reference yet (candidate rfq 76bc30e153); fence it json again at the reference sync that carries them. */}
+    A real answer from B2C2 in a test workspace, shortened. With `types` unset the desk is firm-asked once and also gives its market quote:
+
+```json Request
+{ "kind": "pair", "sell": { "asset": "USD" }, "buy": { "asset": "AAVE" }, "sellAmount": "100" }
+```
+
+```jsonc Response
+{ "quoteRequestId": "rq_…",
+  "quotes": [{ "quoteId": "q_…", "sell": { "asset": "USD", "amount": "100" }, "buy": { "asset": "AAVE", "amount": "1.0849" },
+               "executionStyle": "fokAtQuotedPrice", "lastLook": "declared",
+               "expiresAt": "2026-11-30T11:58:16.594Z", "next": { "kind": "order" } }],
+  "marketQuotes": [{ "marketQuoteId": "mq_…", "sell": { "asset": "USD", "amount": "100" }, "buy": { "asset": "AAVE", "amount": "1.0849" },
+                     "minReceive": { "asset": "AAVE", "amount": "1.0794755" },
+                     "executionStyle": "fillWithinLimit", "lastLook": "declared",
+                     "observedAt": "2026-11-30T11:58:07.943Z", "orderableUntil": "2026-11-30T11:59:07.943Z", "next": { "kind": "order" } }],
+  "sources": [{ "venue": { "id": "b2c2-rfq" }, "offer": "firmQuote", "status": "answered" },
+              { "venue": { "id": "b2c2-rfq" }, "offer": "market", "status": "answered" }] }
+```
+
+    `types: ["firm"]` returns only the `q_`; `types: ["market"]` only the `mq_`, and asks no desk. The market quote is orderable here for 60 seconds from `observedAt`. Accept the firm quote by id before `expiresAt`, with no protection:
+
+```json Request
+{ "kind": "quote", "quoteId": "q_…" }
+```
+  </Accordion>
+  <Accordion title="RFQ subscription: fresh quotes for a minute (draft)">
+    {/* DRAFT: no real answer yet. Shapes from the candidate spec rfq 76bc30e153 (QuoteStreamEvents: subscribed, pushedQuote with replaces, subscriptionEnded). Replace with a real answer once subscribe is live. */}
+    <Note>Draft: not live yet; to be replaced with a real answer.</Note>
 
 ```json Request
 { "kind": "pair", "sell": { "asset": "USD" }, "buy": { "asset": "AAVE" }, "sellAmount": "100",
@@ -109,27 +134,26 @@ data: {"base":{"asset":"BTC"},"quote":{"asset":"USDT"},"seq":42,"sources":[{"ven
 ```
 
 ```text Events
-event: quote
-data: {"quoteId":"q_…","buy":{"asset":"AAVE","amount":"1.0692"},"executionStyle":"acceptById","lastLook":"declared","expiresAt":"2026-11-28T12:16:26.825Z"}
+event: subscribed
+data: {"quoteRequestId":"rq_…","until":"2026-11-30T12:01:00Z","minIntervalSeconds":1}
 
 event: quote
-data: {"quoteId":"q_…","buy":{"asset":"AAVE","amount":"1.0694"},"executionStyle":"acceptById","lastLook":"declared","expiresAt":"2026-11-28T12:16:31.910Z"}
+data: {"quoteId":"q_…","buy":{"asset":"AAVE","amount":"1.0849"},"executionStyle":"fokAtQuotedPrice","lastLook":"declared","expiresAt":"2026-11-30T12:00:09Z"}
+
+event: quote
+data: {"quoteId":"q_…","replaces":"q_…","buy":{"asset":"AAVE","amount":"1.0852"},"executionStyle":"fokAtQuotedPrice","lastLook":"declared","expiresAt":"2026-11-30T12:00:17Z"}
+
+event: subscriptionEnded
+data: {"quoteRequestId":"rq_…","at":"2026-11-30T12:01:00Z"}
 ```
 
-    Without `types`, a desk stream also pushes refreshed market quotes:
+    {/* subscriptionEnded also carries its end reason (windowEnded or serverClosed in the candidate); add it back with the real answer, once the reason is exported and reason-coverage can check it. */}
 
-```text Event
-event: marketQuote
-data: {"marketQuoteId":"mq_…","minReceive":{"asset":"AAVE","amount":"1.0659924"},"executionStyle":"fillWithinLimit","lastLook":"declared","orderableUntil":"2026-11-28T12:16:15.998Z"}
-```
-
-    Accept the latest by id before its `expiresAt`, with no protection:
-
-```json Request
-{ "kind": "quote", "quoteId": "q_…" }
-```
+    Accept the latest `q_` by id before its `expiresAt`; a replaced id stays orderable until its own.
   </Accordion>
-  <Accordion title="Within limits: a market order that tries until it fills">
+  <Accordion title="Within limits: a market order that tries until it fills (draft)">
+    {/* DRAFT: no real answer yet. Shapes from CONTRACT-orders 3a and the candidate spec rfq 76bc30e153 (OrderAttempt). attempts[].venue is written as that candidate has it (the venue's execution type id) and is changing in the next candidate, as are the order's sell and buy. Replace with a real answer and fence the response json again. */}
+    <Note>Draft: not live yet; to be replaced with a real answer.</Note>
 
 ```json Request
 { "kind": "market", "sell": { "asset": "USDT" }, "buy": { "asset": "BTC" }, "sellAmount": "1000",
