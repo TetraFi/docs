@@ -35,7 +35,7 @@ Both end as the same order, followed in **Trade history**.
 | How it executes | `GET /api/v1/prices/stream`, then `kind: "market"` or `"limit"` | `POST /api/v1/quotes`, then `POST /api/v1/orders {kind: "quote", quoteId}` | `kind: "market"` with `timeInForce: "gtd"` and `expireAt` |
 | Price | Within your bound | Exactly as quoted | Within an all-in `minReceive` or `maxPay` |
 | Expiry | None: levels carry no ids | `expiresAt` | `expireAt`, at most 24 hours |
-| Can it be declined | Where a dealer prices again (`venueReask`) | Where `lastLook` is `declared` | Each attempt; it tries again |
+| Can it be declined | Where its market quote's `lastLook` is `declared` | Where `lastLook` is `declared` | Each attempt; it tries again |
 | Desk asks it spends | One per order at a dealer | One per desk; one per subscription | One per attempt, paced |
 
 **Live prices without spending desk RFQs:** `GET /api/v1/prices/stream`, or `POST /api/v1/quotes` with `types: ["market"]`, which asks no desk. With `types` unset, every firm-quote desk is asked once.
@@ -61,7 +61,8 @@ Both end as the same order, followed in **Trade history**.
   </Accordion>
   <Accordion title="When last look applies">
     - A firm quote: `lastLook: "declared"` means the venue may still decline it after you accept; `none` means it must fill.
-    - A market order at a dealer: the dealer is asked when the order runs and may decline, or price past your floor; nothing then trades. Its market quote's `risk` lists `venueReask`.
+    - A market quote priced from a desk stream: `lastLook: "declared"` means the desk may decline the fill when the order runs, or price past your floor; nothing then trades. Absent means last look is not declared, not that a fill is guaranteed.
+    - `executionStyle` says how a quote's order executes: `acceptById` (a held firm quote), `fokAtQuotedPrice`, or `fillWithinLimit` (within your `minReceive` or `maxPay`). An open set: treat an unknown value as other.
     - An order book or pool never declines: the order fills within your bound or not at all.
   </Accordion>
   <Accordion title="What is the same">
@@ -109,10 +110,17 @@ data: {"base":{"asset":"BTC"},"quote":{"asset":"USDT"},"seq":42,"sources":[{"ven
 
 ```text Events
 event: quote
-data: {"quoteId":"q_…","buy":{"asset":"AAVE","amount":"1.0692"},"lastLook":"declared","expiresAt":"2026-11-28T12:16:26.825Z"}
+data: {"quoteId":"q_…","buy":{"asset":"AAVE","amount":"1.0692"},"executionStyle":"acceptById","lastLook":"declared","expiresAt":"2026-11-28T12:16:26.825Z"}
 
 event: quote
-data: {"quoteId":"q_…","buy":{"asset":"AAVE","amount":"1.0694"},"lastLook":"declared","expiresAt":"2026-11-28T12:16:31.910Z"}
+data: {"quoteId":"q_…","buy":{"asset":"AAVE","amount":"1.0694"},"executionStyle":"acceptById","lastLook":"declared","expiresAt":"2026-11-28T12:16:31.910Z"}
+```
+
+    Without `types`, a desk stream also pushes refreshed market quotes:
+
+```text Event
+event: marketQuote
+data: {"marketQuoteId":"mq_…","minReceive":{"asset":"AAVE","amount":"1.0659924"},"executionStyle":"fillWithinLimit","lastLook":"declared","orderableUntil":"2026-11-28T12:16:15.998Z"}
 ```
 
     Accept the latest by id before its `expiresAt`, with no protection:
