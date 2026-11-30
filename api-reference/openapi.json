@@ -5677,7 +5677,8 @@
           {
             "enum": [
               "acceptById",
-              "fokAtQuotedPrice"
+              "fokAtQuotedPrice",
+              "approveThenRequote"
             ],
             "type": "string"
           },
@@ -5716,7 +5717,7 @@
             "properties": {
               "executionStyle": {
                 "$ref": "#/components/schemas/QuoteExecutionStyle",
-                "description": "How this quote executes: accept the venue's held id or submit a fill-or-kill at the quoted\nprice. Absent on historical records that did not record the style, or if it cannot be read."
+                "description": "How the order executes: take a held offer, send a fill-or-kill, or approve and get a fresh\nprice within the quoted bound. Absent if the style was not recorded or cannot be read."
               },
               "expiresAt": {
                 "description": "The last instant an order on this quote is accepted.",
@@ -5744,7 +5745,7 @@
             "type": "object"
           }
         ],
-        "description": "A firm quote: the venue's exact price, executed as quoted or not at all. Order it with\n`POST /orders {kind: \"quote\", quoteId}` before `expiresAt`; after it the order answers 410\n`QUOTE_EXPIRED` and nothing reaches the venue. `buy.amount` is what the venue holds (at least\nthat amount where the venue may fill better) and `sell.amount` is never grown."
+        "description": "A firm quote: a provider-backed price that the order must meet or beat. Order it with\n`POST /orders` and `kind: quote` before `expiresAt`; after it the order answers 410\n`QUOTE_EXPIRED` and nothing reaches the venue. The execution style says whether the order\ntakes the answer directly or asks a fresh price under the same bound. The sell amount never grows."
       },
       "FirmQuoteDailyWarning": {
         "description": "Read-only workspace/day warning. It never admits or spends a firm ask.",
@@ -13087,11 +13088,11 @@
             "type": "string"
           }
         ],
-        "description": "The product the order is: a firm quote taken as quoted (`quote`), a market order within its\nprotection (`market`) or a limit order (`limit`). An open set: treat an unknown value as an\norder to read, never as one of these.\n\nNew values may be added; treat unknown values as other.",
+        "description": "The product the order is: an order on a firm quote's terms (`quote`), a market order within\nits protection (`market`) or a limit order (`limit`). An open set: treat an unknown value as\nan order to read, never as one of these.\n\nNew values may be added; treat unknown values as other.",
         "x-extensible-enum": true
       },
       "OrderProductKindInput": {
-        "description": "The product the order is: a firm quote taken as quoted (`quote`), a market order within its\nprotection (`market`) or a limit order (`limit`). An open set: treat an unknown value as an\norder to read, never as one of these.",
+        "description": "The product the order is: an order on a firm quote's terms (`quote`), a market order within\nits protection (`market`) or a limit order (`limit`). An open set: treat an unknown value as\nan order to read, never as one of these.",
         "enum": [
           "quote",
           "market",
@@ -13175,7 +13176,7 @@
         "x-extensible-enum": true
       },
       "OrderRequestBody": {
-        "description": "The required `kind` selects `quote` (take a firm quote by its `quoteId`, exactly as quoted), `market` (take a market quote by its `marketQuoteId` with exactly one protection: `minReceive`, `maxPay` or `slippageBps`) or `limit` (an order at your own price that works at one venue account).",
+        "description": "The required `kind` selects `quote` (order a firm quote by its `quoteId`, on the quote's terms and according to its `executionStyle`), `market` (take a market quote by its `marketQuoteId` with exactly one protection: `minReceive`, `maxPay` or `slippageBps`) or `limit` (an order at your own price that works at one venue account).",
         "discriminator": {
           "mapping": {
             "limit": "#/components/schemas/OrderRequestBodyLimit",
@@ -15278,7 +15279,7 @@
           },
           "subscribe": {
             "$ref": "#/components/schemas/IsoDuration",
-            "description": "Keep the stream open this long and push a new quote whenever a venue refreshes, an ISO 8601\nduration such as `PT60S`. Only with `Accept: text/event-stream` (otherwise 400\n`INVALID_REQUEST`, `details.field` `subscribe`); a zero or unparsable value is refused the\nsame way. The server ends a subscription at most 120 seconds after it opens: a longer value\nis clamped, and the `subscribed` event's `until` states the end. A pushed `quote` or\n`marketQuote` names the item it supersedes in `replaces`; order the latest by its id. A venue\nwithout a refreshing price or held quote answers once, and no desk is asked again during the\nsubscription. Open subscriptions are limited per API key or member and per workspace (429\n`RATE_LIMITED`, `details.limit` `quoteSubscriptions`)."
+            "description": "Keep the stream open this long and push a new quote whenever a venue refreshes, an ISO 8601\nduration such as `PT60S`. Only with `Accept: text/event-stream` (otherwise 400\n`INVALID_REQUEST`, `details.field` `subscribe`); a zero or unparsable value is refused the\nsame way. The server ends a subscription at most 120 seconds after it opens: a longer value\nis clamped, and the `subscribed` event's `until` states the end. Each refresh arrives as a\n`pushedQuote` or `pushedMarketQuote` event that names the item it supersedes in `replaces`;\norder the latest by its id. A venue\nwithout a refreshing price or held quote answers once, and no desk is asked again during the\nsubscription. Open subscriptions are limited per API key or member and per workspace (429\n`RATE_LIMITED`, `details.limit` `quoteSubscriptions`)."
           },
           "timeout": {
             "$ref": "#/components/schemas/IsoDuration",
@@ -15333,7 +15334,7 @@
             "type": "string"
           },
           "quotes": {
-            "description": "Firm quotes: each venue's exact price, executed as quoted or not at all, in the requested\ncomparison order.",
+            "description": "Firm quotes in the requested comparison order. Each quote's `executionStyle` says\nwhether the order takes the venue's answer directly or gets a fresh price within its terms.",
             "items": {
               "$ref": "#/components/schemas/FirmQuote"
             },
@@ -18360,17 +18361,14 @@
           {
             "properties": {
               "replaces": {
-                "description": "The id of the item this one supersedes for the same venue account and offer. That id stays\norderable until its own `expiresAt`.",
+                "description": "The id of the item this one supersedes for the same venue account and offer. That id stays\norderable until its own `expiresAt`. Absent when this is a new card for its venue account and\noffer (an answer that arrived after the first round), not a replacement.",
                 "type": "string"
               }
             },
-            "required": [
-              "replaces"
-            ],
             "type": "object"
           }
         ],
-        "description": "A `pushedQuote` event, sent during a subscription: the firm quote exactly as the first round\nsends it, plus `replaces`."
+        "description": "A `pushedQuote` event, sent during a subscription: the firm quote exactly as the first round\nsends it, plus `replaces` when it supersedes an earlier item."
       },
       "PushedMarketQuote": {
         "allOf": [
@@ -18380,17 +18378,14 @@
           {
             "properties": {
               "replaces": {
-                "description": "The id of the item this one supersedes for the same venue account and offer. That id stays\norderable until its own `orderableUntil`.",
+                "description": "The id of the item this one supersedes for the same venue account and offer. That id stays\norderable until its own `orderableUntil`. Absent when this is a new card for its venue account\nand offer (an answer that arrived after the first round), not a replacement.",
                 "type": "string"
               }
             },
-            "required": [
-              "replaces"
-            ],
             "type": "object"
           }
         ],
-        "description": "A `pushedMarketQuote` event, sent during a subscription: the market quote exactly as the first\nround sends it, plus `replaces`."
+        "description": "A `pushedMarketQuote` event, sent during a subscription: the market quote exactly as the first\nround sends it, plus `replaces` when it supersedes an earlier item."
       },
       "QuoteAmountSide": {
         "anyOf": [
@@ -19053,6 +19048,7 @@
             "enum": [
               "acceptById",
               "fokAtQuotedPrice",
+              "approveThenRequote",
               "fillWithinLimit"
             ],
             "type": "string"
@@ -20272,7 +20268,7 @@
           },
           "subscribe": {
             "$ref": "#/components/schemas/QuoteRequestEchoIsoDuration",
-            "description": "Keep the stream open this long and push a new quote whenever a venue refreshes, an ISO 8601\nduration such as `PT60S`. Only with `Accept: text/event-stream` (otherwise 400\n`INVALID_REQUEST`, `details.field` `subscribe`); a zero or unparsable value is refused the\nsame way. The server ends a subscription at most 120 seconds after it opens: a longer value\nis clamped, and the `subscribed` event's `until` states the end. A pushed `quote` or\n`marketQuote` names the item it supersedes in `replaces`; order the latest by its id. A venue\nwithout a refreshing price or held quote answers once, and no desk is asked again during the\nsubscription. Open subscriptions are limited per API key or member and per workspace (429\n`RATE_LIMITED`, `details.limit` `quoteSubscriptions`)."
+            "description": "Keep the stream open this long and push a new quote whenever a venue refreshes, an ISO 8601\nduration such as `PT60S`. Only with `Accept: text/event-stream` (otherwise 400\n`INVALID_REQUEST`, `details.field` `subscribe`); a zero or unparsable value is refused the\nsame way. The server ends a subscription at most 120 seconds after it opens: a longer value\nis clamped, and the `subscribed` event's `until` states the end. Each refresh arrives as a\n`pushedQuote` or `pushedMarketQuote` event that names the item it supersedes in `replaces`;\norder the latest by its id. A venue\nwithout a refreshing price or held quote answers once, and no desk is asked again during the\nsubscription. Open subscriptions are limited per API key or member and per workspace (429\n`RATE_LIMITED`, `details.limit` `quoteSubscriptions`)."
           },
           "timeout": {
             "$ref": "#/components/schemas/QuoteRequestEchoIsoDuration",
@@ -41317,7 +41313,7 @@
               }
             }
           },
-          "description": "The required `kind` selects the order. `quote`: order a firm quote you hold by its `quoteId` (`q_`), executed exactly as quoted or not at all; it takes no protection field (`minReceive`, `maxPay`, `slippageBps`, `priceProtectionBps` or `acknowledgeHighSlippage` answers 400 PROTECTION_NOT_ACCEPTED naming it), and a market quote's `mq_` id answers 400 QUOTE_KIND_MISMATCH. `market`: take a market quote by its `marketQuoteId` (`mq_`, from `marketQuotes`) with exactly one protection: `minReceive` (a quote that fixes the pay amount), `maxPay` (one that fixes the receive amount) or `slippageBps` (0 to 9999 from the quote's estimate, a minimum rounded up or a maximum rounded down at the Asset's precision); none, several or the other side's field answers 400 PROTECTION_REQUIRED naming what to send, a firm quote's `q_` id 400 QUOTE_KIND_MISMATCH, `timeInForce` `ioc` where the route's `orderTypes.market.timeInForce` on GET /pairs does not list it 422 TIME_IN_FORCE_UNSUPPORTED (`details.anyOf` lists what the venue takes), and a second order on the same market quote 409 QUOTE_ALREADY_ORDERED. It executes within that bound or not at all (`fok`, the default), or at an order book with `ioc` fills what the book holds within the bound and cancels the rest (`partiallyFilled`, `terminal: true`); an order-book market order answers once its venue order ended, or 202 with `Location` while it still runs, and takes the execution context a quote order takes (`signature`, `travelRule`, `firstStep`, `funding`, ...). A direct `market` order names `sell`, `buy`, exactly one of `sellAmount` and `buyAmount`, and `venues` (one venue account by its account id, acct_… from the accounts list; a connection id or venue account UUID answers 400 INVALID_REQUEST naming venues; `routing` `smart` asks every account, or those `venues` names, and takes the best market quote, one venue), in place of `marketQuoteId`, with one protection; it asks those accounts for a market quote of that size and places it in the same request, so the answer names the `requestId` and the market quote it took (`quoteId`). Several venue accounts answer 400 FOK_MULTI_VENUE_UNSUPPORTED; it takes no execution context but `travelRule` (400 INVALID_REQUEST naming the field), and a market quote whose next step is a signature or funding answers 409 QUOTE_NOT_EXECUTABLE naming it (place it by `marketQuoteId`). A missing or unknown `kind` answers 400 INVALID_REQUEST with `details.field` `kind`. Treat the set of kinds as open.",
+          "description": "The required `kind` selects the order. `quote`: order a firm quote you hold by its `quoteId` (`q_`) according to its `executionStyle`. `approveThenRequote` approves the quoted sell amount if needed, then requests a fresh price and trades only if it meets the quoted minimum buy amount without increasing the sell amount. A firm quote order takes no protection field (`minReceive`, `maxPay`, `slippageBps`, `priceProtectionBps` or `acknowledgeHighSlippage` answers 400 PROTECTION_NOT_ACCEPTED naming it), and a market quote's `mq_` id answers 400 QUOTE_KIND_MISMATCH. `market`: take a market quote by its `marketQuoteId` (`mq_`, from `marketQuotes`) with exactly one protection: `minReceive` (a quote that fixes the pay amount), `maxPay` (one that fixes the receive amount) or `slippageBps` (0 to 9999 from the quote's estimate, a minimum rounded up or a maximum rounded down at the Asset's precision); none, several or the other side's field answers 400 PROTECTION_REQUIRED naming what to send, a firm quote's `q_` id 400 QUOTE_KIND_MISMATCH, `timeInForce` `ioc` where the route's `orderTypes.market.timeInForce` on GET /pairs does not list it 422 TIME_IN_FORCE_UNSUPPORTED (`details.anyOf` lists what the venue takes), and a second order on the same market quote 409 QUOTE_ALREADY_ORDERED. It executes within that bound or not at all (`fok`, the default), or at an order book with `ioc` fills what the book holds within the bound and cancels the rest (`partiallyFilled`, `terminal: true`); an order-book market order answers once its venue order ended, or 202 with `Location` while it still runs, and takes the execution context a quote order takes (`signature`, `travelRule`, `firstStep`, `funding`, ...). A direct `market` order names `sell`, `buy`, exactly one of `sellAmount` and `buyAmount`, and `venues` (one venue account by its account id, acct_… from the accounts list; a connection id or venue account UUID answers 400 INVALID_REQUEST naming venues; `routing` `smart` asks every account, or those `venues` names, and takes the best market quote, one venue), in place of `marketQuoteId`, with one protection; it asks those accounts for a market quote of that size and places it in the same request, so the answer names the `requestId` and the market quote it took (`quoteId`). Several venue accounts answer 400 FOK_MULTI_VENUE_UNSUPPORTED; it takes no execution context but `travelRule` (400 INVALID_REQUEST naming the field), and a market quote whose next step is a signature or funding answers 409 QUOTE_NOT_EXECUTABLE naming it (place it by `marketQuoteId`). A missing or unknown `kind` answers 400 INVALID_REQUEST with `details.field` `kind`. Treat the set of kinds as open.",
           "required": true
         },
         "responses": {
