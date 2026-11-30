@@ -80,8 +80,12 @@ Stop on `terminal`, never on a particular `status`; `next` says what to do meanw
 <ResponseField name="timeInForce, quantity, quantityAsset" type="string">`fok` or `ioc`, and the amount ordered in its asset (the side your request fixed).</ResponseField>
 <ResponseField name="filledQuantity, remainingQuantity" type="string">How much of `quantity` filled, and what is left; `remainingQuantity` is `"0"` once the order is final.</ResponseField>
 <ResponseField name="averagePrice" type="object | null">The fill-weighted price `{amount, base, quote}`, or `null` before a fill.</ResponseField>
-<ResponseField name="children" type="object[]">The venue orders it sent: `venue`, `venueAccountId`, `venueOrderId`, `side`, `quantity`, `timeInForce`, `status`, `filledQuantity`, `averagePrice`. `venueAccountId` is the venue account the child ran on, the `ref.resourceId` of its item in [`GET …/accounts?kind=venueAccount`](/trade/balances#list-your-exchange-accounts) and the id the venue-account reads take; it is not the `acct_…` id an order's `venues` names. Empty before anything is sent.</ResponseField>
+<ResponseField name="children" type="object[]">The venue orders it sent: `venue`, `venueAccountId`, `venueOrderId`, `side`, `quantity`, `timeInForce`, `status`, `filledQuantity`, `averagePrice`. `venueAccountId` is the venue account the child ran on, the `ref.resourceId` of its item in [`GET …/accounts?kind=venueAccount`](/trade/balances#list-your-exchange-accounts) and the id the venue-account reads take; it is not the `acct_…` id an order's `venues` names. Empty before anything is sent. A child also carries `acknowledgedAt`, when the venue accepted that venue order, on an order worked at the venue (`limit`, and a `market` order at an exchange).</ResponseField>
 <ResponseField name="quoteId or marketQuoteId, requestId" type="string">The quote it was placed from and its quote request, when known.</ResponseField>
+<ResponseField name="placedBy" type="object">Who placed the order: `{kind: "apiKey", keyId, name}` (the key by its name, `null` when it has none) or `{kind: "member", userId, name}`. A member is named only to a signed-in person who may read the workspace's records, or to the member who placed it; an API key reads only a key. Absent when it is not recorded or not shown to you.</ResponseField>
+<ResponseField name="preTradeCheck" type="object">The pre-trade compliance check at placement: `result` (`passed` or `refused`, an open set), `at`, and `evidenceId`, the evidence entry that records it, when there is one. A refused order also carries `refusalCode`. Absent when not recorded.</ResponseField>
+<ResponseField name="referencePrice" type="object">The price the order was placed against, in the `averagePrice` shape plus what it is and when it was observed: `{amount, base, quote, source, at}`. `source` is an open set: `referenceMid` (the pair's reference mid, as [`GET /api/v1/prices`](/search/prices) serves it; a limit order), `marketEstimate` (the market quote's estimate; a market order at an exchange). Absent when not recorded, as on orders placed before 2026-11-30.</ResponseField>
+<ResponseField name="endedAt" type="string">When the order became final, on an order worked at the venue. Absent while it works. A cancel request's time is in the order's [events](#cancel-requests).</ResponseField>
 <ResponseField name="operation" type="object">The venue trade's own detail, on a `mode: "basic"` order only.</ResponseField>
 
 The TypeScript SDK marks a kind it does not know with `unknownKind: true` and keeps `kind`, `orderId`, `status`, `terminal` and `statusUrl`. It is an SDK marker, not a wire field.
@@ -164,10 +168,10 @@ A `mode: "basic"` order records what it actually did, not the quote: its `fills`
 <AccordionGroup>
   <Accordion title="Execution fields">
 
-<ResponseField name="fills" type="object[]">Each confirmed fill in execution order: `fillId` (stable: deduplicate repeated reads by it), `legId` (the quote leg it fills), `amount` delivered and `sellAmount` spent (each `{amount, asset}`), `price`, `fee` (`{amount, asset}`, when the venue reported one), `at`, `venue`, `network`, and `txHash` for an on-chain fill. Empty until a fill is confirmed; a field not recorded is `null`.</ResponseField>
+<ResponseField name="fills" type="object[]">Each confirmed fill in execution order: `fillId` (stable: deduplicate repeated reads by it), `legId` (the quote leg it fills), `amount` delivered and `sellAmount` spent (each `{amount, asset}`), `price`, `fee` (`{amount, asset, takenFrom}`, when the venue reported one), `at`, `venue`, `network`, and `txHash` for an on-chain fill. Empty until a fill is confirmed; a field not recorded is `null`.</ResponseField>
 <ResponseField name="quotedBuyAmount" type="object">What the executed quote said would land, as `{amount, asset}`. `null` when not known.</ResponseField>
 <ResponseField name="settledBuyAmount" type="object">What actually landed, as `{amount, asset}`. `null` until measured.</ResponseField>
-<ResponseField name="fees" type="object[]">Each fee charged: `kind`, `amount`, `asset`, `network` (CAIP-2) for an on-chain charge, and `includedInPrice` (`true`: the venue took it inside its price, so it is not charged on top).</ResponseField>
+<ResponseField name="fees" type="object[]">Each fee charged: `kind`, `amount`, `asset`, `network` (CAIP-2) for an on-chain charge, and `includedInPrice` (`true`: the venue took it inside its price, so it is not charged on top), and `takenFrom` where it is known: `receive` (out of what the order received), `pay` (out of what it paid) or `separate` (charged in another asset, such as BNB at Binance). An open set; absent when it cannot be told from what the venue reported.</ResponseField>
 <ResponseField name="unrecordedFees" type="string[]">Fee kinds the order incurred whose amount is not recorded. Show these as "not recorded", never 0.</ResponseField>
 <ResponseField name="settlesBy" type="string">The latest time the order settles or can no longer execute under its recorded terms (below).</ResponseField>
 
@@ -196,6 +200,10 @@ A quote's `expiresAt` or `orderableUntil` is its ordering deadline and `settles`
 
   Trades on venues that settle on a schedule have their obligations and windows in [Settlement and credit](/trade/settlement-and-credit).
 </Accordion>
+
+## Cancel requests
+
+An order worked at the venue records each cancel you ask for as an event: `GET /api/v1/workspaces/{workspaceId}/events?source=activity&subjectType=order&subjectId={orderId}` lists `order_cancel_requested` with `occurredAt` and who asked. Until the venue confirms, the order reads `pendingAction: "cancel"`; once it does, `status` is `cancelled` and `endedAt` says when.
 
 ## List your orders
 
