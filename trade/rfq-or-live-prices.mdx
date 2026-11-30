@@ -1,10 +1,10 @@
 ---
 title: "Streaming, RFQ or within limits"
-description: "Three ways to trade, side by side: hit a streamed price with a market order, accept a firm quote, or let TetraFi re-ask firm within your limit. How each executes, expires, can be declined and spends desk asks."
-keywords: ["streaming", "prices stream", "Request for quote", "RFQ", "firm quote", "market quote", "within limits", "reaskFirm", "expireAt", "attempts", "last look", "firm-quote limit"]
+description: "Three ways to trade, side by side: hit a streamed price with a market or limit order, hold a firm quote and accept it by id, or let a market order try again within your limit. How each executes, expires, can be declined and spends desk asks."
+keywords: ["streaming", "prices stream", "Request for quote", "RFQ", "subscribe", "firm quote", "market quote", "within limits", "gtd", "expireAt", "attempts", "last look", "firm-quote limit"]
 ---
 
-There are three ways to trade. **Streaming**: watch live prices and hit one with a market order. **RFQ**: ask for a firm quote, the venue's exact amount, and accept it before it expires. **Within limits**: send one market order with your all-in limit, and TetraFi asks desks for firm quotes until one meets it. All three end as the same kind of order, followed the same way.
+Three ways to trade. **Price stream**: hit a live price with a market or limit order. **RFQ**: hold a firm quote and accept it by id. **Within limits**: a market order that tries again until it fills within your limit or its deadline. All end as the same order.
 
 <View title="In the app" icon="browser">
 
@@ -30,45 +30,53 @@ Both end as the same order, followed in **Trade history**.
 
 ## At a glance
 
-| | Streaming | RFQ | Within limits |
+| | Price stream | RFQ | Within limits |
 | --- | --- | --- | --- |
-| How it executes | Watch `GET /api/v1/prices/stream`, then a market order: by `marketQuoteId` (`mq_`), or direct with `venues` | `POST /api/v1/quotes`, then `POST /api/v1/orders {kind: "quote", quoteId}` with a firm `q_` | One `kind: "market"` order with `retry: "reaskFirm"`; TetraFi asks for firm quotes and accepts one within your limit |
-| Price | Within one of `slippageBps`, `minReceive`, `maxPay` | Exactly the quoted amount | Within an all-in `minReceive` or `maxPay` (fees included) |
-| Expiry | An `mq_` until `orderableUntil`; the order fills or not at once (`fok`) | Accept before `expiresAt` | Works until your `expireAt`, at most 24 hours ahead |
-| Can it be declined | Where the market quote's `risk` lists `venueReask`: that desk prices again when it runs. It never fills past your bound | Only where `lastLook` is `declared` | Each ask can be; it asks again until `expireAt`, then ends `expired` |
-| Desk asks it spends | None to watch; one when a market order runs at a desk | One per firm quote asked | One per ask, paced, against the desk's firm-quote caps |
+| How it executes | `GET /api/v1/prices/stream`, then `kind: "market"` or `"limit"` | `POST /api/v1/quotes`, then `POST /api/v1/orders {kind: "quote", quoteId}` | `kind: "market"` with `timeInForce: "gtd"` and `expireAt` |
+| Price | Within your bound | Exactly as quoted | Within an all-in `minReceive` or `maxPay` |
+| Expiry | None: levels carry no ids | `expiresAt` | `expireAt`, at most 24 hours |
+| Can it be declined | Where a dealer prices again (`venueReask`) | Where `lastLook` is `declared` | Each attempt; it tries again |
+| Desk asks it spends | One per order at a dealer | One per desk; one per subscription | One per attempt, paced |
 
-**Live prices without spending desk RFQs: use `GET /api/v1/prices/stream`.** Reading prices never asks a venue; only an order does.
+**Live prices without spending desk RFQs:** `GET /api/v1/prices/stream`, or `POST /api/v1/quotes` with `types: ["market"]`, which asks no desk. With `types` unset, every firm-quote desk is asked once.
 
 ## Which to use
 
 <AccordionGroup>
-  <Accordion title="Streaming, when you trade often and quickly">
-    You watch books and desks' streamed prices for free and accept a few basis points of movement inside your bound. Read [Prices](/search/prices) and [Market orders](/trade/market-orders).
+  <Accordion title="Price stream, with market or limit orders">
+    Books and desks' streamed prices, two-sided, with each source's `firmness`. A level has no id: you hit a price with a market order (a floor) or a limit order, where the venue takes limits. Read [Prices](/search/prices) and [Market orders](/trade/market-orders).
   </Accordion>
-  <Accordion title="RFQ, when the amount must not move">
-    You need the exact amount before you, or a person, accept it, or the size is larger than a book can fill within your slippage. Each firm ask counts against the desk's day budget: B2C2, for example, allows a workspace 200 firm quotes per UTC day. Read [Request for quote](/trade/request-for-quote).
+  <Accordion title="RFQ and its subscription, when the amount must not move">
+    You hold the exact amount and accept it by id before `expiresAt`. Over SSE, `"subscribe": "PT60S"` keeps the request open: a venue that streams firm quotes pushes a fresh `q_` on each refresh, for one desk RFQ in all; a price stream pushes a refreshed `mq_`; a desk without a stream answers once. Take the latest id. The JSON form refuses `subscribe` (`400 INVALID_REQUEST`). Each firm ask counts against the desk's day budget: B2C2 allows a workspace 200 per UTC day. Read [Request for quote](/trade/request-for-quote).
   </Accordion>
-  <Accordion title="Within limits, when you have a limit and time">
-    You know the worst all-in price you accept and can wait up to 24 hours; TetraFi asks for you, one ask at a time.
+  <Accordion title="Market or within limits">
+    A market order (`fok`, the default) is one attempt: at a dealer it firm-asks your size and accepts at or better than your floor, or nothing trades. `timeInForce: "gtd"` with `expireAt` repeats it when the quote is declined, expires or misses the limit.
 
-    - `slippageBps` is refused with `retry` (`400 PROTECTION_REQUIRED`, `details.field` names it): send `minReceive` (by `sellAmount`) or `maxPay` (by `buyAmount`).
-    - `retry` needs `expireAt`, later than now and at most 24 hours ahead (`400 INVALID_REQUEST`, field `expireAt`). It takes no `timeInForce`.
-    - Every venue you name must offer firm quotes for the pair, or `RETRY_UNSUPPORTED` names them in `details.venues`.
-    - Each ask counts against the desk's firm-quote caps; a capped ask waits for the cap to lift. Never more than one ask is in flight.
+    - Where the venue's `/pairs` market `timeInForce` lacks `gtd`: `400 TIME_IN_FORCE_UNSUPPORTED` with `details.anyOf`.
+    - The limit is all-in: `minReceive` by `sellAmount`, `maxPay` by `buyAmount`. `slippageBps` is refused (`400 PROTECTION_REQUIRED`).
+    - `gtd` needs `expireAt`, later than now and at most 24 hours ahead; `expireAt` without `gtd` is refused too (`400 INVALID_REQUEST`, field `expireAt`).
+    - Each ask counts against the desk's firm-quote caps; a capped ask waits. One ask at a time.
     - `POST /api/v1/orders/{orderId}/cancel` stops further asks; an accept already sent completes.
-    - Status is `working` while it asks, then `filled`, `expired`, `cancelled` or `failed`. `attempts[]` records each ask, newest last. Its `outcome` is an open set, so treat an unknown value as other: `quoted` / `outsideLimit` / `refused` / `expired` / `limited` / `accepted` / `filled` / `notFilled`.
+    - Status is `working`, then `filled`, `expired`, `cancelled` or `failed`. `attempts[]` records each ask, newest last; its `outcome` is an open set (treat an unknown value as other): `quoted` / `outsideLimit` / `refused` / `expired` / `limited` / `accepted` / `filled` / `notFilled`.
+  </Accordion>
+  <Accordion title="When last look applies">
+    - A firm quote: `lastLook: "declared"` means the venue may still decline it after you accept; `none` means it must fill.
+    - A market order at a dealer: the dealer is asked when the order runs and may decline, or price past your floor; nothing then trades. Its market quote's `risk` lists `venueReask`.
+    - An order book or pool never declines: the order fills within your bound or not at all.
   </Accordion>
   <Accordion title="What is the same">
-    The same permission (Place orders), `Idempotency-Key` rules, order resource, statuses and refusals of the venue. The order's `kind` reads `quote` or `market`.
+    The same permission (Place orders), `Idempotency-Key` rules, order resource, statuses and refusals of the venue. The order's `kind` reads `quote`, `market` or `limit`.
   </Accordion>
 </AccordionGroup>
 
 ## Examples
 
+{/* DRAFT: every example below is marked draft until the backend lands real answers (subscribe, gtd + expireAt, attempts[]: trading-products CONTRACT-orders 2 and 3a, quote-list-every-venue README 3). Replace each with a real answer, and fence draft responses as json again so field-coverage checks them against the export. */}
+<Note>Draft examples, to be replaced with real answers.</Note>
+
 <AccordionGroup>
-  <Accordion title="Streaming: watch, then order a market quote">
-    A real answer from a test workspace, shortened. Watch the pair:
+  <Accordion title="Price stream: watch, then hit a price">
+    Values from a test workspace, shortened. Watch the pair:
 
 ```bash Request
 curl -N "$TETRAFI_API/api/v1/prices/stream?pairs=BTC:USDT" -H "Authorization: Bearer $TOKEN"
@@ -79,49 +87,50 @@ event: snapshot
 data: {"base":{"asset":"BTC"},"quote":{"asset":"USDT"},"seq":42,"sources":[{"venue":{"id":"binance-orderbook"},"kind":"exchange","firmness":"firm","asks":[{"price":"59326.19","size":"0.00642"}]}]}
 ```
 
-    Then order its market quote within your bound:
+    Then hit the ask with a market order and a floor (a limit order works the same where the venue takes limits):
 
 ```json Request
-{ "kind": "market", "marketQuoteId": "mq_…", "slippageBps": 50 }
+{ "kind": "market", "sell": { "asset": "USDT" }, "buy": { "asset": "BTC" }, "sellAmount": "6",
+  "venues": ["acct_…"], "minReceive": "0.0000995" }
 ```
 
-```json Response
+```jsonc Draft response
 { "orderId": "ff7758d4-…", "kind": "market", "mode": "basic", "status": "filled", "terminal": true,
   "timeInForce": "fok", "filledQuantity": "0.0001", "averagePrice": "59326.19" }
 ```
   </Accordion>
-  <Accordion title="RFQ: hold a firm quote and accept it">
-    A real answer from B2C2 in a test workspace, shortened. Ask for firm quotes only:
+  <Accordion title="RFQ: subscribe, hold a firm quote, accept it by id">
+    Ask over SSE and keep the request open for a minute:
 
 ```json Request
-{ "kind": "pair", "sell": { "asset": "USD" }, "buy": { "asset": "AAVE" }, "sellAmount": "100", "types": ["firm"] }
+{ "kind": "pair", "sell": { "asset": "USD" }, "buy": { "asset": "AAVE" }, "sellAmount": "100",
+  "types": ["firm"], "subscribe": "PT60S" }
 ```
 
-```json Response
-{ "quoteRequestId": "rq_…",
-  "quotes": [{ "quoteId": "q_…", "buy": { "asset": "AAVE", "amount": "1.0692" },
-               "lastLook": "declared", "expiresAt": "2026-11-28T12:16:26.825Z", "next": { "kind": "order" } }],
-  "marketQuotes": [] }
+```text Events
+event: quote
+data: {"quoteId":"q_…","buy":{"asset":"AAVE","amount":"1.0692"},"lastLook":"declared","expiresAt":"2026-11-28T12:16:26.825Z"}
+
+event: quote
+data: {"quoteId":"q_…","buy":{"asset":"AAVE","amount":"1.0694"},"lastLook":"declared","expiresAt":"2026-11-28T12:16:31.910Z"}
 ```
 
-    Accept it by id before `expiresAt`, with no protection:
+    Accept the latest by id before its `expiresAt`, with no protection:
 
 ```json Request
 { "kind": "quote", "quoteId": "q_…" }
 ```
   </Accordion>
-  <Accordion title="Within limits: one order that asks until it fills (draft)">
-    {/* DRAFT: written from the contract (trading-products CONTRACT-orders 3a) before the backend landed. Replace both blocks with a real answer once it runs, and fence the response as json again so field-coverage checks it against the export. */}
-    <Note>Draft: within limits is not live yet. This example follows the agreed shape and will be replaced with a real answer.</Note>
+  <Accordion title="Within limits: a market order that tries until it fills">
 
 ```json Request
 { "kind": "market", "sell": { "asset": "USDT" }, "buy": { "asset": "BTC" }, "sellAmount": "1000",
-  "venues": ["acct_…"], "minReceive": "0.0166", "expireAt": "2026-11-30T18:00:00Z", "retry": "reaskFirm" }
+  "venues": ["acct_…"], "minReceive": "0.0166", "timeInForce": "gtd", "expireAt": "2026-11-30T18:00:00Z" }
 ```
 
 ```jsonc Draft response
 { "orderId": "…", "kind": "market", "status": "working", "terminal": false,
-  "retry": "reaskFirm", "expireAt": "2026-11-30T18:00:00Z",
+  "timeInForce": "gtd", "expireAt": "2026-11-30T18:00:00Z",
   "attempts": [
     { "attemptId": "…", "askedAt": "2026-11-30T12:00:01Z", "venue": "b2c2-rfq", "accountId": "acct_…",
       "outcome": "outsideLimit", "quoteId": "q_…", "receive": "0.0165" },
