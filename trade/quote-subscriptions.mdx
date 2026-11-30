@@ -4,19 +4,23 @@ description: "Keep a quote request open for up to two minutes and receive each v
 keywords: ["subscribe", "subscription", "request for stream", "RFS", "pushedQuote", "pushedMarketQuote", "marketQuoteWithdrawn", "replaces", "text/event-stream"]
 ---
 
-A subscription keeps your quote request open: each time a venue refreshes its price, you receive a new quote with a new id. Order the latest one by its id, as any quote. No desk is asked for a firm quote again while it is open.
+A subscription keeps your quote request open. Each time a venue refreshes its price, you receive a new quote with a new id; order the latest one, as any quote.
+
+A subscription costs no extra firm asks: no desk is asked for a firm quote again while it is open.
 
 <View title="In the app" icon="browser">
 
 ## Live cards
 
-The market cards in **Trade** are this subscription. Each card reads **Live** with "updated 3 s ago", and its price flashes when it moves.
+The market cards in **Trade** use a subscription. A card reads **Live**, with how long ago it updated, and its price flashes when it moves.
 
-- **Delayed**, with its age, means the venue's price has stopped updating; hover for why.
-- **Stopped** means the venue withdrew that price. The card shows the cause and how to get a new one.
-- Executing always takes the card's latest price.
+| The card says | What it means |
+| --- | --- |
+| **Live** | The venue's price is updating. Executing takes the card's latest price. |
+| **Delayed**, with its age | The venue's price has stopped updating for now. Hover for why. |
+| **Stopped** | The venue withdrew the price. The card shows why, and how to get a new one. |
 
-A firm card does not tick: it holds its price for its countdown. An expired firm card stays, greyed out, until you select **Get new price**.
+A firm card does not update: it holds its price for its countdown. An expired firm card stays, greyed out, until you select **Get new price**.
 
 </View>
 
@@ -24,62 +28,69 @@ A firm card does not tick: it holds its price for its countdown. An expired firm
 
 ## At a glance
 
-| Step | Call |
+| Step | What to do |
 | --- | --- |
 | Open it | [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with `Accept: text/event-stream` and `"subscribe": "PT60S"`, on `kind: "pair"` or `"venue"` |
-| Read it | The first round's events and `complete`, then `pushedQuote` and `pushedMarketQuote` as venues refresh |
+| Read it | The first round of quotes, then a `pushedQuote` or `pushedMarketQuote` each time a venue refreshes |
 | Order | The latest `quoteId` or `marketQuoteId`, as any quote ([Place an order](/trade/orders)) |
+
+- `subscribe` is an ISO 8601 duration. The server ends a subscription at most 120 seconds after it opens; a longer value is shortened to that, and `until` on the first event says when it ends.
+- A quote that was replaced or withdrawn can still be ordered until its own `expiresAt` or `orderableUntil`.
 
 ## Events
 
-`subscribed` comes first and `subscriptionEnded` last; the stream then closes.
+The stream starts with `subscribed` and ends with `subscriptionEnded`, then closes.
 
 <AccordionGroup>
-  <Accordion title="Every subscription event">
+  <Accordion title="Every event">
 
-| Event | Carries |
+| Event | What it carries |
 | --- | --- |
-| `subscribed` | `quoteRequestId`, `until` (when the server ends it, at most 120 seconds after it opened) and `minIntervalSeconds`. |
-| `quote`, `marketQuote`, `source`, `complete` | The first round, as without `subscribe`. `complete` marks it settled; the stream stays open. |
-| `pushedQuote`, `pushedMarketQuote` | A refreshed firm or market quote with a new id, plus `replaces`: the id it supersedes for the same venue account and offer. At most one per `minIntervalSeconds` for each. |
-| `marketQuoteWithdrawn` | `{quoteId, reason}`: that market quote stopped refreshing, with a source reason such as `feedEnded`, `priceUnavailable` or `refreshRefused`. Stop showing it as live. A later `pushedMarketQuote` whose `replaces` names it brings it back. |
-| `subscriptionEnded` | `{quoteRequestId, at, reason}`: `windowEnded`, or `serverClosed` (subscribe again). |
-| `error` | The error body; the stream ends. |
+| `subscribed` | `quoteRequestId`, `until` (when the subscription ends) and `minIntervalSeconds` (the shortest gap between two pushes from one venue). |
+| `quote`, `marketQuote`, `source`, `complete` | The first round, exactly as without `subscribe`. `complete` marks the first round as settled; the stream stays open. |
+| `pushedQuote`, `pushedMarketQuote` | A refreshed firm or market quote with a new id. `replaces` names the id it supersedes for the same venue account. |
+| `marketQuoteWithdrawn` | `{quoteId, reason}`: that market quote stopped refreshing, for example `feedEnded`, `priceUnavailable` or `refreshRefused`. Stop showing it as live. A later `pushedMarketQuote` that `replaces` it brings it back. |
+| `subscriptionEnded` | `{quoteRequestId, at, reason}`: `windowEnded` (it reached `until`) or `serverClosed` (subscribe again). |
+| `error` | The [error body](/trade/errors#read-a-refusal). The stream ends. |
 
-A replaced or withdrawn id stays orderable until its own `expiresAt` or `orderableUntil`. Every value set is open: treat an unknown `reason` as the price being unavailable, and an unknown end as `serverClosed`.
+New values may be added: treat an unknown withdrawal `reason` as the price being unavailable, and an unknown end `reason` as `serverClosed`.
 
   </Accordion>
   <Accordion title="Which venues push">
 
-- A desk that streams firm quotes (Keyrock's held RFQ) pushes a fresh `q_` on each refresh. Opening the subscription asks it once, for the whole window.
-- An order book (Binance) and a desk's FIX price stream push a refreshed `mq_` as the price is read again.
-- A pool (Uniswap, Curve) pushes a refreshed `mq_` when what you receive moves by 1 basis point or more, or 15 seconds before the latest expires. Each carries the `block` it was read at and the network fee in `fees`.
-- Any other venue, such as a desk without a stream, a bridge or a solver, answers once. No desk is asked again during the subscription.
+| Venue | What it pushes |
+| --- | --- |
+| An order book (Binance) or a desk's price stream (Keyrock) | A refreshed market quote (`mq_`) each time the price is read again. |
+| A pool (Uniswap, Curve) | A refreshed market quote when what you receive moves by 1 basis point or more, or 15 seconds before the latest one expires. Each carries the `block` it was read at and the network fee in `fees`. |
+| A desk whose firm quote you hold, where the desk streams firm quotes | A fresh firm quote (`q_`) each time it refreshes. Opening the subscription asks the desk once, for the whole window. |
+| Any other venue (a desk without a stream, a bridge, a solver) | Nothing more: it answers once. |
 
-</Accordion>
-<Accordion title="Example">
-    {/* Real answer: TetraFi test workspace, rfq 7dc176a774, 2026-11-30 15:37Z (rq_01M8PHNY2YXQ5C3304Y6AZJFCB): 8 market quotes in the first round, Binance testnet pushed every 1 to 2 s; shortened to one venue. */}
-    A real answer from a test workspace, shortened to one venue:
+  </Accordion>
+  <Accordion title="Example">
+    A real answer from a test workspace, shortened to one venue and two of its ten pushes:
 
 ```json Request
-{ "kind": "pair", "sell": { "asset": "USDT" }, "buy": { "asset": "BTC" }, "sellAmount": "15", "subscribe": "PT40S" }
+{ "kind": "pair", "sell": { "asset": "USDT" }, "buy": { "asset": "BTC" }, "sellAmount": "15", "subscribe": "PT20S" }
 ```
 
 ```text Events
 event: subscribed
-data: {"quoteRequestId":"rq_…","until":"2026-11-30T15:38:31.964Z","minIntervalSeconds":1}
+data: {"quoteRequestId":"rq_…","until":"2026-11-30T16:45:51.225Z","minIntervalSeconds":1}
 
 event: marketQuote
-data: {"marketQuoteId":"mq_…ZKER","buy":{"asset":"BTC","amount":"0.00025"},"minReceive":{"asset":"BTC","amount":"0.00024875"},"executionStyle":"fillWithinLimit","orderableUntil":"2026-11-30T15:38:52.221Z"}
+data: {"marketQuoteId":"mq_…62SF","buy":{"asset":"BTC","amount":"0.00025524"},"minReceive":{"asset":"BTC","amount":"0.00025396"},"executionStyle":"fillWithinLimit","lastLook":"declared","orderableUntil":"2026-11-30T16:46:31.531Z"}
 
 event: complete
 data: {"quoteRequestId":"rq_…","quotes":[],"marketQuotes":[…],"sources":[…]}
 
 event: pushedMarketQuote
-data: {"marketQuoteId":"mq_…2400","replaces":"mq_…ZKER","buy":{"asset":"BTC","amount":"0.00025"},"orderableUntil":"2026-11-30T15:38:55.324Z"}
+data: {"marketQuoteId":"mq_…AS6N","replaces":"mq_…62SF","buy":{"asset":"BTC","amount":"0.00025519"},"orderableUntil":"2026-11-30T16:46:34.563Z"}
+
+event: pushedMarketQuote
+data: {"marketQuoteId":"mq_…3GR","replaces":"mq_…AS6N","buy":{"asset":"BTC","amount":"0.00025516"},"orderableUntil":"2026-11-30T16:46:35.566Z"}
 
 event: subscriptionEnded
-data: {"quoteRequestId":"rq_…","at":"2026-11-30T15:38:28.598Z","reason":"serverClosed"}
+data: {"quoteRequestId":"rq_…","at":"2026-11-30T16:45:51.226Z","reason":"windowEnded"}
 ```
   </Accordion>
 </AccordionGroup>
@@ -92,8 +103,8 @@ Nothing is asked when a subscription is refused.
 
 | Status and code | Why, and what to do |
 | --- | --- |
-| `400 INVALID_REQUEST` | `subscribe` without `Accept: text/event-stream`, or a zero or unreadable duration; `details.field` is `subscribe`. |
-| `429 RATE_LIMITED` | More than 4 open subscriptions for one API key or session, or 8 for the workspace; `details.limit` is `quoteSubscriptions`. Close one first. |
+| `400 INVALID_REQUEST` | `subscribe` without `Accept: text/event-stream`, or a zero or unreadable duration. `details.field` is `subscribe`. |
+| `429 RATE_LIMITED` | More than 4 open subscriptions for one API key or session, or 8 for the workspace. `details.limit` is `quoteSubscriptions`. Close one first. |
 
 </Accordion>
 
@@ -105,7 +116,7 @@ Nothing is asked when a subscription is refused.
   <Card title="Request for quote" icon="magnifying-glass" href="/trade/request-for-quote">
     One quote per venue, and firm quotes from every desk.
   </Card>
-  <Card title="Streaming, RFQ or within limits" icon="arrows-split-up-and-left" href="/trade/rfq-or-live-prices">
-    Three ways to trade, side by side.
+  <Card title="Three ways to execute" icon="arrows-split-up-and-left" href="/trade/ways-to-execute">
+    At market, a firm quote, or within limits.
   </Card>
 </CardGroup>

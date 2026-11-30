@@ -19,14 +19,12 @@ Before you order, know what a quote commits to, and until when.
 | Card | What it guarantees |
 | --- | --- |
 | **Firm** | The venue delivers exactly the amount shown, if you accept before the countdown ends. |
-| **Market** | An estimate. The order fills at the venue's price when it runs, never past your slippage. It reads **Live** and updates itself ("updated 3 s ago"). |
+| **Market** | An estimate, filled at the venue's price when the order runs, never past your slippage. It reads **Live** and updates itself. |
 | **Price on request** | A desk whose firm price was not asked this time. Select **Get firm price**. |
-
-**Needs a step** and **Expired** filter quotes that need something first, such as funding, or have lapsed.
 
 ## Lifetime and requotes
 
-Accept a firm quote before its countdown ends. An expired firm card stays, greyed out, with **Get new price**: the venue is asked again only when you select it, and nothing is ordered until you confirm.
+Accept a firm quote before its countdown ends. An expired firm card stays greyed out with **Get new price**, which asks the venue again; nothing is ordered until you confirm. An expired market card offers **Refresh estimate**, which reads the venue's price again.
 
 ## Ask for firm quotes
 
@@ -36,11 +34,9 @@ On a market card, or a desk under **Price on request**, select **Get firm price*
 
 <View title="With the API" icon="code">
 
-A firm quote is in `quotes`, held by its `quoteId` until `expiresAt`. A market quote is in `marketQuotes`, held by its `marketQuoteId` until `orderableUntil`.
-
 ## At a glance
 
-Order only when `next.kind` is `order`.
+Firm quotes arrive in `quotes`, market quotes in `marketQuotes`. Order one only when its `next.kind` is `order`.
 
 | | Firm quote (`q_`) | Market quote (`mq_`) |
 | --- | --- | --- |
@@ -54,7 +50,7 @@ Order only when `next.kind` is `order`.
 <AccordionGroup>
   <Accordion title="What a firm quote does not cover">
 
-- `lastLook: "declared"`: the venue may still decline an accepted firm quote; `none`: it must fill it.
+- The venue may still decline it where `lastLook` is `declared` ([Last look](#last-look-and-execution-style)).
 - Ordering a quote whose `next.kind` is `fund` is refused with `409 FUNDING_SHORTFALL`.
 - An order inside a firm quote's window trades at that exact price or is refused unsent; it is never asked again for you.
 - Firmness does not waive funding, wallet, permission or pre-trade checks. It does not mean the order will be accepted or settle immediately.
@@ -68,9 +64,38 @@ Order only when `next.kind` is `order`.
   </Accordion>
 </AccordionGroup>
 
+## Last look and execution style
+
+How the order runs, and whether the venue can still say no.
+
+<AccordionGroup>
+  <Accordion title="lastLook: can the venue decline?">
+
+| On | `lastLook` | Meaning |
+| --- | --- | --- |
+| A firm quote | `declared` | The venue may still decline it after you accept. Nothing then trades. |
+| A firm quote | `none` | The venue must fill it. |
+| A market quote priced from a desk's stream | `declared` | When the order runs, the desk may decline the fill or price past your bound. Nothing then trades. |
+| Any other market quote | absent | Last look is not declared. That is not a promise of a fill: an order book or pool fills within your bound or not at all. |
+
+  </Accordion>
+  <Accordion title="executionStyle: how the order runs">
+
+| `executionStyle` | How the order runs |
+| --- | --- |
+| `acceptById` | TetraFi accepts the venue's held firm quote by its id. |
+| `fokAtQuotedPrice` | TetraFi sends a fill-or-kill at exactly the quoted price: it fills at that price or better, or not at all. |
+| `fillWithinLimit` | The order fills within your bound (`minReceive` or `maxPay`), not at the estimate. Every market quote says this. |
+| `approveThenRequote` | Start the order before `expiresAt`. If needed, your wallet first approves the exact amount, then the venue is asked again for a price on the same wallet and network; it can never spend more or deliver less than the quote states. |
+
+New values may be added: treat one you do not know as other.
+
+  </Accordion>
+</AccordionGroup>
+
 ## Lifetime and requotes
 
-- Order before the quote's own expiry, never a timer of yours.
+- Order by the quote's own expiry, not your timer.
 - Up to 10 minutes after it lapsed, ordering it answers `410 QUOTE_EXPIRED` with `next.kind: "requote"` and sends nothing: [requote the same id](#refresh-an-expired-quote).
 - After that, an order or a requote answers `410 REQUOTE_WINDOW_CLOSED` with `next.kind: "search"`: search again.
 
@@ -92,7 +117,7 @@ A venue appears in `quotes` or `marketQuotes`, never both. A refused or capped f
   </Accordion>
   <Accordion title="Unasked, short-lived or withdrawn desks">
 
-With `types: ["market"]`, a desk with no market price for your size is not asked: its `sources` row reads `priceOnRequest` with the reason `firmQuoteOnRequest`. Ask it inside the request you made with `{kind: "venue", request, venue, types: ["firm"]}` (**Get firm price** in the app).
+A venue whose firm quote was not asked on this request has a `sources` row with status `priceOnRequest` and reason `firmQuoteOnRequest`. This happens with `types: ["market"]` for a desk with no market price for your size, and with `types` unset for a venue that answered a market quote but also sells firm quotes. Ask it inside the request you made with `{kind: "venue", request, venue, types: ["firm"]}` (**Get firm price** in the app).
 
 A desk's firm answer with too little life left for an order to reach the venue in time, or one that arrives after its own life, is not held. With `types` unset it prices the desk's market quote instead: the order asks the desk again and checks your bound. With `types: ["firm"]` its row reads `unavailable` with the reason `firmQuoteTooShort`.
 
@@ -135,7 +160,7 @@ When `next.kind` is `requote`, `next.needs` lists what the new quote needs from 
 
 ## Requote a quote
 
-Send a quote's id to get one new quote from its venue: to change how it executes (`source`, `deliverTo`, `corridor` or `slippageBps`), to ask a desk for a firm quote (`types: ["firm"]`), or to refresh it after expiry.
+Send a quote's id to get one new quote from its venue: to change `source`, `deliverTo`, `route`, `variant` or `slippageBps`, to ask for a firm quote, or after expiry.
 
 <Steps>
   <Step title="Send the quote id">
@@ -173,7 +198,8 @@ Send a quote's id to get one new quote from its venue: to change how it executes
 <ParamField body="types" type="string[]">`["firm"]` asks the venue for a firm quote. Without it, the requote asks for the same kind again.</ParamField>
 <ParamField body="source" type="object">A different trading wallet per chain (`source.tradingWallets`), venue account (`source.venueAccountId`) or funding account (`source.fundingAccountId`), each a `financialAccountId` from the answer's `sourceOptions`.</ParamField>
 <ParamField body="deliverTo" type="object">Where the output goes ([Where the output goes](/trade/wallets-and-accounts#where-the-output-goes)). With an API key, a venue account's output stays on the account.</ParamField>
-<ParamField body="corridor" type="object">`{"from": "<chain>", "to": "<chain>"}`: another chain pair the original listed in `corridors`.</ParamField>
+<ParamField body="route" type="object">`{"from": "<chain>", "to": "<chain>"}`: another chain route the original listed in `corridors`, or its own.</ParamField>
+<ParamField body="variant" type="object">`{sell?, buy?}`: another token version for a side, one the original listed in `variantOptions`.</ParamField>
 <ParamField body="slippageBps" type="integer">For a market quote: the slippage its new `minReceive` or `maxPay` is taken at.</ParamField>
 
 A field you leave out keeps the original's. The pair, amount, side and filters cannot change: sending them is `400 REQUOTE_FIELDS_CONFLICT`. For a different pair or amount, search again.
@@ -198,7 +224,7 @@ Here a market quote requoted at 50 basis points carries a `minReceive` 0.5% belo
 
 ## Refresh an expired quote
 
-Requote the same id, as above, up to 10 minutes after it lapsed.
+Requote the same id within 10 minutes of expiry.
 
 <Accordion title="Example">
 
@@ -218,7 +244,8 @@ Requote the same id, as above, up to 10 minutes after it lapsed.
 | Status and code | Why, and what to do |
 | --- | --- |
 | 400 `REQUOTE_FIELDS_CONFLICT` | A field that cannot go with `requote`, such as `sellAmount` or `filters`. Send only the requote fields, or search again. |
-| 400 `CORRIDOR_NOT_OFFERED` | The original was not offered on that corridor. Use one from its `corridors`. |
+| 400 `ROUTE_NOT_OFFERED` | The original was not offered on that chain route. Use one from its `corridors`. |
+| 400 `ASSET_VARIANT_NOT_ON_NETWORK` | The original did not offer that token version. Use one from its `variantOptions`. |
 | 400 `WALLET_NOT_ON_NETWORK` | The trading wallet you named is not on that chain. Name a wallet listed for that chain. |
 | 403 `SOURCE_NOT_OWNED` | A wallet or account you named is not one you can use. Name one from `sourceOptions`. |
 | 403 `ACCOUNT_NOT_AVAILABLE` | That venue account is not the one this quote was priced on. Leave out `source.venueAccountId`. |

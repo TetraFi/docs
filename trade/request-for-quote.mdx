@@ -7,11 +7,16 @@ keywords: ["Request for quote", "RFQ", "firm quote", "market quote", "quoteId", 
 import QuickstartQuote from '/snippets/samples/quickstart-quote.mdx';
 import OrderPlace from '/snippets/samples/order-place.mdx';
 
-Ask every venue your workspace can use for your exact trade, compare the quotes, and order the one you choose. Each venue gives one quote: its market quote when it has a price now, otherwise its firm quote. A firm quote commits to its exact amount until it expires; a market quote is an estimate, filled within your slippage.
+Ask every venue your workspace can use for your exact trade, compare their answers, and order the one you choose.
 
-A 0x quote or a Bebop JAM quote corresponds to our market quote. Our firm quote matches Bebop's PMM RFQ quote.
+- Each venue gives **one quote**: its market quote when it has a price now, otherwise its firm quote.
+- A **firm quote** holds its exact amount until it expires. A **market quote** is an estimate, filled within your slippage.
 
-Not sure this is the right flow? [Streaming, RFQ or within limits](/trade/rfq-or-live-prices).
+How to execute the quote you choose: [Three ways to execute](/trade/ways-to-execute).
+
+<Tip>
+Coming from another API? A 0x quote or a Bebop JAM quote is what we call a market quote. Bebop's PMM RFQ quote is what we call a firm quote.
+</Tip>
 
 <View title="In the app" icon="browser">
 
@@ -20,7 +25,7 @@ Not sure this is the right flow? [Streaming, RFQ or within limits](/trade/rfq-or
 | Step | In the app |
 | --- | --- |
 | Request quotes | **Trade**: set **You pay**, **You receive** and the amount, then **Request quotes** |
-| Order one | Select a quote, then **Accept quote** or **Place market order** |
+| Order one | Select a card, then choose how to execute it in Review |
 | Follow it | **Trade history** |
 
 ## Quote and order
@@ -34,7 +39,7 @@ Not sure this is the right flow? [Streaming, RFQ or within limits](/trade/rfq-or
     </Accordion>
   </Step>
   <Step title="Order the quote">
-    Select a quote to open Review and choose how to execute it: **Execute at market** (never worse than your floor), **Get a firm quote, then execute** (accept the held price before its countdown ends), or **Execute within limits** ([three ways](/trade/rfq-or-live-prices)).
+    Select a card to open Review, and choose how to execute it: **Execute at market**, **Get a firm quote, then execute** or **Execute within limits** ([Three ways to execute](/trade/ways-to-execute)).
   </Step>
   <Step title="Follow it to the end">
     **Trade history** shows it **In progress** until it ends **Completed**, **Failed** or **Refunded**.
@@ -49,8 +54,8 @@ Desks limit how many firm quotes they answer, per workspace and UTC day. Ask for
 
 | The app says | What to do |
 | --- | --- |
-| **Expired** | Select **Get new price** on the card, or **Request again** in Review. Nothing was ordered. |
-| **No venue serves** the pair **for this workspace.** | **Connect a counterparty to get prices**, or pick another pair. |
+| **Expired** | On a firm card select **Get new price**, on a market card **Refresh estimate**, or **Request again** in Review. Nothing was ordered. |
+| **No venue serves** the pair **for this workspace.** | Select **Connect a counterparty** to get prices, or pick another pair. |
 | **Trading not ready** | Finish [Before your first trade](/before-you-trade). |
 
 </View>
@@ -63,9 +68,11 @@ A firm quote (`quotes[]`, `quoteId`) delivers exactly `buy.amount` if you order 
 
 | Step | Call |
 | --- | --- |
-| Request quotes | [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) `{kind: "pair", sell, buy, sellAmount}` (Request quotes, `quotes_write`) |
-| Order one | [`POST /api/v1/orders`](/api-reference/orders/place-order) `{kind: "quote", quoteId}` or `{kind: "market", marketQuoteId, slippageBps}` (Place orders, `orders_write`) |
+| Request quotes | [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) `{kind: "pair", sell, buy, sellAmount}` |
+| Order one | [`POST /api/v1/orders`](/api-reference/orders/place-order) `{kind: "quote", quoteId}` or `{kind: "market", marketQuoteId, slippageBps}` |
 | Follow it | `statusUrl` ([Order status](/trade/order-status)) |
+
+Your key needs **Read quotes** and **Submit orders** to request quotes, and **Submit orders** to order ([Permissions](/authentication#permissions)).
 
 ## Quote and order
 
@@ -80,7 +87,7 @@ A firm quote (`quotes[]`, `quoteId`) delivers exactly `buy.amount` if you order 
     </Accordion>
   </Step>
   <Step title="Order the quote">
-    A firm quote is ordered as it stands; a market quote takes exactly one protection. Each quote orders once ([Place an order](/trade/orders)).
+    A firm quote is ordered as it stands. A market quote takes exactly one bound ([Market orders](/trade/market-orders#your-bound)). Each quote can be ordered once ([Place an order](/trade/orders)).
 
     <OrderPlace />
   </Step>
@@ -96,24 +103,25 @@ A firm quote (`quotes[]`, `quoteId`) delivers exactly `buy.amount` if you order 
 
   <ResponseField name="dayBudget" type="object | null">On a quote: `used`, `limit`, `remaining`, `executorReserve` (the share kept for members who can place orders) and `resetsAt`. Absent when the venue states no limit.</ResponseField>
 
-  Once the budget is spent, the desk's firm row in `sources` reads status `firmQuoteLimited` with code `VENUE_FIRM_QUOTE_LIMITED`, an `explanation` and `retryAfter`; a request that only that firm ask could answer is refused `429 VENUE_FIRM_QUOTE_LIMITED` with `details.resetsAt`; a member without Place orders is refused `403 DESK_FIRM_RESERVED_FOR_EXECUTORS` once only the reserve is left. Ask only when you mean to trade, and use [prices](/search/prices) to watch the market.
+  When the budget is spent:
+
+  - The desk's firm row in `sources` reads status `firmQuoteLimited`, with code `VENUE_FIRM_QUOTE_LIMITED`, an `explanation` and `retryAfter`. Its market quote, if it has one, still stands.
+  - A request that only that firm ask could answer is refused (below).
+  - Once only the reserve is left, a member without **Place orders** is refused `403 DESK_FIRM_RESERVED_FOR_EXECUTORS`.
+
+  Ask only when you mean to trade, and use [prices](/search/prices) or a [subscription](/trade/quote-subscriptions) to watch the market.
 </Accordion>
 
 ## Refusals
 
-<Accordion title="Quote order refusals">
+<Accordion title="Quote request refusals">
 
 | Status and code | Why, and what to do |
 | --- | --- |
-| `400 PROTECTION_NOT_ACCEPTED` | A firm quote fills at its price: remove `minReceive`, `maxPay`, `slippageBps` or `acknowledgeHighSlippage` (`details.field`). |
-| `400 PROTECTION_REQUIRED` | A market quote needs exactly one protection; `details.field` names what to send. |
-| `400 QUOTE_KIND_MISMATCH` | An `mq_` id sent as `kind: "quote"`, or a `q_` id as `kind: "market"`. Send the matching kind. |
-| `409 QUOTE_ALREADY_ORDERED` | The quote was already ordered; `details.orderId` names that order. Read it, do not place it again. |
-| `409 VENUE_QUOTE_OUTSIDE_BOUNDS` | The venue's price is beyond your market order's bound. Nothing was sent. Act on `details.remediation`. |
-| `410 QUOTE_EXPIRED` | Past `expiresAt` or `orderableUntil`. Nothing was sent, and the venue was not asked again. [Requote the same id](/search/firmness-and-lifetime#refresh-an-expired-quote). |
-| `429 VENUE_FIRM_QUOTE_LIMITED` | The venue's firm-quote budget is spent. Wait `Retry-After`. |
+| `403 DESK_FIRM_RESERVED_FOR_EXECUTORS` | Only the desk's reserve for members who can place orders is left. Ask a member who can. |
+| `429 VENUE_FIRM_QUOTE_LIMITED` | The venue's firm-quote budget is spent and nothing else could answer. Wait until `details.resetsAt` (also in `Retry-After`). |
 
-Every refusal: [Place an order](/api-reference/orders/place-order).
+Refusals of the request itself (fields, assets, networks): [Request quotes](/search/how-it-works). Refusals when you order a quote: [Place an order](/trade/orders#refusals).
 
 </Accordion>
 

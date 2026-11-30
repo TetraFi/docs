@@ -1,7 +1,7 @@
 ---
 title: "Place an order"
-description: "Order a firm quote by its quoteId or a market quote by its marketQuoteId, retry safely with one Idempotency-Key, and recover the order by its quote after a timeout."
-keywords: ["idempotency", "Idempotency-Key", "retry", "place order", "kind quote", "kind market", "slippageBps", "minReceive", "recover order"]
+description: "Order a firm quote by its quoteId or a market quote by its marketQuoteId, retry safely with one Idempotency-Key, recover the order by its quote after a timeout, and cancel it."
+keywords: ["idempotency", "Idempotency-Key", "retry", "place order", "kind quote", "kind market", "slippageBps", "minReceive", "recover order", "cancel order", "refusals"]
 ---
 
 import OrderPlace from '/snippets/samples/order-place.mdx';
@@ -10,7 +10,7 @@ import OrderIdempotentReplay from '/snippets/samples/order-idempotent-replay.mdx
 import OrderIdempotencyConflict from '/snippets/samples/order-idempotency-conflict.mdx';
 import OrderRecoverByQuote from '/snippets/samples/order-recover-by-quote.mdx';
 
-Ordering a quote is the accept: there is no separate step. You need a quote that can be ordered and the funds you sell ([Before your first trade](/before-you-trade)).
+Ordering a quote is accepting it: there is no separate step. You need a quote that can be ordered, and the funds you sell ([Before your first trade](/before-you-trade)).
 
 <View title="In the app" icon="browser">
 
@@ -21,61 +21,60 @@ Ordering a quote is the accept: there is no separate step. You need a quote that
     In **Trade**, request quotes and select a venue's card.
   </Step>
   <Step title="Place it">
-    In Review, choose how to execute it, then confirm ([three ways](/trade/rfq-or-live-prices)).
+    In Review, choose how to execute it ([Three ways to execute](/trade/ways-to-execute)), then confirm.
   </Step>
   <Step title="If it expired">
-    Nothing was ordered: select **Request again**.
+    Nothing was ordered. Select **Request again**.
   </Step>
   <Step title="Follow it">
-    **Trade history** shows it until it ends ([Order status](/trade/order-status)).
+    **Trade history** shows the order until it ends ([Order status](/trade/order-status)).
   </Step>
 </Steps>
 
 <Warning>
-An order cannot be undone; on a production venue it trades real assets.
+An order cannot be undone. On a production venue it trades real assets.
 </Warning>
 
 ## Refusals
 
 | The app says | What to do |
 | --- | --- |
-| **No venue serves** the pair **for this workspace.** | **Connect a counterparty to get prices**, or pick another pair. |
+| **No venue serves** the pair **for this workspace.** | Select **Connect a counterparty** to get prices, or pick another pair. |
 | **Trading not ready** | Finish [setting up](/before-you-trade): company details and a funded account. |
 | The quote reads expired | Select **Request again**. Nothing was ordered. |
 
-A trade that shows **Unknown** has not failed: wait for its final state before ordering again.
+A trade that shows **Unknown** has not failed: wait for its final state before you order again.
 
 </View>
 
 <View title="With the API" icon="code">
 
-Order a quote that reads `next.kind: "order"` by its id. **One `Idempotency-Key` per order** makes every retry safe.
-
-Permissions and every refusal: [Place an order](/api-reference/orders/place-order).
+Order a quote whose `next.kind` is `order`, by its id. Send **one `Idempotency-Key` per order**: it makes every retry safe.
 
 <Accordion title="Key and execution">
-  Your key needs Submit orders, with [venue trading and request signing](/authentication#trade-on-your-venue-accounts).
+  Your key needs **Submit orders**, with [venue trading and request signing](/authentication#trade-on-your-venue-accounts). Every endpoint's permission: [Place an order](/api-reference/orders/place-order).
 
-  Every orderable quote today is Basic (`legs[].venue.integrationMode` `basic`): TetraFi executes it from your venue account, or from an organisation wallet granted to your key within its owners' limits.
+  Every quote you can order today is Basic (`legs[].venue.integrationMode` `basic`): TetraFi executes it from your venue account, or from an organisation wallet granted to your key, within its owners' limits.
 </Accordion>
 
 ## Place an order
 
 <Steps>
   <Step title="Choose a key">
-    A new random `Idempotency-Key` per order, stored with the exact body before you send ([Retries](#retries-and-recovery)).
+    Generate a new random `Idempotency-Key` for the order, and store it with the exact body before you send ([Retries](#retries-and-recovery)).
   </Step>
   <Step title="Send the order">
-    [`POST /api/v1/orders`](/api-reference/orders/place-order) with that key, the `kind` and the quote's id. Each quote orders once.
+    [`POST /api/v1/orders`](/api-reference/orders/place-order) with that key, the `kind` and the quote's id. Each quote can be ordered once.
 
     <Accordion title="Order fields">
-      TetraFi kept the quote's terms; send only what you alone can supply. Leave out `signature`: a Basic quote refuses it.
+      TetraFi kept the quote's terms: send only what you alone can supply. Leave out `signature`: a Basic quote refuses it.
 
-      <ParamField body="kind" type="string" required>`quote` for a firm quote, `market` for a market quote ([Market orders](/trade/market-orders)), `limit` for a limit order where the venue takes one. Missing: `400 INVALID_REQUEST` naming `kind`. Which to use: [Streaming, RFQ or within limits](/trade/rfq-or-live-prices).</ParamField>
-      <ParamField body="quoteId" type="string">With `kind: "quote"`: the firm quote's id (`q_…`). It takes no protection: `minReceive`, `maxPay`, `slippageBps` or `acknowledgeHighSlippage` answers `400 PROTECTION_NOT_ACCEPTED`.</ParamField>
-      <ParamField body="marketQuoteId" type="string">With `kind: "market"`: the market quote's id (`mq_…`), with exactly one of `slippageBps`, `minReceive` (such as `"4.99"`) or `maxPay` ([Protection](#minimum-receive)).</ParamField>
-      <ParamField body="onBehalfOf" type="string">For a broker (coming): the principal you trade for, a user or client workspace id. It must be the `onBehalfOf` the quote was requested with, or the order is refused with `403 DIRECT_USER_MISMATCH`.</ParamField>
-      <ParamField body="acknowledgeHighSlippage" type="boolean">On a market order, `true` to confirm you accept that much slippage. Required when your bound is more than 10% from the estimate ([Slippage limits](#slippage-limits)).</ParamField>
+      <ParamField body="kind" type="string" required>`quote` for a firm quote, `market` for a market quote ([Market orders](/trade/market-orders)), `limit` for a limit order where the venue takes one. Missing: `400 INVALID_REQUEST` naming `kind`.</ParamField>
+      <ParamField body="quoteId" type="string">With `kind: "quote"`: the firm quote's id (`q_…`). It takes no bound: `minReceive`, `maxPay`, `slippageBps` or `acknowledgeHighSlippage` answers `400 PROTECTION_NOT_ACCEPTED`.</ParamField>
+      <ParamField body="marketQuoteId" type="string">With `kind: "market"`: the market quote's id (`mq_…`), with exactly one of `slippageBps`, `minReceive` (such as `"4.99"`) or `maxPay` ([Your bound](/trade/market-orders#your-bound)).</ParamField>
+      <ParamField body="timeInForce, expireAt" type="string">On a market order, `gtd` with `expireAt` keeps asking until a price meets your limit ([Orders within limits](/trade/orders-within-limits)).</ParamField>
+      <ParamField body="onBehalfOf" type="string">For a broker (coming): the client you trade for, a user or client workspace id. It must be the `onBehalfOf` the quote was requested with, or the order is refused with `403 DIRECT_USER_MISMATCH`.</ParamField>
+      <ParamField body="acknowledgeHighSlippage" type="boolean">On a market order, `true` to confirm a bound more than 10% from the estimate. Send `"acknowledgeHighSlippage": true` only when a person has accepted it.</ParamField>
     </Accordion>
 
     <OrderPlace />
@@ -101,7 +100,7 @@ Permissions and every refusal: [Place an order](/api-reference/orders/place-orde
     ```
   </Step>
   <Step title="Follow it to the end">
-    A `2xx` means recorded, not complete: follow `statusUrl` ([Order status](/trade/order-status)).
+    A `2xx` means the order is recorded, not complete: follow `statusUrl` ([Order status](/trade/order-status)).
 
     <Accordion title="On-chain orders">
       A Basic order on an on-chain venue answers `working` before its wallet signs. If the wallet then refuses to sign, nothing is sent and the order ends `unfilled`, with the cause in `operation.dispatch.notSentCause`.
@@ -109,62 +108,31 @@ Permissions and every refusal: [Place an order](/api-reference/orders/place-orde
   </Step>
 </Steps>
 
-## Minimum receive
-
-A firm quote takes no protection. A market order takes exactly one: `slippageBps`, `minReceive` (sell-exact) or `maxPay` (buy-exact).
-
-### Venues that execute within your limit
-
-<AccordionGroup>
-  <Accordion title="Which quotes need it">
-    Every market quote: order books, pools, bridges, and desks priced again at execution (`risk` `venueReask`). TetraFi sends the venue an order that never fills past your bound.
-  </Accordion>
-  <Accordion title="slippageBps on the quote and on the order">
-    On the quote request, `slippageBps` sets each market quote's `minReceive` or `maxPay` ([Slippage](/search/how-it-works#filters-and-sort)); without it, your workspace's default slippage applies. On the order, it is your protection, measured against the estimate and rounded toward you.
-  </Accordion>
-  <Accordion title="When it is not met">
-
-- A market order with none, two, or the wrong side's protection answers `400 PROTECTION_REQUIRED`, and nothing is sent.
-- When the venue's price is already beyond your bound, it answers `409 VENUE_QUOTE_OUTSIDE_BOUNDS`, and nothing is sent.
-- A firm quote order that carries any protection answers `400 PROTECTION_NOT_ACCEPTED`.
-
-</Accordion>
-</AccordionGroup>
-
-### Slippage limits
-
-Every market order's bound is checked against its estimate before sending.
-
-<Accordion title="Maximum and 10% rule">
-
-| Refused with | When the bound is from the estimate by, and how to pass |
-| --- | --- |
-| `403 WORKSPACE_SLIPPAGE_LIMIT_EXCEEDED` | More than your workspace's maximum slippage (**Settings › Trading settings › Slippage** in the app), whatever else the body says. Tighten it, or ask an admin to change the maximum. |
-| `422 HIGH_SLIPPAGE_ACK_REQUIRED` | More than 10%. Also send `acknowledgeHighSlippage` as `true`, only when a person has accepted that slippage. |
-
-The acknowledgement is `"acknowledgeHighSlippage": true` in the order body. On either refusal nothing is sent, and the quote can still be ordered.
-
-</Accordion>
+<Note>
+A firm quote order takes no bound. A market order takes exactly one: `slippageBps`, `minReceive` or `maxPay`. Limits on the bound: [Market orders › Your bound](/trade/market-orders#your-bound).
+</Note>
 
 ## Retries and recovery
 
-An API key sends an `Idempotency-Key` with every order; retry only with the same key and body: a new key can trade twice. A timeout, dropped connection, `5xx` or `status: "outcomeUnknown"` is not failure: read, never order again.
+Retry only with the same key and the same body: a new key can trade twice. A timeout, a dropped connection, a `5xx` or `status: "outcomeUnknown"` is not a failure. Read the order; never order again.
 
 <AccordionGroup>
   <Accordion title="The key">
-    Without one, or with an empty value, `POST /api/v1/orders` is refused with `400 IDEMPOTENCY_KEY_REQUIRED`. Every keyed endpoint reads the header the same way.
+    Without one, or with an empty value, `POST /api/v1/orders` is refused with `400 IDEMPOTENCY_KEY_REQUIRED`. Every endpoint that takes a key reads it the same way.
 
-    - Generate a new random value per order, such as 32 hexadecimal characters: exactly one value, 1 to 255 bytes, with no surrounding spaces. A repeated header, a value that is not text, a longer one or a padded one is `400 IDEMPOTENCY_KEY_INVALID`.
+    - Use a new random value for each order, such as 32 hexadecimal characters: exactly one value, 1 to 255 bytes, with no spaces around it. A repeated header, a value that is not text, a longer one or a padded one answers `400 IDEMPOTENCY_KEY_INVALID`.
     - Where the key is optional, an empty value counts as no key.
     - Store the key and the exact body with your record of the order before you send it, so a retry after a crash can reuse both.
-    - Keys are scoped to your workspace and the endpoint. Cancelling an order takes its own key the same way.
-    - With a key, the request finishes on TetraFi even if your connection drops, and a replay with the same key gets its stored answer.
+    - A key belongs to your workspace and the endpoint. Cancelling an order takes its own key the same way.
+    - One key answers one order, whatever its kind: a key first used for an order within limits and then sent with a different body (or the reverse) answers `409 IDEMPOTENCY_CONFLICT`.
+    - With a key, the request finishes on TetraFi even if your connection drops, and a replay gets the stored answer. An order within limits keeps it until a day after its `expireAt`.
   </Accordion>
   <Accordion title="Replay">
     The same body with the same key returns the first answer, with the header `Idempotent-Replayed: true`, and places nothing else.
 
     - The body is compared by content, so whitespace and key order do not matter.
     - A replay of a placed order returns that order even after the quote expired.
+    - A replay is read as `GET /api/v1/orders/{orderId}` reads it: without permission to read orders, you get that read's refusal, never the order.
 
     <OrderIdempotentReplay />
 
@@ -172,7 +140,7 @@ An API key sends an `Idempotency-Key` with every order; retry only with the same
     {"replayedSameOrder":true}
     ```
 
-    On a signed key, a replay still signs again with a fresh `X-Timestamp` and `X-Nonce`: the idempotency key, not the signature, is what makes the retry safe ([Sign requests](/authentication#sign-requests)).
+    On a signed key, a replay still signs again with a fresh `X-Timestamp` and `X-Nonce`: the idempotency key, not the signature, makes the retry safe ([Sign requests](/authentication#sign-requests)).
   </Accordion>
   <Accordion title="When to retry">
 
@@ -180,43 +148,36 @@ An API key sends an `Idempotency-Key` with every order; retry only with the same
 | --- | --- |
 | No answer (timeout, dropped connection) | The order may or may not have been placed. Send the same body with the same key. |
 | `409 ORDER_IN_PROGRESS` | An order with this key is still being placed. Wait `Retry-After`, then read the order. |
-| `409 IDEMPOTENCY_OUTCOME_UNKNOWN` | The first request with this key may or may not have placed an order, and retrying the key can never tell. It has no `Retry-After`. Stop sending this key; [recover by quote](#recover-an-order-by-its-quote) (`details.readTarget` names the read). |
+| `409 IDEMPOTENCY_OUTCOME_UNKNOWN` | The first request with this key may or may not have placed an order, and retrying the key can never tell. It has no `Retry-After`. Stop sending this key and [recover by quote](#recover-an-order-by-its-quote) (`details.readTarget` names the read). |
 | `503 IDEMPOTENCY_UNAVAILABLE`, `QUOTE_STORE_UNAVAILABLE` | The key or the held quote could not be read just now. Send the same body and key after a second. |
 | `403 IDEMPOTENCY_AUTHORITY_REQUIRED` | A replay, but the key no longer holds the permission the first order needed. Restore the permission, then replay. |
 | `409 QUOTE_ALREADY_ORDERED` | Another order, sent with a different key, already used this quote. It is not a failure: recover by quote. |
 | `409 IDEMPOTENCY_CONFLICT` | The key was used for a different body. Fix your code, then recover by quote. |
 
   </Accordion>
+  <Accordion title="Example: same key, different body">
+    `409 IDEMPOTENCY_CONFLICT` means your code reused a key by mistake; nothing is placed. Use a new key for a new order, but only after you have [recovered by quote](#recover-an-order-by-its-quote). Here the same quote with a `clientOrderId` added counts as a different body:
+
+    <OrderIdempotencyConflict />
+
+    ```json Output
+    {"reusedKeyWithNewBody":"IDEMPOTENCY_CONFLICT"}
+    ```
+  </Accordion>
 </AccordionGroup>
-
-### Conflict: same key, different body
-
-Refused with `409 IDEMPOTENCY_CONFLICT`; nothing is placed.
-
-<Accordion title="Example">
-  A conflict means your code reused a key by mistake. Use a new key for a new order, but only after you have [recovered by quote](#recover-an-order-by-its-quote). Here the same quote with a `clientOrderId` added counts as a different body:
-
-  <OrderIdempotencyConflict />
-
-  ```json Output
-  {"reusedKeyWithNewBody":"IDEMPOTENCY_CONFLICT"}
-  ```
-</Accordion>
 
 ### Recover an order by its quote
 
-Lost the answer or the key? Read [`GET /api/v1/orders/by-quote/{quoteId}`](/api-reference/orders/get-order-by-quote) with the `quoteId` or `marketQuoteId`; it places nothing.
+Lost the answer or the key? Read [`GET /api/v1/orders/by-quote/{quoteId}`](/api-reference/orders/get-order-by-quote) with the `quoteId` or `marketQuoteId`. It places nothing, and it works after the quote expired.
 
 <AccordionGroup>
-  <Accordion title="States">
-
-It says what a quote produced, and works after the quote expired.
+  <Accordion title="What it answers">
 
 | `status` | What it means, and what to do |
 | --- | --- |
 | `ordered` | An order exists. Follow its `statusUrl` until `terminal` ([Order status](/trade/order-status)). Do not order again. |
-| `notOrdered` | No order was placed with this quote. If `quote` is `orderable`, order it with the saved body and key, or with a new key if that key's outcome was unknown ([When to retry](#retries-and-recovery)). If it is `expired`, or a value you don't know, requote or search again. |
-| `unknown` | TetraFi cannot yet prove either way. Wait and read again. Do not order. |
+| `notOrdered` | No order was placed with this quote. If `quote` is `orderable`, order it with the saved body and key, or with a new key if that key's outcome was unknown. If it is `expired`, or a value you don't know, requote or search again. |
+| `unknown` | TetraFi cannot yet tell. Wait and read again. Do not order. |
 
 An unknown quote id, or one from another workspace, answers `404 QUOTE_NOT_FOUND`. A failed read answers `503 QUOTE_ORDER_UNAVAILABLE`: retry the read, never the order.
 
@@ -233,11 +194,9 @@ An unknown quote id, or one from another workspace, answers `404 QUOTE_NOT_FOUND
   </Accordion>
 </AccordionGroup>
 
-### The recovery sequence
-
 <Steps>
   <Step title="Replay">
-    The saved body and key; on `IDEMPOTENCY_OUTCOME_UNKNOWN`, stop.
+    The saved body and key. On `IDEMPOTENCY_OUTCOME_UNKNOWN`, stop.
   </Step>
   <Step title="Read by quote">
     Even if the replay failed.
@@ -248,20 +207,20 @@ An unknown quote id, or one from another workspace, answers `404 QUOTE_NOT_FOUND
 </Steps>
 
 <Warning>
-Never change the key or body before then: only `notOrdered` lets you submit again, never `unknown`, a `404` or a failed read.
+Never change the key or body before then. Only `notOrdered` lets you submit again; `unknown`, a `404` or a failed read never does.
 </Warning>
 
 ## Cancel an order
 
-Cancel an order before it is sent, a working limit order, or a `gtd` order's further asks; otherwise `409 ORDER_NOT_CANCELLABLE`.
+You can cancel an order before it is sent, a working limit order, or the further asks of an [order within limits](/trade/orders-within-limits). Otherwise the answer is `409 ORDER_NOT_CANCELLABLE`.
 
 <AccordionGroup>
   <Accordion title="Rules">
-    [`POST /api/v1/orders/{orderId}/cancel`](/api-reference/orders/cancel-order), with its own `Idempotency-Key`, stops an order until TetraFi claims it for dispatch, a pay-in still waiting for funds, a working limit order at its venue, or a `gtd` market order's further asks. It needs Submit orders. The answer is the order: read its `status` and `terminal`, as for any read. Cancelling again changes nothing.
+    [`POST /api/v1/orders/{orderId}/cancel`](/api-reference/orders/cancel-order), with its own `Idempotency-Key`, needs **Submit orders**. The answer is the order: read its `status` and `terminal`. Cancelling again changes nothing.
 
-    - A Basic venue trade is sent as soon as it is placed, so in practice you can cancel only while it waits for a pay-in.
-    - After it is sent, its funding or delivery moved, or it ended, the cancel is refused with `409 ORDER_NOT_CANCELLABLE` and the status in `details.status`.
-    - TetraFi cancels at the venue only a working limit order; `pendingAction` reads `cancel` until it ends. A `gtd` order's ask already sent completes. TetraFi never refunds.
+    - A Basic venue trade is sent as soon as it is placed, so in practice you can cancel it only while it waits for a pay-in.
+    - After it is sent, once its funding or delivery moved, or after it ended, the cancel is refused with `409 ORDER_NOT_CANCELLABLE` and the status in `details.status`.
+    - TetraFi cancels at the venue only a working limit order; `pendingAction` reads `cancel` until it ends. An ask an order within limits already sent completes. TetraFi never refunds.
     - [`POST /api/v1/orders:cancel`](/api-reference/orders/cancel-working-orders) cancels every matching working order, by venue account or pair.
   </Accordion>
   <Accordion title="Example">
@@ -275,42 +234,54 @@ Cancel an order before it is sent, a working limit order, or a `gtd` order's fur
 
 ## Refusals
 
-The ones you meet ordering, in the standard [error body](/trade/errors#read-a-refusal).
+Refusals any order can meet, in the [error body](/trade/errors#read-a-refusal); unless a row says otherwise, nothing was sent. Per kind: [market orders](/trade/market-orders#refusals), [orders within limits](/trade/orders-within-limits#refusals). Every code: [Error codes](/reference/error-codes).
 
-<Accordion title="Codes">
-
-Unless the table says otherwise, nothing was sent. [Error codes](/reference/error-codes) lists every code.
+<AccordionGroup>
+  <Accordion title="Fix the request">
 
 | Status and code | Why, and what to do |
 | --- | --- |
 | 400 `INVALID_REQUEST` | A field is unknown or malformed, or `kind` is missing. Fix the field `message` names. |
 | 400 `SIGNATURE_NOT_ACCEPTED` | A `signature` was sent on a quote that takes none. Leave it out. |
-| 400 `PROTECTION_NOT_ACCEPTED` | A protection field on a firm quote order; `details.field` names it. Remove it. |
-| 400 `PROTECTION_REQUIRED`, `MIN_RECEIVE_INVALID` | A market order without exactly one protection, or a `minReceive` that is not a positive amount. Send one, as a positive decimal string. |
+| 400 `PROTECTION_NOT_ACCEPTED` | A bound on a firm quote order; `details.field` names it. Remove it. |
+| 400 `PROTECTION_REQUIRED`, `MIN_RECEIVE_INVALID` | A market order without exactly one bound, or a `minReceive` that is not a positive amount. Send one, as a positive decimal string. |
 | 400 `QUOTE_KIND_MISMATCH` | The id does not match `kind`: an `mq_` with `quote`, or a `q_` with `market`. Send the matching kind. |
-| 422 `TIME_IN_FORCE_UNSUPPORTED` | The venue does not take that `timeInForce`; `details.anyOf` lists what it takes. |
 | 403 `ADVANCED_MODE_DISABLED` | The quote is Advanced, which is not open yet. Order a Basic quote. |
 | 403 `DIRECT_USER_MISMATCH` | `onBehalfOf` differs from the one the quote was requested with. Send the quote's own `onBehalfOf`. |
-| 403 `WORKSPACE_SLIPPAGE_LIMIT_EXCEEDED` | A market order's bound is further from the estimate than your workspace's maximum slippage. Tighten it ([Slippage limits](#slippage-limits)). |
-| 422 `HIGH_SLIPPAGE_ACK_REQUIRED` | A market order's bound is more than 10% from the estimate, without `acknowledgeHighSlippage`. Tighten it, or send `acknowledgeHighSlippage` as `true` ([Slippage limits](#slippage-limits)). |
+| 403 `WORKSPACE_SLIPPAGE_LIMIT_EXCEEDED` | A market order's bound is further from the estimate than your workspace's maximum slippage. Tighten it ([Your bound](/trade/market-orders#your-bound)). |
 | 404 `QUOTE_NOT_FOUND` | No quote with this id is available to you. Check the id. |
+| 422 `HIGH_SLIPPAGE_ACK_REQUIRED` | A market order's bound is more than 10% from the estimate. Tighten it, or send `acknowledgeHighSlippage` as `true`. |
+| 422 `TIME_IN_FORCE_UNSUPPORTED` | The venue does not take that `timeInForce`; `details.anyOf` lists what it takes. |
+
+  </Accordion>
+  <Accordion title="Get a new price">
+
+| Status and code | Why, and what to do |
+| --- | --- |
 | 409 `QUOTE_NOT_EXECUTABLE`, `QUOTE_NOT_HELD` | The quote is a price for comparison, or is no longer held. `next` is `requote`: [requote it](/search/firmness-and-lifetime#requote-a-quote). |
-| 409 `VENUE_QUOTE_SEND_WINDOW_CLOSED` | Market orders only: the venue's price reached its send deadline before the order could be sent, so it was not sent. Request a new quote and order it. |
-| 409 `QUOTE_RECONFIRMATION_REQUIRED` | The venue's firm price could no longer be accepted when the order reached it, so it was not sent. Request a new quote and order it. |
-| 409 `QUOTE_ALREADY_ORDERED` | Another order already used this quote. Find it by its quote ([Recover an order by its quote](#recover-an-order-by-its-quote)). |
-| 409 `VENUE_QUOTE_OUTSIDE_BOUNDS` | The venue's price is beyond your market order's bound, so nothing was sent. Act on `details.remediation`: `widenLimit` (with `details.requiredSlippageBps`) or `requote`; `details.currentReceive` says what the venue's price delivers. |
-| 409 `PROTECTION_CHANGED` | The bound differs from the one your signed step carries, or loosens an Advanced market quote's. Ask a new quote at the slippage you want. |
-| 409 `VENUE_ORDER_NOT_SENT` | The order was recorded and stopped before it reached the venue, so nothing was sent. `details.reason` names why; act on `details.remediation`: `requote` (get a new price) or `chooseAnotherLp`. |
+| 409 `VENUE_QUOTE_SEND_WINDOW_CLOSED` | Market orders only: the venue's price reached its send deadline before the order could be sent. Request a new quote and order it. |
+| 409 `QUOTE_RECONFIRMATION_REQUIRED` | The venue's firm price could no longer be accepted when the order reached it. Request a new quote and order it. |
+| 409 `VENUE_QUOTE_OUTSIDE_BOUNDS` | The venue's price is beyond your market order's bound. Act on `details.remediation`: `widenLimit` (with `details.requiredSlippageBps`) or `requote`; `details.currentReceive` says what the venue's price delivers. |
+| 409 `PROTECTION_CHANGED` | The bound differs from the one your signed step carries, or loosens an Advanced market quote's. Request a new quote at the slippage you want. |
+| 409 `VENUE_ORDER_NOT_SENT` | The order was recorded and stopped before it reached the venue. `details.reason` names why; act on `details.remediation`: `requote` (get a new price) or `chooseAnotherLp`. |
 | 409 `VENUE_QUOTE_OPERATION_CLOSED` | This quote, with this bound, was already refused before anything was sent; its order reads `unfilled` with `operation.ending`. Get a new price. |
 | 409 `FUNDING_SHORTFALL` | The venue account holds less than the trade needs. `next` is `fund`: fund the account, then get a new price. |
 | 409 `VENUE_TRADE_CAP_EXCEEDED` | Above the venue's Pilot per-trade cap. Get a price for a smaller amount. |
-| 400, 409, 503 `IDEMPOTENCY_*` | The `Idempotency-Key` is missing, malformed or reused, or its record could not be checked ([Retries and recovery](#retries-and-recovery)). `409 IDEMPOTENCY_OUTCOME_UNKNOWN` may have been sent: recover by the quote. |
-| 409 `ORDER_IN_PROGRESS` | May have been sent: it is still being placed. Wait `Retry-After`, then read the order. |
 | 410 `QUOTE_EXPIRED` | Past `expiresAt` or `orderableUntil`, or a firm quote whose send window closed before the order was claimed; the venue was not asked again. `next` is `requote`: [requote it](/search/firmness-and-lifetime#refresh-an-expired-quote). |
 | 410 `REQUOTE_WINDOW_CLOSED` | More than 10 minutes after the quote lapsed. `next` is `search`: search again. |
+
+  </Accordion>
+  <Accordion title="Retry or recover">
+
+| Status and code | Why, and what to do |
+| --- | --- |
+| 409 `QUOTE_ALREADY_ORDERED` | Another order already used this quote; `details.orderId` names it. [Recover it by its quote](#recover-an-order-by-its-quote). |
+| 409 `ORDER_IN_PROGRESS` | May have been sent: it is still being placed. Wait `Retry-After`, then read the order. |
+| 400, 409, 503 `IDEMPOTENCY_*` | The `Idempotency-Key` is missing, malformed or reused, or its record could not be checked ([Retries and recovery](#retries-and-recovery)). After `409 IDEMPOTENCY_OUTCOME_UNKNOWN` the order may have been sent: recover by the quote. |
 | 503 `QUOTE_STORE_UNAVAILABLE`, `VENUE_TEMPORARILY_REFUSED` | Held quotes cannot be read just now, or the venue briefly refused. Send the same request with the same key shortly. |
 
-</Accordion>
+  </Accordion>
+</AccordionGroup>
 
 </View>
 
