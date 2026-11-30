@@ -9,12 +9,12 @@
 - A quote from your venue accounts also needs `venue_trades_write` ([venue trading](/authentication#trade-on-your-venue-accounts)), the venue enabled on the key and request signing. Otherwise its quote cannot be ordered, with `sourceRefusal: venueTradeScopeRequired`.
 - A key has no saved wallet of its own: with none named, each venue account pays from its own default wallet per network. `source.tradingWallets` maps CAIP-2 networks to workspace custody or granted organisation financial-account ids. A personal wallet is refused (409 `PERSONAL_TARGET_NOT_ALLOWED`).
 - A key's `deliverTo` must be an organisation wallet the key may use (otherwise 403 `API_KEY_ORGANISATION_WALLET_NOT_GRANTED`). Delivering a venue-account quote to a wallet needs a member session that can view wallets: a key's venue card reads `deliverToNotPermitted`, and its requote answers 409 `REQUOTE_REFUSED` with `details.reason: deliverToNotPermitted`.
-- `types: ["firm"]` asks for firm quotes only; a requote with it asks its desk for a firm quote ([Requote a quote](/search/firmness-and-lifetime#requote-a-quote)).
+- With `types` unset each venue gives one quote: its market quote when it has a price now, otherwise its firm quote, asked once. `types: ["firm"]` asks every venue that sells firm quotes; `types: ["market"]` asks no desk ([Ask for firm quotes](/search/firmness-and-lifetime#ask-for-firm-quotes)). A requote with `types: ["firm"]` asks its desk for a firm quote ([Requote a quote](/search/firmness-and-lifetime#requote-a-quote)).
 - A venue your workspace's LP relationship does not allow reads `restricted` with `venueRelationship` in `sources`, and is never asked.
 </Accordion>
 
 <Accordion title="Streaming">
-Send `Accept: text/event-stream` to get JSON-data server-sent events as venues answer: `quote` (one firm quote), `marketQuote` (one market quote), `source` (one venue's outcome), `complete` (the whole `PairQuoteSet`) and `error`. Event ids increase, with keepalive comments between events. A stream takes no `Idempotency-Key`.
+Send `Accept: text/event-stream` to get JSON-data server-sent events as venues answer: `quote` (one firm quote), `marketQuote` (one market quote), `source` (one venue's outcome), `complete` (the whole `PairQuoteSet`) and `error`. Event ids increase, with keepalive comments between events. A stream takes no `Idempotency-Key`. With `subscribe` (an ISO 8601 duration such as `PT60S`) the stream stays open and pushes refreshed quotes ([Subscribe to quotes](/trade/quote-subscriptions)).
 </Accordion>
 
 <Accordion title="Example response">
@@ -41,7 +41,7 @@ Send `Accept: text/event-stream` to get JSON-data server-sent events as venues a
   ],
   "sources": [
     { "venue": { "id": "uniswap-v3" }, "offer": "market", "status": "answered" },
-    { "venue": { "id": "keyrock-rfq" }, "offer": "firmQuote", "status": "priceOnRequest", "reason": "firmQuoteOnRequest" },
+    { "venue": { "id": "keyrock-rfq" }, "status": "unavailable", "reason": "notConnected" },
     { "venue": { "id": "across" }, "status": "unsupported", "reason": "pairNotServed" }
   ]
 }
@@ -52,12 +52,12 @@ The answer is a `PairQuoteSet`: firm quotes in `quotes`, market quotes in `marke
 | Field | What it tells you |
 | --- | --- |
 | `next.kind` | `order`: order it now by its `quoteId` or `marketQuoteId`. `fund`, `requote` or `preflight`: [not yet](/search/how-it-works#request-and-read-quotes). |
-| `quotes[].expiresAt`, `lastLook` | The last instant an order on a firm quote is still sent in time, and whether the venue may still decline it ([Firm and market quotes](/search/firmness-and-lifetime)). A desk quote too short to meet reads `firmQuoteTooShort` in `sources`. |
+| `quotes[].expiresAt`, `lastLook` | The last instant an order on a firm quote is still sent in time, and whether the venue may still decline it ([Firm and market quotes](/search/firmness-and-lifetime)). A desk's firm answer too short to meet prices its market quote instead, or reads `firmQuoteTooShort` in `sources` with `types: ["firm"]`. |
 | `marketQuotes[].minReceive` or `maxPay`, `orderableUntil`, `risk` | A market quote's bound, at `slippageBps`; until when it can be ordered; what can move its fill ([Market orders](/trade/market-orders)). |
 | `buy.amount`, `netReceived` | What lands after included fees; `netReceived` also subtracts fees you pay separately. `vsMid` compares it with the reference mid; `settles` says when it settles. |
 | `legs[]` | One leg today: its `legId` (`leg_0`), `sell` and `buy` (`{asset, amount}`), `venue` (`null` on a leg no venue runs) and, optionally, the `source` that pays for it. Routes over several legs are coming. |
 | `signing` | On an on-chain quote: who signs (`mode`), every signer in `signers` (`{signer, address, network, legIds}`, one today), and, on a quote you sign yourself, the `firstStep` to sign ([Sign with your own wallet](/trade/sign-with-your-own-wallet#the-step-object)). |
-| `sources[]` | Every venue considered, once per `offer` (`firmQuote`, `market`): `status`, `reason` to match, `detail` to show. |
+| `sources[]` | Every venue considered, once per `offer` (`firmQuote`, `market`): `status`, `reason` to match, `detail` to show. A venue has at most one quote, in `quotes` or `marketQuotes`. |
 
 Read the same answer again with `GET /api/v1/quotes/requests/{quoteRequestId}`.
 </Accordion>

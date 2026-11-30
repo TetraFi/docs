@@ -29,10 +29,10 @@ One request asks every venue your workspace can use, so you compare their quotes
     In **Trade**, choose what **You pay** and what **You receive**, and enter one amount. **Switch assets** swaps the two sides.
   </Step>
   <Step title="Request quotes">
-    Select **Request quotes**. Quotes come in two groups: **Firm quotes** (held amounts) and **Market** (estimates).
+    Select **Request quotes**. Each venue gives one card: its market price, which updates itself, or else its firm price, held for a countdown.
   </Step>
   <Step title="Choose one">
-    Select one to open Review, then **Accept quote** or **Place market order**.
+    Select one to open Review, then choose how to execute it ([three ways](/trade/rfq-or-live-prices)).
   </Step>
 </Steps>
 
@@ -61,7 +61,7 @@ A two-step route is for comparison only and has no order button: it is two separ
 
 <View title="With the API" icon="code">
 
-[`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) answers firm `quotes` and `marketQuotes`, each best first, and `sources`, why each venue did or did not quote; filters narrow it. **Order one by its id** before it expires. Permissions and every refusal: [Request quotes](/api-reference/quotes/request-quotes).
+[`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) answers one quote per venue, in firm `quotes` or `marketQuotes`, each best first, and `sources`, why each venue did or did not quote. Permissions and every refusal: [Request quotes](/api-reference/quotes/request-quotes).
 
 ## Request and read quotes
 
@@ -80,7 +80,8 @@ A two-step route is for comparison only and has no order button: it is two separ
 <ParamField body="sell.network, buy.network" type="string">A CAIP-2 network id, such as `eip155:8453`, to [pin that side](#filters-and-sort).</ParamField>
 <ParamField body="sellAmount or buyAmount" type="string" required>Exactly one: a positive decimal string in asset units, such as `"10"`, never base units. Both or neither: `400 INVALID_REQUEST`.</ParamField>
 <ParamField body="filters, sort, slippageBps" type="object, string, integer">Narrow, order and protect the search ([Filters and sort](#filters-and-sort)). `sort` defaults to `netReceived`; `slippageBps` sets market quotes' bound, your workspace's default slippage when omitted.</ParamField>
-<ParamField body="types" type="string[]">`["firm"]`, `["market"]` or both (the default): which kinds of quote to ask for ([Firm and market quotes](/search/firmness-and-lifetime#ask-for-firm-quotes)). Empty, duplicated or unknown: `400 INVALID_REQUEST` naming `types`.</ParamField>
+<ParamField body="types" type="string[]">Unset (the default): each venue's market quote when it has a price now, else its firm quote, asked once. `["firm"]`: firm quotes from every venue that sells them. `["market"]`: market quotes only, asking no desk ([Ask for firm quotes](/search/firmness-and-lifetime#ask-for-firm-quotes)). Empty, duplicated or unknown: `400 INVALID_REQUEST` naming `types`.</ParamField>
+<ParamField body="subscribe" type="string">With `Accept: text/event-stream` only: keep the stream open for that ISO 8601 duration, such as `PT60S`, and receive refreshed quotes ([Subscribe to fresh quotes](/trade/quote-subscriptions)).</ParamField>
 <ParamField body="timeout" type="string">When the answer is due, as an ISO 8601 duration from your request: venues not priced by then are listed `timedOut`. `PT6S` by default, which answers as soon as every venue has; from 100 milliseconds up to `PT10S`.</ParamField>
 <ParamField body="source, deliverTo, preferredWallets" type="object">Which wallet or account trades and where the output goes; your defaults when omitted ([Wallets and accounts](/trade/wallets-and-accounts)).</ParamField>
 <ParamField body="onBehalfOf" type="string">For a broker: the direct user you quote for.</ParamField>
@@ -99,7 +100,7 @@ Any other field, at any depth of the body, is refused with `400 INVALID_REQUEST`
     </AccordionGroup>
   </Step>
   <Step title="Read the quotes">
-    Order one whose `next.kind` is `order` before it expires.
+    Order one whose `next.kind` is `order` by its id, before it expires ([Place an order](/trade/orders)).
 
 ```json POST /api/v1/quotes response expandable
 {
@@ -133,7 +134,8 @@ Any other field, at any depth of the body, is refused with `400 INVALID_REQUEST`
   ],
   "sources": [
     { "status": "answered", "offer": "market", "venue": { "id": "...", "modality": "orderBook" }, "asked": "consulted", "detail": null },
-    { "status": "priceOnRequest", "offer": "firmQuote", "venue": { "id": "...", "modality": "rfq" }, "asked": "notConsulted", "reason": "firmQuoteOnRequest", "detail": "..." },
+    { "status": "answered", "offer": "firmQuote", "venue": { "id": "...", "modality": "rfq" }, "asked": "consulted", "detail": null },
+    { "status": "unavailable", "venue": { "id": "...", "modality": "rfq" }, "asked": "notConsulted", "reason": "notConnected", "detail": "..." },
     { "status": "unsupported", "venue": { "id": "...", "modality": "bridge" }, "asked": "notConsulted", "reason": "pairNotServed", "detail": null }
   ]
 }
@@ -156,9 +158,6 @@ Each quote also carries `legs`, `fees`, `vsMid`, `settles` and more.
 
 </Accordion>
   </Step>
-  <Step title="Order it">
-    [Place an order](/trade/orders) by its `quoteId` or `marketQuoteId`.
-  </Step>
 </Steps>
 
 ## Sell exact or buy exact
@@ -171,7 +170,7 @@ Venues may round to their precision (`"100"` can become `"99.99994"`); the quote
     <SearchSellExact />
   </Tab>
   <Tab title="Buy exact">
-    Send `buyAmount`, in `buy.asset` units. Quotes state `sell.amount`, least first. Fewer venues quote this way.
+    Send `buyAmount`, in `buy.asset` units. Quotes state `sell.amount`, least first.
 
     <SearchBuyExact />
 
@@ -207,6 +206,7 @@ When no venue can quote a fixed buy amount, size a `sellAmount` from a [price](/
 | `source` | One venue's outcome. |
 | `complete` | The whole quote set, as in the JSON reply. |
 | `error` | The error body; the stream ends. |
+| `subscribed`, `pushedQuote`, `pushedMarketQuote`, `marketQuoteWithdrawn`, `subscriptionEnded` | With `subscribe` only: [a subscription](/trade/quote-subscriptions). |
 
 Event ids increase, and keepalive comments arrive between events.
 
@@ -220,7 +220,11 @@ The stream reports the search only. Follow an order through its status or [webho
 
 ## Two-step routes
 
-A fresh search can also return `composites`: up to two routes that reach `buy` through one connector asset, each leg priced live by its venue during the same request. They are listed beside the quotes for comparison only and are absent when none qualified. Send `"composites": "off"` to leave them out; the quotes and `sources` are the same either way, and a composite never delays the answer.
+A fresh search can also return `composites`: up to two routes to `buy` through one connector asset, for comparison only. `"composites": "off"` leaves them out.
+
+<Accordion title="Composite fields">
+
+Each leg is priced live by its venue in the same request. `composites` is absent when no route qualified; it never changes or delays the quotes and `sources`.
 
 <ResponseField name="key" type="string">A display key (`cq_` and 32 hex digits), not an id. An order or preflight naming it as its quote id answers `409 QUOTE_DISPLAY_ONLY`.</ResponseField>
 <ResponseField name="kind" type="string">`firm` when both legs are firm, else `market`.</ResponseField>
@@ -230,6 +234,8 @@ A fresh search can also return `composites`: up to two routes that reach `buy` t
 <ResponseField name="eta" type="object">The legs' own estimates added (`basis: summedEstimate`): an estimate, not a promise. `null` when a leg named none.</ResponseField>
 
 A composite has no quote id, terms, minimum or order step. To trade, order a direct quote, or quote and order each leg on its own. `connector.heldBy`, `legs[].source.basis`, `value.basis`, `value.comparison` and `eta.basis` are open sets: treat an unknown value as other.
+
+</Accordion>
 
 ## Filters and sort
 
@@ -305,7 +311,7 @@ Exclude:
 
 <SearchVenueExclude />
 
-To ask a desk that quotes only on request for a firm price, name it in `filters.venues.include`. When a broad search did not ask it, its source says so in `detail`.
+To ask one desk for a firm price within a request you made, send `{kind: "venue", request, venue, types: ["firm"]}` ([Ask for firm quotes](/search/firmness-and-lifetime#ask-for-firm-quotes)).
 
   </Accordion>
   <Accordion title="Native only" id="native-only">
@@ -322,7 +328,7 @@ To ask a desk that quotes only on request for a firm price, name it in `filters.
   </Accordion>
   <Accordion title="Firm only" id="firm-only">
 
-`types: ["firm"]` asks only for firm quotes and does not wait for market quotes. A venue that sells none reads `filteredOut` with the reason `typeNotRequested` ([Ask for firm quotes](/search/firmness-and-lifetime#ask-for-firm-quotes)).
+`types: ["firm"]` asks every venue that sells firm quotes once, streaming desks included, and does not wait for market quotes. A venue that sells none reads `filteredOut` with the reason `typeNotRequested` ([Ask for firm quotes](/search/firmness-and-lifetime#ask-for-firm-quotes)).
 
 <SearchFirmOnly />
 
@@ -375,8 +381,8 @@ Each venue's `offer` appears in `sources`: a `status`, a `reason` to match and a
 
 | `status` | What happened |
 | --- | --- |
-| `answered` | The venue quoted. Its quotes are in `quotes` or `marketQuotes`. `offer` says which: `firmQuote` or `market`; a venue selling both has a row for each. |
-| `priceOnRequest` | A desk that quotes firm only when named (reason `firmQuoteOnRequest`). Name it in `filters.venues.include`, or ask it with `{kind: "venue", request, venue, types: ["firm"]}`. |
+| `answered` | The venue quoted, in `quotes` or `marketQuotes`; `offer` says which: `firmQuote` or `market`. A venue has one quote; its other offer can still have a row, such as a refused firm ask beside its market quote. |
+| `priceOnRequest` | With `types: ["market"]`, a desk with no market price for your size, not asked (reason `firmQuoteOnRequest`). Ask it with `{kind: "venue", request, venue, types: ["firm"]}`. |
 | `indicative` | A price for reference only, with its estimate in `buy` (or `sell`) and `observedAt`. It cannot be ordered. |
 | `filteredOut` | Your filters excluded it. It was not asked. |
 | `unsupported` | It does not serve this request. |
@@ -389,9 +395,10 @@ Each venue's `offer` appears in `sources`: a `status`, a `reason` to match and a
 
 Example reasons:
 
-- `unsupported`: `pairNotServed` (this pair), `buyAmountUnsupported` (a buy-exact amount).
+- `unsupported`: `pairNotServed` (this pair), `buyAmountUnsupported` (a buy-exact amount), `venueWithdrawn` (withdrawn from quotes until its fills can be matched to the quote, such as VALR's Simple Buy/Sell).
 - `unavailable`: `notConnected` (no account at that venue); `apiKeyOrganisationWalletScopeRequired` or `onchainWalletNotUsable` (no organisation wallet granted to the key); `advancedModeDisabled`.
 - `restricted`: `venueTradeScopeRequired`.
+- A desk whose price stream has no fresh level for your size reads the reason `noMarketPrice`: it prices by firm quote instead, so ask for one rather than retrying.
 
 - Treat a status or reason you do not recognise as a source you cannot use, and show its `detail`.
 - `fix`, when present, names the next step.
@@ -404,7 +411,7 @@ Example reasons:
 
 ## Size limits and minimums
 
-Quotes and sources state each venue's limits for your amount. Limits reserve nothing.
+Quotes and sources state each venue's limits for your amount; they reserve nothing.
 
 <AccordionGroup>
   <Accordion title="Where limits appear">
@@ -441,7 +448,7 @@ Each key may send one live quote request every 3 seconds ([Rate limits](/referen
 
 ## Use values from discovery
 
-Never hardcode pairs, chains or venues: read what you can trade from `GET /api/v1/pairs`, asset details from `GET /api/v1/assets`, and venue ids from `sources[].venue.id`.
+Never hardcode pairs, chains or venues: read them from `GET /api/v1/pairs`, `GET /api/v1/assets` and `sources[].venue.id`.
 
 <Accordion title="The pairs response">
 
