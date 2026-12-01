@@ -5,6 +5,16 @@ description: "Every change to the TetraFi API that a client can see, newest firs
 
 Every change a client can see is listed here with what to do. The API has one current shape and every change lands in place, as the [compatibility policy](/compatibility) describes; a change that is not backward compatible is marked **Breaking**.
 
+<Update label="2026-12-01" description="Requote by route, smart routing by venue, how a market quote executes">
+  - **Breaking: `ranked` is removed** from `routeChoice.sell` and `routeChoice.buy`. A route the liquidity ranker chose reads `best`. **What to do:** treat an unknown reason as other.
+  - **Breaking: a refresh keeps its route choice.** A requote on the card's own route, an automatic refresh and a subscription push repeat the earlier card's reasons and `compared`, where they read `pinned`. A requote onto another of the card's routes reads `pinned`, and so does every later refresh of it. **What to do:** show the card as your choice only on `pinned`.
+  - **Requote a route for a firm quote.** A requote with `route` takes `types: ["firm"]`; a route the card does not offer is `400 ROUTE_NOT_OFFERED`. `corridors[]` marks the venue account's saved route with `default: true`, and a requote's `sources` lists only the card's venues ([Requote a quote](/search/firmness-and-lifetime#requote-a-quote)).
+  - **Breaking: a refresh with no market price says so.** `409 REQUOTE_REFUSED` carries `details.reason` `noMarketPrice` where the venue had only an estimate, and a subscription withdraws that card with `noMarketPrice`. A withdrawal's `reason` is always a catalogued source reason; one the server cannot name is `refreshRefused`. **What to do:** offer a firm quote.
+  - **Breaking: smart routing narrows by venue id.** `POST /api/v1/orders` with `routing: "smart"` takes `filters.venues` (`include`, `exclude`), venue ids as on a quote request; an unknown id is `400 VENUE_UNKNOWN`. `venues` with `smart`, or `filters` with `routing: "venues"`, is `400 INVALID_REQUEST` naming the field. **What to do:** move `smart`'s `venues` to `filters.venues.include` ([Market orders](/trade/market-orders)).
+  - **`marketKind`.** A market quote names how the venue executes an order on it: `bookIocFok`, `dealerFokWithinLimit`, `dealerAskThenExecute`, `ammMinOut`, `bridge` or `issuerPar`, an open set.
+  - **`autoRefreshPaused`** is a catalogued source reason: an automatic requote not sent because automatic refreshes used their half of the venue's price-read allowance. Refresh by hand, or after `details.retryAt`.
+</Update>
+
 <Update label="2026-11-30" description="One quote per venue, quote subscriptions, orders within limits, order facts">
   **Quotes**
 
@@ -17,12 +27,18 @@ Every change a client can see is listed here with what to do. The API has one cu
   - **Pool quotes.** A Uniswap v3 or Curve market quote carries `block`, and its network fee in `fees` (`kind` `network`), paid apart from what you receive.
   - **One bound per market quote.** Asked by `sellAmount`, a market quote carries `minReceive` only; asked by `buyAmount`, it carries `maxPay` again.
   - **Smaller fixes.** `venueWithdrawn` (VALR Simple Buy/Sell, until its fills can be matched) replaces `typeNotRequested`. `venueBalanceReadUnavailable` replaces `creditReadUnavailable` when the balance read failed, and now offers `requestAgain`. A book still starting is waited for about 1 second, then reads `noMarketPrice`.
+  - **A firm-offer row only where it can price.** A venue's `priceOnRequest` row (reason `firmQuoteOnRequest`) sits beside its market row only where a firm quote could still price. When the market row refuses the pair, chain route, size, account or wallet (for example `pairNotServed`, `amountBelowMinimum`, `notConnected`), that refusal is the venue's only row there ([Ask for firm quotes](/search/firmness-and-lifetime#ask-for-firm-quotes)).
+  - **Venue filters.** `filters.venues` takes a venue's catalogue id (`binance`, every route of it) or a route id (`binance-orderbook`). A venue named in `exclude` reads `filteredOut`, as one that `include` leaves out does.
+  - **A desk keeps 10% of its day for execution.** For a new quote, a desk's daily firm-quote limit stops 10% early (20 of Selini's 200): the rest is kept for executing prices already shown, and an order's own ask at execution uses the whole limit. The capped row carries `fix` `{kind: "waitUntil", until}` ([Firm-quote budgets](/trade/request-for-quote#firm-quote-budgets)).
 
   **Subscriptions**
 
   - **New: subscribe to quotes.** `POST /api/v1/quotes` takes `subscribe`, an ISO 8601 duration of at most 120 seconds, with `Accept: text/event-stream`. The stream sends `subscribed`, the first round, refreshed quotes that name what they `replace`, `marketQuoteWithdrawn` and `subscriptionEnded`. Up to 4 open per key or session and 8 per workspace (`429 RATE_LIMITED`, `details.limit` `quoteSubscriptions`) ([Subscribe to quotes](/trade/quote-subscriptions)).
   - **Breaking: push event names.** Refreshed quotes arrive as `pushedQuote` and `pushedMarketQuote`; `quote` and `marketQuote` carry only the first round. A withdrawal's `reason` is a source reason (`feedEnded`, `priceUnavailable`, `refreshRefused`, …). **What to do:** read pushes from the new names.
   - **Pools push on a move.** A pool pushes a new `mq_` when what you receive moves by 1 basis point or more, or 15 seconds before `orderableUntil`.
+  - **Breaking: `replaces` is optional.** A push without `replaces` is a new card for a venue account that had none yet in the subscription, such as an answer that arrived after the first round. **What to do:** add it as a new card; with `replaces`, replace as before.
+  - **Late answers.** A `timedOut` row of a subscribed request may carry `lateAnswerBy`: an answer that arrives by then comes as a push, with no second ask.
+  - **`marketQuoteConfirmed`.** A pool's market quote checked at a newer block that moved less than 1 basis point is confirmed with `{quoteId, block, observedAt}`; it keeps its id, price and `orderableUntil` ([Subscribe to quotes](/trade/quote-subscriptions)).
 
   **Orders**
 

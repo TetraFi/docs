@@ -36,6 +36,7 @@ A firm card does not update: it holds its price for its countdown. An expired fi
 
 - `subscribe` is an ISO 8601 duration. The server ends a subscription at most 120 seconds after it opens; a longer value is shortened to that, and `until` on the first event says when it ends.
 - A quote that was replaced or withdrawn can still be ordered until its own `expiresAt` or `orderableUntil`.
+- A venue that had not answered when the first round completed reads `timedOut` with `lateAnswerBy`: its answer, if it comes by then, arrives as a push without a second ask.
 
 ## Events
 
@@ -49,7 +50,8 @@ The stream starts with `subscribed` and ends with `subscriptionEnded`, then clos
 | `subscribed` | `quoteRequestId`, `until` (when the subscription ends) and `minIntervalSeconds` (the shortest gap between two pushes from one venue). |
 | `quote`, `marketQuote`, `source`, `complete` | The first round, exactly as without `subscribe`. `complete` marks the first round as settled; the stream stays open. |
 | `pushedQuote`, `pushedMarketQuote` | A refreshed firm or market quote with a new id. `replaces` names the id it supersedes for the same venue account and offer; it is absent on a new card from a venue that answered after the first round. |
-| `marketQuoteWithdrawn` | `{quoteId, reason}`: that market quote stopped refreshing, for example `feedEnded`, `priceUnavailable` or `refreshRefused`. Stop showing it as live. A later `pushedMarketQuote` that `replaces` it brings it back. |
+| `marketQuoteConfirmed` | `{quoteId, block, observedAt}`: a pool's market quote was checked at a newer block and moved less than a push needs, so it stands, with the same id, price and `orderableUntil`. |
+| `marketQuoteWithdrawn` | `{quoteId, reason}`: that market quote stopped refreshing. `reason` is a source reason, for example `feedEnded`, `priceUnavailable`, `refreshRefused`, or `noMarketPrice` (ask for a firm quote instead). Stop showing it as live. A later `pushedMarketQuote` that `replaces` it brings it back. |
 | `subscriptionEnded` | `{quoteRequestId, at, reason}`: `windowEnded` (it reached `until`) or `serverClosed` (subscribe again). |
 | `error` | The [error body](/trade/errors#read-a-refusal). The stream ends. |
 
@@ -61,7 +63,7 @@ New values may be added: treat an unknown withdrawal `reason` as the price being
 | Venue | What it pushes |
 | --- | --- |
 | An order book (Binance) or a desk's price stream (Keyrock) | A refreshed market quote (`mq_`) each time the price is read again. |
-| A pool (Uniswap, Curve) | A refreshed market quote when what you receive moves by 1 basis point or more, or 15 seconds before the latest one expires. Each carries the `block` it was read at and the network fee in `fees`. |
+| A pool (Uniswap, Curve) | A refreshed market quote when what you receive moves by 1 basis point or more, or 15 seconds before the latest one expires. Each carries the `block` it was read at and the network fee in `fees`. A newer block that moves it less sends `marketQuoteConfirmed`. |
 | A desk whose firm quote you hold, where the desk streams firm quotes | A fresh firm quote (`q_`) each time it refreshes. Opening the subscription asks the desk once, for the whole window. |
 | Any other venue (a desk without a stream, a bridge, a solver) | Nothing more: it answers once. |
 
