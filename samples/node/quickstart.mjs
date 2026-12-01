@@ -211,12 +211,12 @@ async function main() {
 
 function selfTest() {
   const secret = Buffer.from(Array.from({ length: 32 }, (_, i) => i)).toString('hex');
-  const body = '{"quoteId":"q_example","minReceive":"9.95"}';
+  const body = '{"kind":"market","marketQuoteId":"mq_example","minReceive":"9.95"}';
   const path = '/api/v1/orders';
   const nonce = 'Ex4mpleNonce_0123456789';
   const write = signRequest(secret, 'POST', path, body, 1795000000, nonce);
   const read = signRequest(secret, 'GET', `${path}?limit=5`, '', 1795000000);
-  assert.equal(write['X-Signature'], '1d39eb3481420b8969e52a21aafb0bd446678ae0db576e92d3662f99ca4792f8');
+  assert.equal(write['X-Signature'], '1cdffbc1b6c2bb054485fab5f355879fa8beeeb4c6d24cb4f971ce30e12d50ae');
   assert.equal(write['X-Nonce'], nonce);
   assert.equal(read['X-Signature'], '29c51b5c2e63a4c97526add948df624234cc531952995ebb761bd1c50be47e54');
   assert.equal(read['X-Nonce'], undefined);

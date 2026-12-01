@@ -567,6 +567,8 @@ const ENDPOINT_GUIDES = {
   'GET /api/v1/quotes/requests/{quoteRequestId}': '/search/how-it-works',
   'GET /api/v1/orders': '/trade/order-status',
   'GET /api/v1/orders/{orderId}': '/trade/order-status',
+  'POST /api/v1/orders/{orderId}/adjust': '/trade/limit-orders#change-cancel-read-fills',
+  'POST /api/v1/orders:cancel': '/trade/limit-orders#change-cancel-read-fills',
   'GET /api/v1/workspaces/{workspaceId}/capabilities': '/before-you-trade',
   'GET /api/v1/workspaces/{workspaceId}/trades': '/trade/trade-history',
   'GET /api/v1/workspaces/{workspaceId}/trades/{tradeId}': '/trade/trade-history',

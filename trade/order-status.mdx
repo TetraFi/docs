@@ -1,7 +1,7 @@
 ---
 title: "Order status"
-description: "Follow an order to the end: one read for every order, what each status means, when it is final, what it did and when it settles."
-keywords: ["polling", "terminal", "statusUrl", "order lifecycle", "outcomeUnknown", "fills"]
+description: "Follow an order to the end: one read for every order, what each status means, when it is final, what it did and when it settles, and how to catch up after a gap."
+keywords: ["polling", "terminal", "statusUrl", "order lifecycle", "outcomeUnknown", "fills", "websocket", "resync", "owner=me"]
 ---
 
 import OrderStatus from '/snippets/samples/order-status.mdx';
@@ -44,11 +44,11 @@ Venues that settle on a schedule: [Settlement and credit](/trade/settlement-and-
 
 <View title="With the API" icon="code">
 
-Read an order at its `statusUrl` every 10 to 15 seconds, or after `next.retryAfter`, until `terminal` is `true`. [Webhooks](/trade/webhooks) can tell you when to read it.
+Read an order at its `statusUrl` until `terminal` is `true`, after `next.retryAfter` or an [`order.updated` webhook](/trade/webhooks). The order WebSocket is not public yet ([why](#catch-up-after-a-gap)).
 
 ## At a glance
 
-Both need Read orders. One order, and each of the list's `items`, comes in the same envelope for every kind of order.
+Both need Read orders, and give every kind of order in the same envelope.
 
 | Endpoint | Result |
 | --- | --- |
@@ -158,7 +158,7 @@ For a `failed` or `refunded` order, the trade history's `settlement.failureReaso
 | `contact` | `next.kind: "contact"`: contact support with `reference`; a person has to look at the order. |
 | `sign` | Rolling out, for your own wallet: sign `next.step`, which names its `stepId`, `legId` and `signer` ([Sign with your own wallet](/trade/sign-with-your-own-wallet#submit-a-step)). |
 
-Without `next`, poll every 10 to 15 seconds.
+Without `next`, read the order again when a webhook says it changed, and on your own schedule otherwise ([Catch up after a gap](#catch-up-after-a-gap)).
 
   </Accordion>
 </AccordionGroup>
@@ -221,6 +221,8 @@ Each cancel you ask for on an order worked at the venue is recorded as an event.
 <ParamField query="status" type="string">A status from the list above. A comma list matches any of them (`status=working,filled`).</ParamField>
 <ParamField query="kind" type="string">`quote`, `market` or `limit`, or a comma list of them (`kind=limit,market`). `limit` alone also takes `base`, `quote` and `venueAccountId`.</ParamField>
 <ParamField query="mode" type="string">`basic` or `advanced`, or both as a comma list.</ParamField>
+<ParamField query="owner" type="string">`me`: only the orders placed by the person behind your credential. For an API key that is the key's owner, so the list also holds that person's orders placed with their other keys and from their app sessions. To tell one bot's orders apart, read each order's `placedBy.keyId`, or give its orders a `clientOrderId` prefix of their own.</ParamField>
+<ParamField query="clientOrderId" type="string">The exact reference you placed an order with.</ParamField>
 
 An unknown value in any of these answers `400 INVALID_REQUEST` naming the parameter.
 <ParamField query="sell, buy" type="string">The asset sold or bought, such as `USDC`, as the quote request names them.</ParamField>
@@ -247,13 +249,30 @@ An unknown value in any of these answers `400 INVALID_REQUEST` naming the parame
   Lists and pages your orders, and reads what one did.
 </Card>
 
+## Catch up after a gap
+
+<AccordionGroup>
+  <Accordion title="Two reads">
+    After a restart, a dropped connection or missed webhooks:
+
+    1. **New orders:** `GET /api/v1/orders?kind=quote,market,limit&from=<createdAt of the newest order you hold>&to=<now>`, following `nextCursor` until it is `null`. `from` and `to` filter on when an order was created, so this finds orders placed while you were away, from any of your keys or the app.
+    2. **Changes to open orders:** `GET /api/v1/orders/{orderId}` for each order you hold whose `terminal` is not `true`. Replace your copy with the answer, and add the `fills` you do not have yet, by `fillId`.
+  </Accordion>
+  <Accordion title="No WebSocket yet">
+    The order WebSocket the app uses is not part of the public API in this release. A published order stream, with a sequence number and resume after a disconnect, comes later. Until then, webhooks say when to read, and the reads are the record.
+
+    - Subscribe to `order.updated` ([Webhooks](/trade/webhooks)) and read the order its event names. Deliveries come at least once and in any order, and the delivery log is not a full history, so run the two reads after any gap.
+    - Without webhooks, read each open order at its `statusUrl` on your own schedule, within your [rate limits](/reference/rate-limits).
+  </Accordion>
+</AccordionGroup>
+
 </View>
 
 ## Next
 
 <CardGroup cols={2}>
   <Card title="Webhooks" icon="bell" href="/trade/webhooks">
-    Get told when an order changes instead of polling.
+    Get told when an order changes, then read it.
   </Card>
   <Card title="Trade history" icon="clock-rotate-left" href="/trade/trade-history">
     Read one trade's settlement and failure reason.

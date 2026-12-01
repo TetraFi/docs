@@ -254,14 +254,14 @@ def main():
 
 def self_test():
     secret = bytes(range(32)).hex()
-    body = b'{"quoteId":"q_example","minReceive":"9.95"}'
+    body = b'{"kind":"market","marketQuoteId":"mq_example","minReceive":"9.95"}'
     path = "/api/v1/orders"
     nonce = "Ex4mpleNonce_0123456789"
     write = sign_request(secret, "POST", path, body, 1795000000, nonce)
     read = sign_request(secret, "GET", path + "?limit=5", b"", 1795000000)
     changed = sign_request(secret, "POST", path, body.replace(b"9.95", b"9.96"),
                            1795000000, nonce)
-    assert write["X-Signature"] == "1d39eb3481420b8969e52a21aafb0bd446678ae0db576e92d3662f99ca4792f8"
+    assert write["X-Signature"] == "1cdffbc1b6c2bb054485fab5f355879fa8beeeb4c6d24cb4f971ce30e12d50ae"
     assert write["X-Nonce"] == nonce
     assert read["X-Signature"] == "29c51b5c2e63a4c97526add948df624234cc531952995ebb761bd1c50be47e54"
     assert "X-Nonce" not in read
