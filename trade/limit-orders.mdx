@@ -1,7 +1,7 @@
 ---
 title: "Limit orders"
 description: "Place a limit order on your exchange account at your price: good till cancelled, immediate or cancel, fill or kill, or post-only. Change its price or size, cancel one or all, and read its fills."
-keywords: ["limit order", "kind limit", "limitPrice", "gtc", "ioc", "fok", "postOnly", "adjust", "cancel all", "orders:cancel", "fills", "filledQuantity", "filledQuote", "base", "quote", "side", "PRICE_NOT_ON_TICK", "QUANTITY_NOT_ON_LOT", "BELOW_MIN_NOTIONAL"]
+keywords: ["limit order", "kind limit", "limitPrice", "gtc", "ioc", "fok", "postOnly", "adjust", "cancel all", "orders:cancel", "fills", "filledQuantity", "filledQuoteAmount", "base", "quote", "side", "PRICE_NOT_ON_TICK", "QUANTITY_NOT_ON_LOT", "BELOW_MIN_NOTIONAL"]
 ---
 
 A limit order buys or sells at your price or better, at one exchange account you hold. It can rest on the venue's book until it fills or you cancel it, and you can change its price or size while it works.
@@ -86,7 +86,7 @@ Send one `Idempotency-Key` per order, as for [any order](/trade/orders#retries-a
   <ParamField body="postOnly" type="boolean">`true` to rest only, never take. With `gtc` only, where `orderTypes.limit.postOnly` is `true`.</ParamField>
   <ParamField body="expireAt" type="string">When a `gtc` order expires, where `orderTypes.limit.expiry` is `true`.</ParamField>
   <ParamField body="limitPriceBasis" type="string">`venue` (the default): the venue's price before fees. `allIn`, where the route lists it.</ParamField>
-  <ParamField body="clientOrderId" type="string">Your reference: 1 to 64 ASCII letters, digits, `_` or `-`, unique in your workspace.</ParamField>
+  <ParamField body="clientOrderId" type="string">Your reference: 1 to 64 ASCII letters, digits, `_` or `-`, unique in your workspace across every order you ever placed, ended ones included.</ParamField>
   <ParamField body="travelRule" type="object">The beneficiary, where your compliance policy asks for one on each order.</ParamField>
 </Accordion>
 
@@ -117,13 +117,13 @@ A read moments later shows `working`, with the venue order in `children[].venueO
   </Accordion>
   <Accordion title="Cancel one or all">
     - One: `POST /api/v1/orders/{orderId}/cancel` with an `Idempotency-Key`. It answers the order with `pendingAction: "cancel"`, then reads `cancelled` (`terminal: true`) once the venue confirms. An order never sent is withdrawn at once.
-    - All: `POST /api/v1/orders:cancel` with an `Idempotency-Key`. `{}` cancels every working order of your workspace; `venueAccountId` (an `acct_…` id) and `base` with `quote` narrow it. The answer lists `orderIds` being cancelled and `refused`, each with its code. Up to 500 orders per call; orders placed at the venue outside TetraFi are never touched.
+    - All: `POST /api/v1/orders:cancel` with an `Idempotency-Key`. `{}` cancels every working order of your workspace; `accountId` (an `acct_…` id) and `base` with `quote` narrow it. The answer lists `orderIds` being cancelled and `refused`, each with its code. Up to 500 orders per call; orders placed at the venue outside TetraFi are never touched.
     - Cancelling works even while the workspace is frozen or the account paused. A fill that arrives first wins: the order then reads `filled`.
   </Accordion>
   <Accordion title="Read fills">
-    `GET /api/v1/orders/{orderId}`: `filledQuantity` and `remainingQuantity` in base, `filledQuote` (what the fills came to in the quote asset, before fees), `averagePrice`, and `fills`, each with `fillId`, `price`, `fee`, `liquidity` (`maker`, `taker` or `unknown`) and `at`. Deduplicate fills by `fillId` across reads.
+    `GET /api/v1/orders/{orderId}`: `filledQuantity` and `remainingQuantity` in base, `filledQuoteAmount` (what the fills came to in the quote asset, before fees), `averagePrice`, and `fills`, each with `fillId`, `side`, `quantity` (in base), `quoteAmount` (in quote), `price`, `fee`, `liquidity` (`maker`, `taker` or `unknown`) and `at`. Deduplicate fills by `fillId` across reads.
 
-    A partly filled order is `partiallyFilled` while it works. An `ioc` order whose rest was cancelled ends `partiallyFilled` with `terminal: true`; a `gtc` order cancelled or expired after a partial fill keeps its fills.
+    A partly filled order is `partiallyFilled` while it works. An order that ends with part filled reads why it ended, `cancelled` or `expired`, and keeps its fills: read `filledQuantity`.
   </Accordion>
   <Accordion title="List your limit orders">
     `GET /api/v1/orders?kind=limit` lists them, with `base` and `quote` for one market. For the open ones add `status=pending,working,partiallyFilled` and keep those whose `terminal` is `false` ([List your orders](/trade/order-status#list-your-orders)).
@@ -146,7 +146,7 @@ Nothing was placed in any of these.
 | `422 EXPIRY_UNSUPPORTED`, `PRICE_BASIS_UNSUPPORTED` | The venue takes no `expireAt`, or not that `limitPriceBasis`. |
 | `422 SMART_ROUTING_UNAVAILABLE` | `routing: "smart"`, or several accounts in `venues`. Name one account. |
 | `404 VENUE_ACCOUNT_NOT_FOUND` | `venues` names no account of your workspace. Use an `acct_…` id. |
-| `409 CLIENT_ORDER_ID_IN_USE` | An open order already has that `clientOrderId`. Use another. |
+| `409 CLIENT_ORDER_ID_IN_USE` | An order of your workspace already has that `clientOrderId`, ended ones included. `details.orderId` names it. Use another. |
 
 Refusals any order can meet: [Place an order](/trade/orders#refusals). Every code: [Error codes](/reference/error-codes).
 
