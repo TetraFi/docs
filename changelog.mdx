@@ -5,6 +5,39 @@ description: "Every change to the TetraFi API that a client can see, newest firs
 
 Every change a client can see is listed here with what to do. The API has one current shape and every change lands in place, as the [compatibility policy](/compatibility) describes; a change that is not backward compatible is marked **Breaking**.
 
+<Update label="2026-12-02" description="Orders under review, clearer ends for orders within limits, a new starting-price reason, more specific refusal codes">
+  **Breaking**
+
+  - **Breaking: an adjust waits while an order is under review.** `POST /api/v1/orders/{orderId}/adjust` answers `409 ORDER_UNDER_REVIEW` while TetraFi is checking the order with the venue (the order carries `review`, or `lastAction.status` is `unresolved`). It used to answer `202`. Nothing was sent. A cancel is never refused this way. **What to do:** wait until `review` is gone and `lastAction` is settled, then adjust again ([Adjust order](/api-reference/orders/adjust-order)).
+  - **Breaking: a starting order book reads `priceStreamWarming`.** An order-book venue whose book is still starting now answers `priceStreamWarming`, where it answered `noMarketPrice`. A market nobody asked for in the last 5 minutes reads as starting for its first 20 seconds, not `marketDataUnavailable`. Both reasons mean "no market price right now". **What to do:** treat `priceStreamWarming` as you treat `noMarketPrice`; a firm-quote fallback is unchanged.
+  - **Breaking: repeated lapsed tries end an order within limits.** A `gtd` market order whose tries keep lapsing before anything is sent (`410 QUOTE_EXPIRED`, `placementEffect: noOrder`) asks again at once, then waits longer after each repeat. After five in a row it ends `failed` with `refusalCode` `QUOTE_EXPIRED`. **What to do:** place a new order if you still want to trade.
+
+  **Orders**
+
+  - **Orders flagged for review.** An order, and each `children[]` entry, carries `review: {reason, since?, lastCheckedAt?}` while TetraFi has flagged it for a person. `reason` is an open set: `venueOrderMissing`, `fillUnreconciled`, `holdUnsettled` or `other`. The order keeps its status. **What to do:** show the order as being checked; don't place it again.
+  - **An unresolved cancel or adjust.** `lastAction.status` gains `unresolved`: a cancel or adjust was sent and its outcome could not be read back. `code` says why (`CANCEL_NOT_OPEN_UNRESOLVED`, `CANCEL_OUTCOME_UNKNOWN`, `REPLACE_OUTCOME_UNKNOWN`), and `pendingAction` is `null`.
+  - **An order within limits can end `outcomeUnknown`.** A `gtd` order whose trade can't be bound to it, or whose child ended without a readable execution, ends `status: outcomeUnknown`, `terminal: true`, `refusalCode` `ORDER_OUTCOME_UNKNOWN`. Its `filledQuantity` and `remainingQuantity` are `null`. List them with `status=outcomeUnknown`. **What to do:** check the venue account before you trade again; money may have moved. Elsewhere `outcomeUnknown` stays non-terminal.
+  - **An order within limits reports what executed.** A filled `gtd` order reports its child's executed quantity (the venue's nearest lot can be under what you asked) and `filledQuoteAmount` where the child states it. A child that executed and then failed to settle ends the order `filled`; read the child for its settlement. A child still in flight reads `filledQuantity` `null`, never `"0"`.
+  - **A try the desk's shared limit holds back is not `limited`.** When an order's own or other orders' tries used their share of a desk's firm-quote limit, the order waits and asks again; `nextAttemptAt` says when. An order whose last try was answered as its window closed ends `expired`. `ORDER_AUTHORITY_ENDED` now means only that the key or member lost the authority.
+  - **A held quote belongs to its order.** A quote an order within limits is trying is refused for any other order: `409 QUOTE_ALREADY_ORDERED` with `details.orderId` naming that order. A second order on the same `marketQuoteId` no longer reports the first order's fill as its own.
+  - **A limit order with an unconfirmed record.** `503 RESTING_RECORD_OUTCOME_UNKNOWN` now carries `placementEffect: uncertain` and `details.orderId`, where it said `noOrder`. **What to do:** read `GET /api/v1/orders/{orderId}` before placing the order again.
+  - **Reference price checks.** A `gtd` market order placed without a market quote under a workspace slippage maximum is checked once against the pair's reference price. A limit looser than the maximum is refused. `409 REFERENCE_PRICE_UNAVAILABLE` (retryable) means the price could not be read just now; the new `409 REFERENCE_PRICE_UNSUPPORTED` means the pair has none. **What to do:** place it from a market quote.
+
+  **Errors**
+
+  - **`refusalDetailCode`.** An order refused before anything reached the venue carries the venue's more specific cause beside `refusalCode`, such as a credit-line decline behind `VENUE_QUOTE_NOT_PRICED`. Absent when there is none.
+  - **Catalogued codes, never venue internals.** A cancel, adjust or placement refused before sending now records `VENUE_UNAVAILABLE`, `QUOTE_RECONFIRMATION_REQUIRED` or `VENUE_ACCOUNT_REFUSED_BEFORE_SEND` in `lastAction.code` and `refusalCode`.
+  - **`placementEffect: noOrder` on every held-quote check.** Every refusal from the checks before a held quote is claimed or sent carries `placementEffect: noOrder`, the tries of an order within limits included.
+  - **`VENUE_BALANCE_REFRESH_REQUIRED`** (409, retryable) is now in the [catalogue](/reference/error-codes): the venue balance could not be read recently enough, so nothing was asked or sent. **What to do:** request a fresh quote.
+
+  **Quotes and venues**
+
+  - **Late venues still get a card.** In a subscription, a venue with no market price when it opens, or a desk that answered `timedOut`, gets a `pushedMarketQuote` with no `replaces` once its price arrives. With `types: ["firm"]`, a `timedOut` row no longer carries `lateAnswerBy` ([Subscribe to quotes](/trade/quote-subscriptions)).
+  - **`VENUE_ROUTE_UNAVAILABLE`.** TetraFi's own route to the venue refused the connection, so nothing reached the venue (`definitelyNotSent: true`, retryable). It is not a key or allowlist problem.
+  - **IP allowlist only when it is the cause.** `VENUE_NO_ANSWER_IP_ALLOWLIST` now names the allowlist only when the call failed before the TLS handshake. A timeout reads `VENUE_UNAVAILABLE` or `VENUE_NO_ANSWER` (retryable).
+  - **`unattendedShareHeld`.** A firm ask no person made at that moment (an order's try, an automatic ask) that the desk's limit holds back reads `firmQuoteLimited` with reason `unattendedShareHeld`, and `VENUE_FIRM_QUOTE_LIMITED` carries `details.scope` `unattended`. Your own asks are never held this way.
+</Update>
+
 <Update label="2026-12-01" description="Requote by route, smart routing by venue, how a market quote executes, one order shape for accounts, fills and statuses">
   - **Breaking: `ranked` is removed** from `routeChoice.sell` and `routeChoice.buy`. A route the liquidity ranker chose reads `best`. **What to do:** treat an unknown reason as other.
   - **Breaking: a refresh keeps its route choice.** A requote on the card's own route, an automatic refresh and a subscription push repeat the earlier card's reasons and `compared`, where they read `pinned`. A requote onto another of the card's routes reads `pinned`, and so does every later refresh of it. **What to do:** show the card as your choice only on `pinned`.
