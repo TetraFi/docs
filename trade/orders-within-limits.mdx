@@ -43,7 +43,7 @@ Use it when you have a price in mind and time to wait for it. To compare it with
 | --- | --- |
 | Check the venue takes it | [`GET /api/v1/pairs`](/api-reference/trading/list-pairs): `gtd` in the venue's `orderTypes.market.timeInForce` |
 | Place it | [`POST /api/v1/orders`](/api-reference/orders/place-order) with `kind: "market"`, `timeInForce: "gtd"`, `expireAt` and one limit |
-| Follow it | `statusUrl`: `status`, `nextAttemptAt` and `attempts[]` ([Order status](/trade/order-status)) |
+| Follow it | Poll `statusUrl`: `status`, `nextAttemptAt` and `attempts[]` ([Order status](/trade/order-status)). No `order.updated` webhook is sent for it yet. |
 | Stop it | [`POST /api/v1/orders/{orderId}/cancel`](/api-reference/orders/cancel-order) |
 
 Your key needs **Submit orders** ([Permissions](/authentication#permissions)).
@@ -87,16 +87,19 @@ TetraFi asks one venue at a time and judges each firm price against your limit.
 
 Each ask counts against your [quote rate limit](/reference/rate-limits) and the desk's [firm-quote budget](/trade/request-for-quote#firm-quote-budgets).
 
+While the order tries a firm quote, no other order can use that quote: it answers `409 QUOTE_ALREADY_ORDERED` with `details.orderId` naming this order.
+
   </Accordion>
   <Accordion title="How it ends">
 
 | `status` | When |
 | --- | --- |
 | `working` | Still asking. |
-| `filled` | One ask filled within your limit. |
+| `filled` | One ask filled within your limit. `filledQuantity` and `filledQuoteAmount` report what actually executed, which can be a little under your amount at a venue that fills whole lots. |
 | `expired` | `expireAt` passed with nothing filled. |
 | `cancelled` | You cancelled it; an accept already sent still completes. |
-| `failed` | A refusal that waiting cannot clear (the request, setup, a permission, compliance or a policy), or an accepted trade that failed, expired or was refunded. |
+| `failed` | A refusal that waiting cannot clear (the request, setup, a permission, compliance or a policy), or an accepted trade that failed, expired or was refunded. Five accepts in a row that lapse before anything is sent end it `failed` with `refusalCode` `QUOTE_EXPIRED`. |
+| `outcomeUnknown` | Final. An accept left a trade TetraFi cannot tie to this order or to another one (`endReason` `ORDER_OUTCOME_UNKNOWN`). `filledQuantity` and `remainingQuantity` are `null`, not `"0"`: money may have moved. Check your venue account before you trade again. |
 
   </Accordion>
   <Accordion title="Each attempt">
@@ -107,7 +110,7 @@ Each ask counts against your [quote rate limit](/reference/rate-limits) and the 
 | --- | --- |
 | `quoted` | A firm price came back and is being checked against your limit. |
 | `outsideLimit` | It missed your limit, all costs included. The order asks again. |
-| `refused` | The venue or a check refused (`code`). The order asks again if waiting can clear it. |
+| `refused` | The venue or a check refused (`code`). The order asks again if waiting can clear it, as for `VENUE_BALANCE_REFRESH_REQUIRED`. |
 | `expired` | The firm price lapsed before it could be accepted. The order asks again. |
 | `limited` | A cap held the ask (`code`). The order waits for it to lift. |
 | `accepted` | The firm price was sent to the venue (`childId`). |
@@ -160,6 +163,8 @@ Nothing is sent when an order within limits is refused.
 | `400 INVALID_REQUEST` | `expireAt` is missing, in the past or more than 24 hours ahead, or sent without `gtd`; or `acknowledgeHighSlippage` was sent. `details.field` names the field. |
 | `400 PROTECTION_REQUIRED` | No limit, two limits, the wrong side's limit, or `slippageBps`. Send one `minReceive` or `maxPay`. |
 | `403 WORKSPACE_SLIPPAGE_LIMIT_EXCEEDED` | Placed from a `marketQuoteId`: the limit is further from that quote's all-in amount than your workspace's slippage maximum allows. Set a limit closer to the quote, or ask an admin to change the maximum. |
+| `409 REFERENCE_PRICE_UNSUPPORTED` | Placed without a market quote, under a workspace slippage maximum, and the pair has no reference price, so the limit cannot be checked. Asking again gives the same answer: place it from a `marketQuoteId`. |
+| `409 REFERENCE_PRICE_UNAVAILABLE` | The same check, but the reference price could not be read just now. Nothing was placed. Try again shortly. |
 | `409 IDEMPOTENCY_CONFLICT` | The `Idempotency-Key` was already used for another body, of any order kind. Use a new key ([Retries](/trade/orders#retries-and-recovery)). |
 | `422 SMART_ROUTING_UNAVAILABLE` | `routing: "smart"` was sent. Name your venue accounts in `venues`. |
 | `422 TIME_IN_FORCE_UNSUPPORTED` | The venue does not take `gtd`. `details.anyOf` lists what it takes. |

@@ -44,18 +44,18 @@ Venues that settle on a schedule: [Settlement and credit](/trade/settlement-and-
 
 <View title="With the API" icon="code">
 
-Read an order at its `statusUrl` until `terminal` is `true`, after `next.retryAfter` or an [`order.updated` webhook](/trade/webhooks). The order WebSocket is not public yet ([why](#catch-up-after-a-gap)).
+Read an order at its `statusUrl` until `terminal` is `true`, after `next.retryAfter` or an [`order.updated` webhook](/trade/webhooks) (none yet for an order within limits). No public order WebSocket yet ([why](#catch-up-after-a-gap)).
 
 ## At a glance
 
-Both need Read orders, and give every kind of order in the same envelope.
+Both need Read orders and return the same envelope.
 
 | Endpoint | Result |
 | --- | --- |
 | [`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order) | One order. |
 | [`GET /api/v1/orders`](/api-reference/orders/list-orders) | Your workspace's orders, newest first. |
 
-An order that does not exist, or belongs to another workspace, answers `404 ORDER_NOT_FOUND`. Lost the order answer? [Recover it by its quote](/trade/orders#recover-an-order-by-its-quote).
+An unknown order, or another workspace's, answers `404 ORDER_NOT_FOUND`. Lost it? [Recover it by its quote](/trade/orders#recover-an-order-by-its-quote).
 
 <OrderStatus />
 
@@ -65,7 +65,7 @@ An order that does not exist, or belongs to another workspace, answers `404 ORDE
 
 ## The envelope
 
-Stop on `terminal`, never on a particular `status`; `next` says what to do meanwhile. `terminal` means nothing more will change, execution and settlement: a filled order still settling reads `filled` with `terminal` `false`, so `terminal=false` on the list includes it. To list the orders you can still cancel or adjust, filter by `status` (`working`, `partiallyFilled`, `pending`).
+Stop on `terminal`, never on a `status`; `next` says what to do meanwhile. `terminal` means execution and settlement are both done: a filled order still settling reads `filled` with `terminal` `false`. To list what you can still cancel or adjust, filter by `status` (`working`, `partiallyFilled`, `pending`).
 
 <Accordion title="Envelope fields">
 
@@ -74,14 +74,18 @@ Stop on `terminal`, never on a particular `status`; `next` says what to do meanw
 <ResponseField name="mode" type="string">How it executes: `basic` (directly at the venue, from your account or wallet) or `advanced` (TetraFi's protocol). An open set.</ResponseField>
 <ResponseField name="status" type="string">Where the order is (below).</ResponseField>
 <ResponseField name="terminal" type="boolean">`true` when the order can no longer change. Stop on this, never on a particular `status`.</ResponseField>
-<ResponseField name="settlementStatus" type="string | null">How the settlement of what filled stands: `settled`, `awaitingWindow` while a credit window is open, `failed`, and more (an open set). `null` where an order settles on its fill.</ResponseField>
+<ResponseField name="settlementStatus" type="string">On a `mode: "basic"` order only: how the settlement of what filled stands. `settled` at once for a venue that settles immediately, `awaitingWindow` while a credit window is open, `failed`, and more (an open set). Absent before the fill and on a trade recorded without settlement terms. Settlement is never a `status`.</ResponseField>
 <ResponseField name="pendingAction" type="string | null">A change you asked for that is still in flight, or `null`. An open set.</ResponseField>
+<ResponseField name="lastAction" type="object">The last cancel or adjust asked of the order: `action`, `status`, `at`, and `code` and `requested` where they apply. Absent when none was asked. `status` is `pending`, `applied`, `refused` (`code` says why) or `unresolved`: it was sent and its outcome could not be read back from the venue, so a person has to look (`code` says why, for example `CANCEL_NOT_OPEN_UNRESOLVED`). An open set: treat an unknown value as `pending`. Each child carries its own.</ResponseField>
+<ResponseField name="review" type="object">Present only when TetraFi flagged the order for a person to check with the venue: `reason` (`venueOrderMissing`, `fillUnreconciled`, `holdUnsettled` or `other`, an open set), `since`, and `lastCheckedAt`, when TetraFi last asked the venue about it. The order's `status` stays as it was. While it is present, an adjust answers `409 ORDER_UNDER_REVIEW`; a cancel is never refused for review.</ResponseField>
+<ResponseField name="endReason" type="string">Why a final order ended, with `endedAt`: for example `ORDER_FILLED`, `USER_CANCELLED`, `VENUE_CANCELLED`, `NOT_FILLED_IMMEDIATELY` (an `ioc` or `fok` order found nothing), `IOC_REMAINDER_EXPIRED`, `EXPIRE_AT_REACHED`, or a refused order's `refusalCode`. Absent while the order works, and on an order whose end is not recorded in this form. An open set: treat an unknown code as an end to read.</ResponseField>
 <ResponseField name="next" type="object">Present only while there is something to do meanwhile (below).</ResponseField>
 <ResponseField name="statusUrl" type="string">Where to read the order again.</ResponseField>
 <ResponseField name="timeInForce, quantity, quantityAsset" type="string">`fok`, `ioc`, `gtc` (a limit order resting until filled or cancelled) or `gtd` (a market order tried again within its limit), an open set; and the amount ordered in its asset (the side your request fixed).</ResponseField>
 <ResponseField name="sell, buy" type="object">On a market order: each side as it asks the venue, `{asset, network, variant}`. Quote and limit orders name `base`, `quote` and `side` instead.</ResponseField>
 <ResponseField name="expireAt, nextAttemptAt, attempts" type="string, string, object[]">On a `gtd` market order only: when it stops trying, when it asks next (absent once final), and each ask, newest last: `attemptId`, `askedAt`, `venue`, `accountId`, `outcome` and, where there is one, the firm quote's `quoteId`, `price`, `receive` or `pay` and `expiresAt`, the `code` that held it, and the `childId` it sent. What each `outcome` means: [Orders within limits](/trade/orders-within-limits#how-it-asks).</ResponseField>
-<ResponseField name="filledQuantity, remainingQuantity" type="string">How much of `quantity` filled, and what is left; `remainingQuantity` is `"0"` once the order is final.</ResponseField>
+<ResponseField name="filledQuantity, remainingQuantity" type="string | null">How much of `quantity` actually filled, and what is left; `remainingQuantity` is `"0"` once the order is final. A whole-lot venue can fill a little under `quantity` and the order still reads `filled`. Both are `null` when what filled is not confirmed: an order within limits that ended `outcomeUnknown`. Check your venue account before you trade again.</ResponseField>
+<ResponseField name="filledQuoteAmount" type="string">What the fills came to in the pair's quote asset, before the venue's fees. Absent where it is not known yet.</ResponseField>
 <ResponseField name="averagePrice" type="object | null">The fill-weighted price `{amount, base, quote}`, or `null` before a fill.</ResponseField>
 <ResponseField name="children" type="object[]">The venue orders it sent: `venue`, `venueAccountId`, `venueOrderId`, `side`, `quantity`, `timeInForce`, `status`, `filledQuantity`, `averagePrice`. `venueAccountId` is the venue account the child ran on, the `ref.resourceId` of its item in [`GET …/accounts?kind=venueAccount`](/trade/balances#list-your-exchange-accounts) and the id the venue-account reads take; it is not the `acct_…` id an order's `venues` names, which the child carries as `accountId` (absent for a wallet-based venue). Empty before anything is sent. A child also carries `acknowledgedAt`, when the venue accepted that venue order, on an order worked at the venue (`limit`, and a `market` order at an exchange).</ResponseField>
 <ResponseField name="quoteId or marketQuoteId, quoteRequestId" type="string">The quote it was placed from and its quote request (`rq_…`), when known.</ResponseField>
@@ -105,11 +109,11 @@ flowchart LR
   W --> O[outcomeUnknown] -->|reconciled| T[its real outcome]
 ```
 
-The top row fills; an order can skip statuses, and `terminal` always decides. Treat a value you do not know as other ([Conventions](/reference/conventions#values)); keep following `terminal`.
+Statuses can be skipped; `terminal` decides. Treat an unknown value as other ([Conventions](/reference/conventions#values)).
 
 | Not final | Final |
 | --- | --- |
-| `pending`, `working`, `partiallyFilled`, `reviewRequired`, `outcomeUnknown`, credit `filled` (`awaitingWindow`) | `filled`, `unfilled`, `cancelled`, `refused`, `expired`, `failed`, `refunded` |
+| `pending`, `working`, `partiallyFilled`, `reviewRequired`, `outcomeUnknown`, credit `filled` (`awaitingWindow`) | `filled`, `unfilled`, `cancelled`, `refused`, `expired`, `failed`, `refunded`; `outcomeUnknown` within limits |
 
 A final `cancelled` or `expired` can carry fills.
 
@@ -126,7 +130,7 @@ A final `cancelled` or `expired` can carry fills.
 </Accordion>
 
 <Warning>
-`outcomeUnknown` is not a failure. Never place a new order for it: keep reading its status.
+`outcomeUnknown` is not a failure: never order again, keep reading. Within limits it is final: check your venue account before you trade again.
 </Warning>
 
 <AccordionGroup>
@@ -138,7 +142,7 @@ A final `cancelled` or `expired` can carry fills.
 | `working` | Not final. Sent to the venue and executing, including an on-chain trade waiting to confirm. Keep reading. |
 | `filled` | Executed in full. Paid from a venue balance, it is final at once, with `settlementStatus` `settled`. On credit, it is not final while `settlementStatus` reads `awaitingWindow`; it becomes final when its window settles, or `failed` if the window ends unsettled. Keep reading until `terminal` is `true`. |
 | `reviewRequired` | Not final. A person must review it, such as for a compliance hold. Keep reading. |
-| `outcomeUnknown` | Not final. TetraFi lost track of the outcome and is reconciling it. The trade may have filled. Keep reading. Never order again. |
+| `outcomeUnknown` | Not final. TetraFi lost track of the outcome and is reconciling it. The trade may have filled. Keep reading. Never order again. On an order within limits it is final (`endReason` `ORDER_OUTCOME_UNKNOWN`): check your venue account before you trade again. |
 | `unfilled` | Final. Not filled, or never sent, for example because the wallet refused to sign. Nothing traded. To trade, order a new quote. |
 | `refused` | Final. A pre-trade check refused it before anything was sent. Clear the cause, then request a new quote. |
 | `cancelled` | Final. Cancelled: before it was sent, or while it worked at the venue, where what filled before stays filled. To trade, order a new quote. |
@@ -167,7 +171,7 @@ Without `next`, read the order again when a webhook says it changed, and on your
 
 ## What the order did
 
-A `mode: "basic"` order records what it actually did, not the quote: its `fills`, `fees` and the amounts that landed.
+A `mode: "basic"` order records what it did, not the quote: its `fills`, `fees` and the amounts that landed.
 
 <AccordionGroup>
   <Accordion title="Execution fields">
@@ -196,7 +200,7 @@ A fee's `kind` is `trading`, `relayer`, `forwarding`, `transfer`, `network` (gas
 
 ## When it settles
 
-A quote's `expiresAt` or `orderableUntil` is its ordering deadline and `settles` an expected time; neither says the order settled. The order's `settlesBy` is the recorded deadline.
+A quote's `expiresAt`, `orderableUntil` and `settles` are deadlines and estimates, never proof of settlement. The order's `settlesBy` is the recorded deadline.
 
 <Accordion title="How to read settlesBy">
   - For an on-chain Basic swap, it is the last wallet step's send-by time.
@@ -208,7 +212,7 @@ A quote's `expiresAt` or `orderableUntil` is its ordering deadline and `settles`
 
 ## Cancel requests
 
-Each cancel you ask for on an order worked at the venue is recorded as an event.
+Each cancel of an order worked at the venue is recorded as an event.
 
 <Accordion title="Read cancel requests">
   `GET /api/v1/workspaces/{workspaceId}/events?source=activity&subjectType=order&subjectId={orderId}` lists `order_cancel_requested` with `occurredAt` and who asked. Until the venue confirms, the order reads `pendingAction: "cancel"`; once it does, `status` is `cancelled` and `endedAt` says when.
@@ -216,7 +220,7 @@ Each cancel you ask for on an order worked at the venue is recorded as an event.
 
 ## List your orders
 
-`GET /api/v1/orders` lists your workspace's orders, newest first, up to 20 a page; the app shows them under **Trade history**.
+`GET /api/v1/orders` lists your workspace's orders, newest first, up to 20 a page.
 
 <AccordionGroup>
   <Accordion title="Filters and paging">
@@ -250,7 +254,7 @@ An unknown value in any of these answers `400 INVALID_REQUEST` naming the parame
 </AccordionGroup>
 
 <Card title="Run the full script" icon="terminal" href="https://github.com/TetraFi/docs/blob/main/samples/http/orders-list.sh">
-  Lists and pages your orders, and reads what one did.
+  Lists, pages and reads your orders.
 </Card>
 
 ## Catch up after a gap
