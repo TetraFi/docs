@@ -4,10 +4,10 @@ description: "Move USDC from Base to Ethereum from a wallet whose key only you h
 ---
 
 <Info>
-This flow is not live yet. The shapes on this page are the contract we are building to; field names can still change before it opens. Today, a key trades on-chain from organisation wallets granted to it, which TetraFi signs for ([Move stablecoins across chains](/recipes/cross-chain-stablecoins)).
+Not live yet: these shapes are the contract being built, and field names can still change. Today a key trades on-chain from organisation wallets that TetraFi signs for ([Move stablecoins across chains](/recipes/cross-chain-stablecoins)).
 </Info>
 
-Move 100 USDC from Base to Ethereum through a bridge, from a wallet you sign for yourself. The first trade on a token takes two steps: an approval, then the deposit. You pay the gas; TetraFi never holds a key for the wallet.
+Move 100 USDC from Base to Ethereum through a bridge, from a wallet only you sign for. The first trade on a token takes two signatures: an approval, then the deposit. You pay the gas; TetraFi never holds the key.
 
 <View title="In the app" icon="browser">
 
@@ -55,16 +55,16 @@ Move 100 USDC from Base to Ethereum through a bridge, from a wallet you sign for
 
 | | |
 | --- | --- |
-| You trade | 100 USDC on Base (`eip155:8453`) for USDC on Ethereum (`eip155:1`). |
+| You trade | 100 USDC on Base (`eip155:8453`) for USDC on Ethereum (`eip155:1`) |
 | Endpoints | [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes), [`POST /api/v1/orders`](/api-reference/orders/place-order), [`POST /api/v1/orders/{orderId}/steps/{stepId}`](/api-reference/orders/send-order-step), [`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order). |
-| You sign | Step 1, the token approval; step 2, the bridge deposit. Each is one EVM transaction. |
-| Result | A finished order, with both transaction hashes under `operation.steps`. |
+| You sign | The approval, then the deposit: one EVM transaction each |
+| Result | A finished order, both transaction hashes under `operation.steps` |
 
 ## Before you begin
 
-- An API key with Read quotes, Submit orders, Read orders, [venue trading](/authentication#trade-on-your-venue-accounts) and [signed requests](/authentication#sign-requests); no organisation-wallet grant.
-- An EVM wallet whose private key you hold, with USDC and some ETH for gas on Base; it need not be registered in TetraFi.
-- [Foundry](https://getfoundry.sh)'s `cast`, or Node.js with [viem](https://viem.sh), and a Base RPC endpoint to read fees.
+- **An API key** with Read quotes, Submit orders, Read orders, [venue trading](/authentication#trade-on-your-venue-accounts) and [signed requests](/authentication#sign-requests); no organisation-wallet grant.
+- **An EVM wallet** you hold the key for, with USDC and ETH for gas on Base. It need not be registered in TetraFi.
+- **A signer:** [Foundry](https://getfoundry.sh)'s `cast` or [viem](https://viem.sh), plus a Base RPC endpoint.
 
 <AccordionGroup>
   <Accordion title="Why you pay the gas">
@@ -81,7 +81,7 @@ This recipe moves funds out of your wallet once it is live.
 
 <Steps>
   <Step title="Quote with your address">
-    `POST /api/v1/quotes` with your address for Base in `source.tradingWallets`, keeping cross-chain quotes. Pick one whose `next.kind` is `order` and `signing.mode` is `you`.
+    `POST /api/v1/quotes` with your Base address in `source.tradingWallets`. **Check:** pick a quote whose `next.kind` is `order` and `signing.mode` is `you`.
 
     ```json Request
     {"kind":"pair","sell":{"asset":"USDC","network":"eip155:8453"},"buy":{"asset":"USDC","network":"eip155:1"},"sellAmount":"100",
@@ -124,7 +124,7 @@ This recipe moves funds out of your wallet once it is live.
   </Step>
 
   <Step title="Sign the approval">
-    Check that `type` is `transaction`, `signer` is `you` and `from` is your address, then sign `firstStep.transaction` exactly as given, with its `nonce` ([the step object](/trade/sign-with-your-own-wallet#the-step-object)).
+    **Check** `type` is `transaction`, `signer` is `you` and `from` is your address. Then sign `firstStep.transaction` exactly as given, with its `nonce` ([the step object](/trade/sign-with-your-own-wallet#the-step-object)).
 
     <Tabs>
       <Tab title="cast">
@@ -184,7 +184,7 @@ This recipe moves funds out of your wallet once it is live.
   </Step>
 
   <Step title="Order with it">
-    `POST /api/v1/orders` with an `Idempotency-Key` ([Retries and recovery](/trade/orders#retries-and-recovery)) and the market quote's own `minReceive`, which its step signs: another bound answers `409 PROTECTION_CHANGED`. TetraFi checks the signed approval against its step and the chain, then relays it.
+    `POST /api/v1/orders` with an `Idempotency-Key` ([Retries and recovery](/trade/orders#retries-and-recovery)), the signed approval and the quote's own `minReceive`. TetraFi checks it, then relays it. **Check:** `status` is `working`; wait while `next.kind` is `wait`.
 
     ```json Request
     {"kind":"market","marketQuoteId":"mq_01M5…","minReceive":"99.45","firstStep":{"stepId":"3f2b9c1e-8d4a-4c7e-9b1f-…","kind":"signedTransaction","raw":"0x02f8…"}}
@@ -200,7 +200,7 @@ This recipe moves funds out of your wallet once it is live.
   </Step>
 
   <Step title="Sign and submit each step the order asks for">
-    When `next.kind` is `sign`, sign `next.step` the same way and send it to `POST /api/v1/orders/{orderId}/steps/{stepId}` with a new `Idempotency-Key`. Here it is the deposit, or a fresh step 1 if the chain moved. Sign whatever `next.step` holds; never resend a transaction signed for an earlier step.
+    When `next.kind` is `sign`, sign `next.step` the same way and send it to `POST /api/v1/orders/{orderId}/steps/{stepId}` with a new `Idempotency-Key`. Sign whatever `next.step` holds (the deposit, or a fresh step 1); never resend an earlier signature.
 
     ```json Request
     {"kind":"signedTransaction","raw":"0x02f9…"}
@@ -208,7 +208,7 @@ This recipe moves funds out of your wallet once it is live.
   </Step>
 
   <Step title="Follow it until it ends">
-    Read `GET /api/v1/orders/{orderId}` until `terminal` is `true` ([Order status](/trade/order-status)). An `order.updated` webhook fires whenever `next` changes; sign before `next.step.signBy`.
+    Read `GET /api/v1/orders/{orderId}` until `terminal` is `true` ([Order status](/trade/order-status)). An `order.updated` webhook fires whenever `next` changes; sign before `next.step.signBy`. **Check:** `status` is `filled` and both steps read `mined`.
 
     ```json Output shape when it ends (shortened) expandable
     {"orderId":"9410e38e-…","status":"filled","terminal":true,"settlementStatus":"settled",
@@ -223,18 +223,24 @@ This recipe moves funds out of your wallet once it is live.
 
 ## If it does not go to plan
 
+| Code or state | When | What to do |
+| --- | --- | --- |
+| A fresh step 1 | The chain moved; nothing relayed | Sign and submit `next.step`. |
+| `410 SIGNING_STEP_EXPIRED` | Answered after `signBy` | Wait for `unfilled` ([Signing window](/trade/sign-with-your-own-wallet#submit-a-step)), then quote again. |
+| `409 PROTECTION_CHANGED` | Bound is not the quote's `minReceive` | Send the quote's own. |
+| `409 SIGNING_TRANSACTION_NOT_FOUND` | Your broadcast is not on-chain yet | Retry with backoff. |
+| Other refusals | Nothing relayed for that submission | [Refusals](/trade/sign-with-your-own-wallet#refusals); earlier steps may be on-chain. |
+
+<Accordion title="How an expired step ends">
+  The order ends `unfilled` once finality shows the nonce did not move, and the wallet stays held until then. Every ending: [How it ends](/trade/sign-with-your-own-wallet#how-it-ends).
+</Accordion>
+
 <AccordionGroup>
-  <Accordion title="A fresh step 1, or a step not signed in time">
-    A fresh step 1 means the chain moved and nothing was relayed: sign `next.step` and submit it on the step endpoint. Past a step's `signBy`, a signed answer is refused 410 `SIGNING_STEP_EXPIRED`; the order ends `unfilled` once finality shows the nonce did not move, and the wallet stays held until then ([Signing window](/trade/sign-with-your-own-wallet#submit-a-step)). Quote again after it ends. Every ending: [How it ends](/trade/sign-with-your-own-wallet#how-it-ends).
+  <Accordion title="Broadcast it yourself">
+    Broadcast the signed transaction, then submit `{"kind":"transactionHash","txHash":"0x…"}`. TetraFi reads it from the chain and applies the same checks.
   </Accordion>
-  <Accordion title="You would rather broadcast it yourself">
-    Broadcast the signed transaction, then submit `{"kind":"transactionHash","txHash":"0x…"}`. TetraFi reads it from the chain and applies the same checks. `SIGNING_TRANSACTION_NOT_FOUND` (409) means the chain does not show it yet: retry with backoff.
-  </Accordion>
-  <Accordion title="You decide not to go on">
+  <Accordion title="Stop before the deposit">
     Before the step's `signBy`, submit `{"kind":"declined"}` on the step endpoint: the order ends `unfilled` and the deposit is never sent. An approval already mined stays. A late decline is refused 410 `SIGNING_STEP_EXPIRED`.
-  </Accordion>
-  <Accordion title="A refusal">
-    TetraFi relayed nothing for that submission; earlier steps may already be on-chain. Every code: [Refusals](/trade/sign-with-your-own-wallet#refusals).
   </Accordion>
 </AccordionGroup>
 
