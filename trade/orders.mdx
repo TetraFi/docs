@@ -10,7 +10,7 @@ import OrderIdempotentReplay from '/snippets/samples/order-idempotent-replay.mdx
 import OrderIdempotencyConflict from '/snippets/samples/order-idempotency-conflict.mdx';
 import OrderRecoverByQuote from '/snippets/samples/order-recover-by-quote.mdx';
 
-Ordering a quote is accepting it: there is no separate step. You need a quote that can be ordered, and the funds you sell ([Before your first trade](/before-you-trade)).
+Place an order on a quote, retry it safely, recover it after a timeout, and cancel it. **Ordering a quote is accepting it:** there is no separate step. You need an orderable quote and the funds you sell ([Before your first trade](/before-you-trade)).
 
 <View title="In the app" icon="browser">
 
@@ -49,7 +49,7 @@ A trade that shows **Unknown** has not failed: wait for its final state before y
 
 <View title="With the API" icon="code">
 
-Order a quote whose `next.kind` is `order`, by its id. Send **one `Idempotency-Key` per order**: it makes every retry safe.
+**Order a quote whose `next.kind` is `order`, by its id.** Send **one `Idempotency-Key` per order**: it makes every retry safe.
 
 <Accordion title="Key and execution">
   Your key needs **Submit orders**, with [venue trading and request signing](/authentication#trade-on-your-venue-accounts). Every endpoint's permission: [Place an order](/api-reference/orders/place-order).
@@ -109,24 +109,20 @@ Order a quote whose `next.kind` is `order`, by its id. Send **one `Idempotency-K
   </Step>
 </Steps>
 
-<Note>
-A firm quote order takes no bound. A market order takes exactly one: `slippageBps`, `minReceive` or `maxPay`. Limits on the bound: [Market orders › Your bound](/trade/market-orders#your-bound).
-</Note>
-
 ## Retries and recovery
 
-Retry only with the same key and the same body: a new key can trade twice. A timeout, a dropped connection, a `5xx` or `status: "outcomeUnknown"` is not a failure. Read the order; never order again.
+**Retry only with the same key and the same body:** a new key can trade twice. A timeout, a dropped connection, a `5xx` or `status: "outcomeUnknown"` is not a failure: read the order, never order again.
 
 <AccordionGroup>
   <Accordion title="The key">
     Without one, or with an empty value, `POST /api/v1/orders` is refused with `400 IDEMPOTENCY_KEY_REQUIRED`. Every endpoint that takes a key reads it the same way.
 
-    - Use a new random value for each order, such as 32 hexadecimal characters: exactly one value, 1 to 255 bytes, with no spaces around it. A repeated header, a value that is not text, a longer one, a padded one or one starting with `cred:` or `sess:` (reserved) answers `400 IDEMPOTENCY_KEY_INVALID`.
+    - **One new random value per order**, such as 32 hexadecimal characters: 1 to 255 bytes, no surrounding spaces. A repeated header, non-text, longer or padded value, or one starting with `cred:` or `sess:` (reserved), answers `400 IDEMPOTENCY_KEY_INVALID`.
     - Where the key is optional, an empty value counts as no key.
-    - Store the key and the exact body with your record of the order before you send it, so a retry after a crash can reuse both.
-    - A key belongs to your workspace, the endpoint and the credential that sends it: the same key from another API key, or from a signed-in session, is a separate request with its own answer. Cancelling an order takes its own key the same way.
-    - One key answers one order, whatever its kind: a key first used for an order within limits and then sent with a different body (or the reverse) answers `409 IDEMPOTENCY_CONFLICT`.
-    - With a key, the request finishes on TetraFi even if your connection drops, and a replay gets the stored answer. An order within limits keeps it until a day after its `expireAt`.
+    - **Store the key and exact body** with your record before you send, so a retry after a crash reuses both.
+    - **Scope:** a key belongs to your workspace, the endpoint and the sending credential. The same key from another API key or a signed-in session is a separate request. A cancel takes its own key.
+    - **One key, one order**, whatever its kind: reusing it with a different body (an order within limits or any other) answers `409 IDEMPOTENCY_CONFLICT`.
+    - **The request finishes on TetraFi** even if your connection drops; a replay gets the stored answer. An order within limits keeps it until a day after its `expireAt`.
   </Accordion>
   <Accordion title="Replay">
     The same body with the same key returns the first answer, with the header `Idempotent-Replayed: true`, and places nothing else.
@@ -134,7 +130,7 @@ Retry only with the same key and the same body: a new key can trade twice. A tim
     - The body is compared by content, so whitespace and key order do not matter.
     - A replay of a placed order returns that order even after the quote expired.
     - A replay is read as `GET /api/v1/orders/{orderId}` reads it: without permission to read orders, you get that read's refusal, never the order.
-    - A replay answers only the credential and person that placed the order. Another API key, even of the same user, or a member session for an order a key placed, gets `404 ORDER_NOT_FOUND`.
+    - A replay answers only the credential and person that placed the order. Another API key (even the same user's), or a member session for a key's order, gets `404 ORDER_NOT_FOUND`.
 
     <OrderIdempotentReplay />
 
@@ -150,10 +146,10 @@ Retry only with the same key and the same body: a new key can trade twice. A tim
 | --- | --- |
 | No answer (timeout, dropped connection) | The order may or may not have been placed. Send the same body with the same key. |
 | `409 ORDER_IN_PROGRESS` | An order with this key is still being placed. Wait `Retry-After`, then read the order. |
-| `409 IDEMPOTENCY_OUTCOME_UNKNOWN` | The first request with this key may or may not have placed an order, and retrying the key can never tell. It has no `Retry-After`. Stop sending this key and [recover by quote](#recover-an-order-by-its-quote) (`details.readTarget` names the read). |
+| `409 IDEMPOTENCY_OUTCOME_UNKNOWN` | The first request may have placed an order, and retrying the key can never tell (no `Retry-After`). Stop sending this key and [recover by quote](#recover-an-order-by-its-quote) (`details.readTarget` names the read). |
 | `503 IDEMPOTENCY_UNAVAILABLE`, `QUOTE_STORE_UNAVAILABLE` | The key or the held quote could not be read just now. Send the same body and key after a second. |
 | `403 IDEMPOTENCY_AUTHORITY_REQUIRED` | A replay, but the key no longer holds the permission the first order needed. Restore the permission, then replay. |
-| `409 QUOTE_ALREADY_ORDERED` | Another order, sent with a different key, already used this quote, or a working order within limits is trying it (`details.orderId` names that order). It is not a failure: read that order, or recover by quote. |
+| `409 QUOTE_ALREADY_ORDERED` | Another order (a different key, or a working order within limits) already holds this quote; `details.orderId` names it. Not a failure: read that order, or recover by quote. |
 | `409 IDEMPOTENCY_CONFLICT` | The key was used for a different body. Fix your code, then recover by quote. |
 
   </Accordion>
@@ -170,7 +166,7 @@ Retry only with the same key and the same body: a new key can trade twice. A tim
 
 ### Recover an order by its quote
 
-Lost the answer or the key? Read [`GET /api/v1/orders/by-quote/{quoteId}`](/api-reference/orders/get-order-by-quote) with the `quoteId` or `marketQuoteId`. It places nothing, and it works after the quote expired.
+**Lost the answer or the key?** Read [`GET /api/v1/orders/by-quote/{quoteId}`](/api-reference/orders/get-order-by-quote) with the `quoteId` or `marketQuoteId`. It places nothing and works after the quote expired.
 
 <AccordionGroup>
   <Accordion title="What it answers">
@@ -214,7 +210,7 @@ Never change the key or body before then. Only `notOrdered` lets you submit agai
 
 ## Cancel an order
 
-You can cancel an order before it is sent, a working limit order, or the further asks of an [order within limits](/trade/orders-within-limits). Otherwise the answer is `409 ORDER_NOT_CANCELLABLE`.
+**You can cancel** an order before it is sent, a working limit order, or the further asks of an [order within limits](/trade/orders-within-limits). Anything else answers `409 ORDER_NOT_CANCELLABLE`.
 
 <AccordionGroup>
   <Accordion title="Rules">
@@ -289,4 +285,13 @@ Refusals any order can meet, in the [error body](/trade/errors#read-a-refusal); 
 
 </View>
 
-Next: [follow the order](/trade/order-status), or [read a refusal](/trade/errors).
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Order status" icon="list-check" href="/trade/order-status">
+    Follow the order until it is final.
+  </Card>
+  <Card title="Handle errors" icon="triangle-exclamation" href="/trade/errors">
+    Read a refusal and decide what to do.
+  </Card>
+</CardGroup>
