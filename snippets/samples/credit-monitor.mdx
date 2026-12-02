@@ -37,16 +37,21 @@ function creditSummary(credit: VenueAccountCredit): Record<string, unknown> {
   return { venueAccountId: credit.venueAccountId, line, facility: credit.facility.state, positions, readAt: credit.readAt };
 }
 
-/** Every venue account's credit. A wallet-based enablement has no `accountId` and no credit line. */
+/**
+ * Every venue account's credit. The accounts resource lists the venue accounts (`kind: 'venueAccount'`); each one's
+ * `ref.resourceId` is the venue account id the venue-account reads take. An account it could not read is in
+ * `unreachable`, never left out silently.
+ */
 async function monitorCredit(client: TetrafiClient): Promise<Array<Record<string, unknown>>> {
   const lines: Array<Record<string, unknown>> = [];
-  for await (const page of client.listVenueAccountsAll({ limit: 50 })) {
-    for (const account of page.items) {
-      if (!account.accountId) continue;
-      const credit = await readOrRefusal(() => client.getVenueAccountCredit(account.accountId!));
-      lines.push(isRefused(credit) ? { venueAccountId: account.accountId, ...credit } : creditSummary(credit));
-    }
+  const accounts = await client.listAccounts({ kind: 'venueAccount' });
+  for (const account of accounts.items) {
+    const venueAccountId = account.ref?.resourceId;
+    if (!venueAccountId) continue;
+    const credit = await readOrRefusal(() => client.getVenueAccountCredit(venueAccountId));
+    lines.push(isRefused(credit) ? { venueAccountId, ...credit } : creditSummary(credit));
   }
+  for (const missing of accounts.unreachable ?? []) lines.push({ unreachable: missing });
   return lines;
 }
 ```

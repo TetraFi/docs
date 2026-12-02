@@ -295,7 +295,7 @@
               "key": "limit",
               "value": "0",
               "disabled": true,
-              "description": "Number of matching items requested, 1–20; default 20."
+              "description": "Number of matching items requested, 1 to 100 (default 20); any other value is 400\n`INVALID_REQUEST`."
             },
             {
               "key": "cursor",
@@ -310,10 +310,16 @@
               "description": "Public lifecycle status, shared by Basic and Advanced orders. A comma list matches any of\nthem (`status=working,filled`); an unknown value is refused."
             },
             {
+              "key": "terminal",
+              "value": "false",
+              "disabled": true,
+              "description": "`true`: only orders that ended (their `terminal` is true); `false`: only orders that can\nstill change, filled orders still settling included. To list the orders that can still be\ncancelled or adjusted, filter by status (`working`, `partiallyFilled`, `pending`). Every kind,\nwith or without `status`. Any other value is refused."
+            },
+            {
               "key": "kind",
               "value": "quote",
               "disabled": true,
-              "description": "The product: `quote`, `market` or `limit`. A comma list matches any of them\n(`kind=limit,market`), in one list newest first; an unknown value is refused. `limit` alone\nalso takes `base`, `quote` and `venueAccountId`."
+              "description": "The product: `quote`, `market` or `limit`. A comma list matches any of them\n(`kind=limit,market`), in one list newest first; an unknown value is refused. Without `kind`\nthe list holds every product, limit orders included. `limit` alone also takes `base`, `quote`\nand `venueAccountId`."
             },
             {
               "key": "mode",
@@ -361,7 +367,7 @@
               "key": "clientOrderId",
               "value": "<clientOrderId>",
               "disabled": true,
-              "description": "Exact caller reference, including terminal orders with a reused reference."
+              "description": "Exact caller reference. A reference names one order in the workspace for good, so this\nanswers at most one order."
             },
             {
               "key": "base",
@@ -376,10 +382,10 @@
               "description": "Limit and external orders only: the quote asset id of the pair, for example USDT."
             },
             {
-              "key": "venueAccountId",
-              "value": "<venueAccountId>",
+              "key": "accountId",
+              "value": "<accountId>",
               "disabled": true,
-              "description": "Limit and external orders only: the venue account the order works at, by the id its\nchildren name (children[].venueAccountId, the venue account UUID); a comma list matches\nany of them."
+              "description": "Limit and external orders only: the venue account the order works at, by its account id\n(`acct_…`, as `GET /workspaces/{workspaceId}/accounts` names it and `POST /orders` `venues`\ntakes it); a comma list matches any of them. An id that names no venue account of the\nworkspace matches no order."
             },
             {
               "key": "origin",
@@ -404,7 +410,7 @@
           {
             "key": "Idempotency-Key",
             "value": "<Idempotency-Key>",
-            "disabled": true,
+            "disabled": false,
             "description": "Makes a retry safe. Required for every caller, member session or API key (a missing key answers 400 IDEMPOTENCY_KEY_REQUIRED). 1 to 255 bytes, unique per order you mean to place; a UUID is a good choice. A retry with the same key and the same body, from the same principal in the same workspace within 24 hours, returns the first answer and never places a second order. The same key with a different body answers 409 IDEMPOTENCY_CONFLICT; another principal's key answers 403 IDEMPOTENCY_AUTHORITY_REQUIRED. A replay answers only the credential and person that placed the order; any other caller gets 404 ORDER_NOT_FOUND. A retry that arrives while the first request is still running waits for it before any other check (an expired quote or price included), answers what the first request answered, and answers 409 ORDER_IN_PROGRESS (with Retry-After) if it is still running after 30 seconds. A retry after a first request that may have placed an order (it stopped without an answer, or was refused with `details.placementEffect` `uncertain`) answers 409 IDEMPOTENCY_OUTCOME_UNKNOWN before any other check, with no Retry-After: retrying that key can never settle it, so read the orders back (GET /api/v1/orders, details.readTarget) and use a new key only once the order is not there. One `uncertain` refusal releases its key: a source transaction's registration refused while its receipt is pending or unreadable; send the same request again once the transaction is readable (the quote still places at most one order). A refusal marked `noOrder` is not stored: fix the request and send it again with the same key or a new one."
           },
           {
@@ -468,7 +474,7 @@
             "value": "application/json"
           }
         ],
-        "description": "Cancel all working orders\n\nCancels every working order of the workspace that the body names: all of them with `{}`, or those of one venue account (`venueAccountId`, its account id) and pair (`base`, `quote`). Orders placed outside TetraFi are never touched. Each order is cancelled as its own cancel would cancel it, at most 500 per call. Cancelling is allowed also while the workspace is frozen or the venue account is paused.",
+        "description": "Cancel all working orders\n\nCancels every working order of the workspace that the body names: all of them with `{}`, or those of one venue account (`accountId`, its account id `acct_…`) and pair (`base`, `quote`). Orders placed outside TetraFi are never touched. Each order is cancelled as its own cancel would cancel it, at most 500 per call; `remaining` says how many matching orders it left, so call it again until it reads 0. Cancelling is allowed also while the workspace is frozen or the venue account is paused.",
         "url": {
           "raw": "{{baseUrl}}/api/v1/orders:cancel",
           "host": [
@@ -590,8 +596,8 @@
           {
             "key": "Idempotency-Key",
             "value": "<Idempotency-Key>",
-            "disabled": true,
-            "description": "Required for API keys, and for every caller of a limit order. Cancellation is naturally idempotent by order id."
+            "disabled": false,
+            "description": "Required. Every API key must send it, and so must every caller of an order worked at its venue (a limit order, or a market order at an order book); a missing key there answers 400 IDEMPOTENCY_KEY_REQUIRED. For an order worked at its venue, a retry with the same key replays the first answer (202 and the same body, with `Idempotent-Replayed: true`), even after the order has ended; the same key on another order answers 409 IDEMPOTENCY_CONFLICT, and a new key after the order has ended answers 409 ORDER_NOT_CANCELLABLE. Any other order is cancelled at most once, whatever the key."
           }
         ],
         "description": "Cancel an order\n\nCancels an order that has not been sent yet, a pay-in still waiting for funds, or a working limit order at its venue. The answer is the order.",
@@ -836,7 +842,7 @@
               "key": "pricing",
               "value": "<pricing>",
               "disabled": true,
-              "description": "raw (default): levels as published; allIn: each venue account's own taker fee applied to exchange levels (asks up, bids down)"
+              "description": "raw (default): levels as published; allIn: each venue account's own taker fee applied to exchange levels (asks up, bids down); a source whose fee is unknown keeps its raw levels, reads fee.basis unknown and statusReason feeUnknown, and joins neither aggregated nor sweep"
             },
             {
               "key": "scope",
@@ -1016,15 +1022,15 @@
             },
             {
               "key": "throttleMs",
-              "value": "0",
+              "value": "100",
               "disabled": true,
               "description": "At most one frame per pair this often, in milliseconds: 100 to 60000; default 250"
             },
             {
               "key": "depth",
-              "value": "0",
+              "value": "1",
               "disabled": true,
-              "description": "As GET /prices, applied to every pair"
+              "description": "As GET /prices, applied to every pair: levels per side per source, 1 to 50; default 20"
             },
             {
               "key": "pricing",
@@ -1956,7 +1962,7 @@
               "key": "lifecycle",
               "value": "inProgress",
               "disabled": true,
-              "description": "Comma-separated lifecycle buckets (inProgress, completed, failed, refunded, unknown); an empty list or unknown bucket is 400"
+              "description": "Comma-separated lifecycle buckets (inProgress, completed, failed, cancelled, refunded, unknown); an empty list or unknown bucket is 400"
             },
             {
               "key": "nextActor",
@@ -2564,7 +2570,7 @@
               "key": "limit",
               "value": "50",
               "disabled": true,
-              "description": ""
+              "description": "Obligations per page, 1 to 200 (default 50); a value outside is served at the nearest bound."
             }
           ],
           "variable": [
@@ -2884,9 +2890,9 @@
             },
             {
               "key": "limit",
-              "value": "0",
+              "value": "50",
               "disabled": true,
-              "description": ""
+              "description": "Matches per page, 1 to 100 (default 50); any other value is 400 `SETTLEMENT_MATCH_PAGE_INVALID`."
             }
           ],
           "variable": [
@@ -2950,7 +2956,7 @@
               "key": "limit",
               "value": "0",
               "disabled": true,
-              "description": ""
+              "description": "Wallets per page, 1 to 100 (default 20); a value outside is served at the nearest bound."
             },
             {
               "key": "cursor",
