@@ -85,42 +85,58 @@ request=$(jq -n --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" \
     kind: "pair", sell: {asset: $sell}, buy: {asset: $buy}, sellAmount: $amount
   } + (if $venues == "" then {} else {filters: {venues: {include: ($venues | split(","))}}} end)')
 quotes=$(quote "$request")
-first=$(jq -c 'first(.quotes[] | select(.next.kind == "order")) // empty' <<<"$quotes")
-if [[ -z $first ]]; then
-  jq -c '{error: "NO_ORDERABLE_QUOTE", sources: [.sources[] | {venue: .venue.id, status, reason}]}' <<<"$quotes" >&2
+# A firm quote (quoteId q_) fills at its exact price; a market quote (marketQuoteId mq_) is an
+# estimate with a bound. Take the first one you can order now, firm first.
+firm=$(jq -c 'first(.quotes[] | select(.next.kind == "order")) // empty' <<<"$quotes")
+market=$(jq -c 'first(.marketQuotes[] | select(.next.kind == "order")) // empty' <<<"$quotes")
+if [[ -n $firm ]]; then
+  quote_id=$(jq -r '.quoteId' <<<"$firm") first_until=$(jq -r '.expiresAt' <<<"$firm")
+  jq -c '{quoteId, venue: .legs[0].venue.id, buy: .buy.amount, expiresAt}' <<<"$firm" >&2
+elif [[ -n $market ]]; then
+  quote_id=$(jq -r '.marketQuoteId' <<<"$market") first_until=$(jq -r '.orderableUntil' <<<"$market")
+  jq -c '{marketQuoteId, venue: .legs[0].venue.id, buy: .buy.amount, minReceive, orderableUntil}' <<<"$market" >&2
+else
+  jq -c '{error: "NO_ORDERABLE_QUOTE", sources: [.sources[] | {venue: .venue.id, offer, status, reason}]}' <<<"$quotes" >&2
   exit 1
 fi
-quote_id=$(jq -r '.id' <<<"$first")
-jq -c '{quoteId: .id, venue: .legs[0].venue.id, quality, buy: .buy.amount, minOut, expiresAt}' <<<"$first" >&2
 
 # region requote-again
-# Ask the same venue again for the same pair and amount. The answer is a new quote whose
-# requoteOf names the original. The original stays orderable until its own expiresAt.
+# Ask the same venue again for the same pair and amount. The answer is a new quote of the same
+# kind whose requoteOf names the original. The original stays orderable until its own expiry.
+# To ask the venue for a firm quote instead, send types: ["firm"].
 requoted=$(quote "{\"kind\":\"requote\",\"requote\":\"$quote_id\"}")
-fresh=$(jq -c '.quotes[0]' <<<"$requoted")
-jq -c '{quoteId: .id, requoteOf, quality, buy: .buy.amount, minOut, expiresAt}' <<<"$fresh" >&2
+fresh=$(jq -c '(.quotes + .marketQuotes)[0]' <<<"$requoted")
+jq -c '{quoteId, marketQuoteId, requoteOf, buy: .buy.amount, minReceive, expiresAt, orderableUntil}' <<<"$fresh" >&2
 # endregion
-summary=$(jq -c --argjson q "$fresh" '. + {requote: {id: $q.id, requoteOf: $q.requoteOf}}' <<<"$summary")
+summary=$(jq -c --argjson q "$fresh" '. + {requote: {id: ($q.quoteId // $q.marketQuoteId), requoteOf: $q.requoteOf}}' <<<"$summary")
 
-# region requote-protection
-# Change the price protection for the new quote. A wider protection lowers minOut, the least
-# a non-firm quote may deliver.
-protected=$(quote "{\"kind\":\"requote\",\"requote\":\"$quote_id\",\"priceProtectionBps\":50}")
-jq -c '.quotes[0] | {quoteId: .id, requoteOf, buy: .buy.amount, minOut}' <<<"$protected" >&2
-# endregion
 # Quotes expire within seconds, so the order below uses the newest quote.
-order_quote=$(jq -r '.quotes[0].id' <<<"$protected")
+order_quote=$(jq -r '.quoteId // .marketQuoteId' <<<"$fresh")
+if [[ $order_quote == mq_* ]]; then
+  # region requote-protection
+  # Requote a market quote at another slippage. A wider slippage lowers minReceive, the least
+  # the order may deliver. A firm quote has no bound: it fills at its price or not at all.
+  protected=$(quote "{\"kind\":\"requote\",\"requote\":\"$quote_id\",\"slippageBps\":50}")
+  jq -c '.marketQuotes[0] | {marketQuoteId, requoteOf, estimate: .buy.amount, minReceive, slippageBps}' <<<"$protected" >&2
+  # endregion
+  order_quote=$(jq -r '.marketQuotes[0].marketQuoteId // empty' <<<"$protected")
+  [[ -n $order_quote ]] || { jq -c '{error: "NO_MARKET_REQUOTE", sources}' <<<"$protected" >&2; exit 1; }
+fi
 
 if [[ ${TETRAFI_PLACE_ORDER:-} == 1 || ${TETRAFI_PLACE_ORDER:-} == yes ]]; then
   # region order-place
   # Generate one Idempotency-Key per order and store it with the order before you send it.
+  # A firm quote is ordered as it is. A market order needs exactly one protection:
+  # slippageBps (against the estimate), minReceive or maxPay. Fill or kill is the default.
   idempotency_key=$(openssl rand -hex 16)
-  order_body="{\"kind\":\"quote\",\"quoteId\":\"$order_quote\"}"
+  if [[ $order_quote == mq_* ]]; then
+    order_body=$(jq -nc --arg id "$order_quote" '{kind: "market", marketQuoteId: $id, slippageBps: 50, timeInForce: "fok"}')
+  else
+    order_body=$(jq -nc --arg id "$order_quote" '{kind: "quote", quoteId: $id}')
+  fi
   placed=$(tetrafi POST /api/v1/orders "$order_body" "Idempotency-Key: $idempotency_key")
-  # Common progress fields work for every kind; inspect operation only for a known basicTrade.
-  jq -c '{kind, orderId, quoteId, status, terminal, statusUrl}
-    + if .kind == "basicTrade" then {operation: (.operation | {connectionId, operationId})}
-      else {} end' <<<"$placed" >&2
+  # One order shape for every kind: kind (quote, market, limit), mode (basic, advanced), status.
+  jq -c '{kind, mode, orderId, quoteId, marketQuoteId, status, terminal, filledQuantity, statusUrl}' <<<"$placed" >&2
   # endregion
 
   # region order-idempotent-replay
@@ -133,7 +149,7 @@ if [[ ${TETRAFI_PLACE_ORDER:-} == 1 || ${TETRAFI_PLACE_ORDER:-} == yes ]]; then
 
   # region order-idempotency-conflict
   # Same key, different body: refused with 409 IDEMPOTENCY_CONFLICT. Nothing is placed.
-  changed="{\"quoteId\":\"$order_quote\",\"minReceive\":\"1000000\"}"
+  changed=$(jq -c '. + {clientOrderId: "a-different-body"}' <<<"$order_body")
   if conflict=$(tetrafi POST /api/v1/orders "$changed" "Idempotency-Key: $idempotency_key" 2>/dev/null); then
     echo '{"error":"EXPECTED_IDEMPOTENCY_CONFLICT"}' >&2
     exit 1
@@ -151,7 +167,7 @@ if [[ ${TETRAFI_PLACE_ORDER:-} == 1 || ${TETRAFI_PLACE_ORDER:-} == yes ]]; then
   jq -c '{status, quote}' <<<"$unordered" >&2
   # endregion
   summary=$(jq -c --argjson p "$placed" --argjson r "$recovered" --arg c "$(error_of "$conflict")" '. + {order: {
-    kind: $p.kind, quoteId: $p.quoteId, id: $p.orderId,
+    kind: $p.kind, mode: $p.mode, quoteId: ($p.quoteId // $p.marketQuoteId), id: $p.orderId,
     conflict: $c, recovered: $r.status}}' <<<"$summary")
 
   # region order-status
@@ -162,7 +178,7 @@ if [[ ${TETRAFI_PLACE_ORDER:-} == 1 || ${TETRAFI_PLACE_ORDER:-} == yes ]]; then
   status_url=$(jq -r '.statusUrl' <<<"$placed")
   for _ in $(seq 1 12); do
     read_order=$(tetrafi GET "$status_url")
-    jq -c '{kind, status, terminal, next}' <<<"$read_order" >&2
+    jq -c '{kind, mode, status, terminal, filledQuantity, averagePrice, next}' <<<"$read_order" >&2
     [[ $(jq -r '.terminal' <<<"$read_order") == true ]] && break
     wait=$(jq -r '.next | select(.kind == "wait") | .retryAfter | capture("^PT(?<s>[0-9]+)S$").s' \
       <<<"$read_order" 2>/dev/null || true)
@@ -176,11 +192,17 @@ fi
 if [[ ${TETRAFI_EXPIRED:-} == yes ]]; then
   refreshed='{}'
   # region requote-expired
-  # Ordering a quote after its expiresAt is refused with 410 QUOTE_EXPIRED and next.kind
-  # "requote". Requote it, up to 10 minutes after it expired, to get a fresh price from that venue.
-  expires=$(jq -r '.expiresAt' <<<"$first")
+  # Ordering a quote after its expiry (expiresAt, or orderableUntil for a market quote) is refused
+  # with 410 QUOTE_EXPIRED and next.kind "requote"; nothing is sent and the venue is not asked
+  # again. Requote it, up to 10 minutes after it expired, to get a fresh price from that venue.
+  expires=$first_until
   until [[ $(date -u +%Y-%m-%dT%H:%M:%S) > ${expires%.*} ]]; do sleep 1; done
-  if lapsed=$(tetrafi POST /api/v1/orders "{\"quoteId\":\"$quote_id\"}" \
+  if [[ $quote_id == mq_* ]]; then
+    lapsed_body="{\"kind\":\"market\",\"marketQuoteId\":\"$quote_id\",\"slippageBps\":50}"
+  else
+    lapsed_body="{\"kind\":\"quote\",\"quoteId\":\"$quote_id\"}"
+  fi
+  if lapsed=$(tetrafi POST /api/v1/orders "$lapsed_body" \
     "Idempotency-Key: $(openssl rand -hex 16)" 2>/dev/null); then
     echo '{"error":"EXPECTED_QUOTE_EXPIRED"}' >&2
     exit 1
@@ -188,11 +210,11 @@ if [[ ${TETRAFI_EXPIRED:-} == yes ]]; then
   jq -c '{error, next}' <<<"$lapsed" >&2
   if [[ $(error_of "$lapsed") == QUOTE_EXPIRED ]]; then
     refreshed=$(quote "{\"kind\":\"requote\",\"requote\":\"$quote_id\"}")
-    jq -c '.quotes[0] | {quoteId: .id, requoteOf, buy: .buy.amount, expiresAt}' <<<"$refreshed" >&2
+    jq -c '(.quotes + .marketQuotes)[0] | {quoteId, marketQuoteId, requoteOf, buy: .buy.amount, expiresAt, orderableUntil}' <<<"$refreshed" >&2
   fi
   # endregion
   summary=$(jq -c --arg e "$(error_of "$lapsed")" --argjson n "$(jq -c '.next' <<<"$lapsed")" \
-    --arg r "$(jq -r '.quotes[0].requoteOf // empty' <<<"$refreshed")" \
+    --arg r "$(jq -r 'first(.quotes[]?, .marketQuotes[]?) | .requoteOf // empty' <<<"$refreshed")" \
     '. + {expired: {error: $e, next: $n, requoteOf: $r}}' <<<"$summary")
 fi
 

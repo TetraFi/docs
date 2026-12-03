@@ -19,12 +19,18 @@ fi
 ```
 
 ```typescript TypeScript SDK
-// Deposits and withdrawals as TetraFi recorded them. `include=observation` says how current the page is
-// (`observationState`, `lastSuccessfulReadAt`); an `unreachable` entry (source `lpHistory`) is not "no movements".
-const movements = await readOrRefusal(() => client.listSettlementMovements(accountId, { limit: 20, include: 'observation' }));
+// The account's settlement transfers as TetraFi recorded them: the movements resource's `settlementTransfer` kind
+// for this venue account. `include=observation` says how current the record is (`observationState`,
+// `lastSuccessfulReadAt`), under `included.observation[venueAccountId]`; a `null` value carries its `reason`.
+// Movements take the account's accounts-list id (`acct_…`), not the venue account id: read it from the accounts list.
+const listed = await client.listAccounts({ kind: 'venueAccount' });
+const financialAccountId = listed.items.find((account) => account.ref?.resourceId === accountId)?.accountId;
+if (!financialAccountId) throw new Error(`Venue account ${accountId} is not on the accounts list.`);
+const movements = await readOrRefusal(() => client.listMovements({ kind: 'settlementTransfer', accountId: financialAccountId, limit: 20,
+  include: 'observation' }));
+const observation = isRefused(movements) ? null : movements.included?.observation?.[accountId] ?? null;
 const movementSummary = isRefused(movements) ? movements : {
-  observation: movements.included?.observation?.[accountId]?.value ?? null,
-  unreachable: movements.unreachable, count: movements.items.length };
+  observation: observation?.value ?? null, observationReason: observation?.reason ?? null, count: movements.items.length };
 ```
 
 </CodeGroup>

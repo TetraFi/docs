@@ -1,0 +1,164 @@
+---
+title: "Market orders"
+description: "Order a market quote by its marketQuoteId with one bound: slippage, a minimum to receive or a maximum to pay. It fills at the venue's price when it runs, within your bound, or not at all."
+keywords: ["market order", "market quote", "marketQuoteId", "mq_", "kind market", "slippageBps", "minReceive", "maxPay", "fill-or-kill", "timeInForce", "slippage", "acknowledgeHighSlippage"]
+---
+
+import MarketOrderQuote from '/snippets/samples/market-order-quote.mdx';
+import MarketOrderPlace from '/snippets/samples/market-order-place.mdx';
+
+**Order a market quote with one bound.** It fills at the venue's price when it runs, never worse than your bound, or not at all. The quote is an estimate from a book, pool, bridge or desk stream.
+
+The app calls it **Execute at market**, one of [three ways to execute](/trade/ways-to-execute).
+
+<View title="In the app" icon="browser">
+
+## Place a market order
+
+<Steps>
+  <Step title="Request quotes">
+    In **Trade**, set **You pay**, **You receive** and the amount, then select **Request quotes**. A market card reads **Live** and updates itself.
+  </Step>
+  <Step title="Set your slippage">
+    Select a market card to open Review. **Slippage** starts at your workspace default; the line under it shows the least you receive. Or type a **Minimum receive**.
+  </Step>
+  <Step title="Place it">
+    Select **Place market order**. **Trade history** shows it filled, or **Not filled** (the price moved past your bound; nothing traded).
+  </Step>
+</Steps>
+
+Default and maximum slippage: **Settings › Trading settings › Slippage**.
+
+</View>
+
+<View title="With the API" icon="code">
+
+## At a glance
+
+| Step | Call |
+| --- | --- |
+| Get market quotes | [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with your `slippageBps` |
+| Order one | [`POST /api/v1/orders`](/api-reference/orders/place-order) `{kind: "market", marketQuoteId}` and one bound |
+| Follow it | `statusUrl`, as for any order ([Order status](/trade/order-status)) |
+
+Your key needs **Read quotes** and **Submit orders** ([permissions](/authentication#permissions)).
+
+## Place a market order
+
+<Steps>
+  <Step title="Get market quotes">
+    Each item in `marketQuotes` has a `marketQuoteId` (`mq_…`) and a bound taken at your `slippageBps` (else your workspace default). Order it before `orderableUntil`. `types: ["market"]` returns market quotes only and asks no desk for a firm price.
+
+    <MarketOrderQuote />
+
+    <Accordion title="Market quote fields">
+      <ResponseField name="minReceive" type="object">`{asset, amount}`: the least the order delivers, when you asked by `sellAmount`. `buy.amount` is the estimate.</ResponseField>
+      <ResponseField name="maxPay" type="object">`{asset, amount}`: the most the order spends, when you asked by `buyAmount`. `sell.amount` is the estimate.</ResponseField>
+      <ResponseField name="slippageBps" type="integer">The slippage the bound was taken at, in whole basis points.</ResponseField>
+      <ResponseField name="observedAt" type="string">When the estimate was read. `block`, where present, is the block a pool was read at, and `observedAt` is that block's time. A pool quote's network fee is in `fees` (`kind` `network`), paid apart from what you receive.</ResponseField>
+      <ResponseField name="orderableUntil" type="string">The last moment an order on it is accepted.</ResponseField>
+      <ResponseField name="executionStyle, lastLook" type="string">How the order runs, and whether the desk may decline it ([Last look](/search/firmness-and-lifetime#last-look-and-execution-style)).</ResponseField>
+      <ResponseField name="marketKind" type="string">How the venue executes an order on it, as `GET /pairs` publishes it: `bookIocFok` (an order book), `dealerAskThenExecute` (a desk asked for a firm price when the order runs), `dealerFokWithinLimit` (a desk filling fill-or-kill within your bound), `ammMinOut` (a pool), `bridge` or `issuerPar` (an issuer at par). Absent when the venue's declaration cannot be read. New values may be added.</ResponseField>
+      <ResponseField name="firmAsk" type="string">Where the venue gives a firm price: `onRequest` (ask with `types: ["firm"]`) or `atExecution` (the order asks when it runs). New values may be added.</ResponseField>
+      <ResponseField name="risk" type="string[]">What can move the fill away from the estimate ([Market quote risks](/search/firmness-and-lifetime#what-each-covers)).</ResponseField>
+    </Accordion>
+  </Step>
+  <Step title="Order it with one bound">
+    Send exactly one: `slippageBps` (0 to 9999, from the estimate), `minReceive` (selling an exact amount) or `maxPay` (buying an exact amount). Keep one `Idempotency-Key` with the body ([Retries](/trade/orders#retries-and-recovery)).
+
+    <MarketOrderPlace />
+
+    <Accordion title="Order fields">
+      <ParamField body="kind" type="string" required>`market`.</ParamField>
+      <ParamField body="marketQuoteId" type="string" required>The `mq_…` id, as returned.</ParamField>
+      <ParamField body="slippageBps" type="integer">How far from the estimate you accept. TetraFi rounds the bound in your favour, never looser.</ParamField>
+      <ParamField body="minReceive" type="string">The least you accept to receive, in the asset you buy.</ParamField>
+      <ParamField body="maxPay" type="string">The most you accept to pay, in the asset you sell.</ParamField>
+      <ParamField body="timeInForce" type="string">`fok` (the default): the whole amount or nothing. `ioc` only where the venue takes it. `gtd` keeps asking until a price meets your limit ([Orders within limits](/trade/orders-within-limits)).</ParamField>
+      <ParamField body="acknowledgeHighSlippage" type="boolean">`true` to accept a bound more than 10% from the estimate.</ParamField>
+      <ParamField body="clientOrderId" type="string">Your own reference: 1 to 64 letters, digits, underscores or hyphens, unique in your workspace across every order you ever placed. A reuse answers `409 CLIENT_ORDER_ID_IN_USE`, with `details.orderId` naming the order that holds it.</ParamField>
+    </Accordion>
+  </Step>
+  <Step title="Follow it to the end">
+    The answer is the [order](/trade/order-status), `kind: "market"`. It ends filled (`filledQuantity`, `averagePrice`), or unfilled with `operation.dispatch.noFillReason` (for example `priceMoved`).
+  </Step>
+</Steps>
+
+## Your bound
+
+**Your bound protects a market order.** TetraFi checks it before sending, and sends the venue an order that cannot fill past it.
+
+| The bound is | Then |
+| --- | --- |
+| Beyond your workspace's maximum slippage | `403 WORKSPACE_SLIPPAGE_LIMIT_EXCEEDED`, whatever else the body says. Tighten it, or ask an admin. |
+| More than 10% from the estimate | `422 HIGH_SLIPPAGE_ACK_REQUIRED`. Tighten it, or add `"acknowledgeHighSlippage": true` once a person accepted it. |
+| Already beaten by the venue's price | `409 VENUE_QUOTE_OUTSIDE_BOUNDS`; `details.remediation` is `widenLimit` (see `details.requiredSlippageBps`) or `requote`. |
+
+Nothing is sent in any of these, and the quote can still be ordered.
+
+<AccordionGroup>
+  <Accordion title="slippageBps on the quote and on the order">
+    On the quote request, `slippageBps` sets each market quote's `minReceive` or `maxPay`; without it, your workspace's default applies. On the order, it is your bound, measured from the estimate.
+  </Accordion>
+  <Accordion title="A quote your wallet signs">
+    A swap or bridge from your own wallet signs its `minReceive` when you request the quote. The order must send that same `minReceive`; any other bound answers `409 PROTECTION_CHANGED`. To change it, request the quote again with another `slippageBps`.
+  </Accordion>
+</AccordionGroup>
+
+## What TetraFi checks
+
+<AccordionGroup>
+  <Accordion title="One order per market quote">
+    A market quote can be ordered once. Ordering it again answers `409 QUOTE_ALREADY_ORDERED`, with `details.orderId` naming the first order. So does ordering a quote that a working [order within limits](/trade/orders-within-limits) is trying. A retry with the same `Idempotency-Key` and body returns the first answer instead.
+  </Accordion>
+  <Accordion title="At a desk: one try">
+    A desk's market quote (`risk` includes `venueReask`) asks the desk for a firm price for exactly your size when the order runs, and accepts it only at or better than your bound. If the desk declines (where `lastLook` is `declared`) or the price is worse, the order ends unfilled and nothing trades. To keep asking, use an [order within limits](/trade/orders-within-limits).
+  </Accordion>
+  <Accordion title="Without a quote">
+    `{kind: "market", sell, buy, sellAmount, venues, slippageBps}` asks one venue account for its price and orders it in one call.
+
+    - `routing` defaults to `venues`: name the account in `venues` by its `acct_…` id, the `accountId` of the item in [`GET …/accounts?kind=venueAccount`](/trade/balances#list-your-exchange-accounts).
+    - `routing: "smart"` is not available yet: every order kind answers `422 SMART_ROUTING_UNAVAILABLE` (`details.field` `routing`) and nothing is placed. To compare venues first, request [quotes](/search/how-it-works) and order the one you choose by its `marketQuoteId`.
+    - A connection id or a `venueAccountId` in `venues` answers `400 INVALID_REQUEST`, with `details.field` `venues`. An `acct_…` id that is not one of your venue accounts answers `404 VENUE_ACCOUNT_NOT_FOUND`.
+    - Fill-or-kill takes one venue account: more answer `400 FOK_MULTI_VENUE_UNSUPPORTED`.
+    - When the venue has no price for your size, nothing is sent: `409 VENUE_QUOTE_NOT_PRICED`, with `details.cause` saying why.
+    - At a desk that prices only when asked (its route's `orderTypes.market.kind` is `dealerAskThenExecute`), the order (`fok` or no `timeInForce`) answers `200` with a final order. TetraFi asks the desk for your exact size, then asks again on Execute and sends only within your `minReceive` or `maxPay`. It ends filled, or refused with nothing sent: `409 QUOTE_PRICE_MOVED` when the first answer is already beyond your bound, `409 VENUE_QUOTE_OUTSIDE_BOUNDS` when the second is, or `429 VENUE_FIRM_QUOTE_LIMITED` when the desk's firm-quote cap is spent.
+  </Accordion>
+</AccordionGroup>
+
+## Refusals
+
+<Accordion title="Market order refusals">
+
+Nothing was sent in any of these.
+
+| Status and code | Why, and what to do |
+| --- | --- |
+| `400 PROTECTION_REQUIRED` | No bound, two bounds, or the wrong side's bound. `details.field` names what to send. |
+| `400 QUOTE_KIND_MISMATCH` | A firm `q_…` id sent with `kind: "market"`. Send `kind: "quote"` with `quoteId`. |
+| `403 STEP_UP_REQUIRED` | A signed-in member who turned on the extra check for orders proves it again (`X-Step-Up-Proof`). API keys never step up. |
+| `403 WORKSPACE_SLIPPAGE_LIMIT_EXCEEDED` | The bound is beyond your workspace's maximum slippage ([Your bound](#your-bound)). |
+| `409 VENUE_QUOTE_OUTSIDE_BOUNDS` | The venue's price is already beyond your bound. Act on `details.remediation`. |
+| `422 HIGH_SLIPPAGE_ACK_REQUIRED` | The bound is more than 10% from the estimate ([Your bound](#your-bound)). |
+| `422 TIME_IN_FORCE_UNSUPPORTED` | The venue does not take that `timeInForce`. `details.anyOf` lists what it takes. |
+
+Refusals every order can meet, such as an expired or already ordered quote: [Place an order](/trade/orders#refusals).
+
+</Accordion>
+
+<Card title="Run the full script" icon="terminal" href="https://github.com/TetraFi/docs/blob/main/samples/http/market-order.sh">
+  Requests market quotes; with `TETRAFI_PLACE_ORDER=1`, orders the best and follows it.
+</Card>
+
+</View>
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Orders within limits" icon="hourglass-half" href="/trade/orders-within-limits">
+    Keep asking until a price meets your limit.
+  </Card>
+  <Card title="Order status" icon="list-check" href="/trade/order-status">
+    Follow an order to its end and read why it did not fill.
+  </Card>
+</CardGroup>

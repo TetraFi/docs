@@ -17,6 +17,7 @@ const NAMES = {
   'GET /api/v1/pairs': 'List pairs',
   'GET /api/v1/prices': 'Get prices',
   'GET /api/v1/prices/stream': 'Stream prices',
+  'GET /api/v1/prices/corridors': 'Get corridor estimates',
 
   'POST /api/v1/quotes': 'Request quotes',
   'GET /api/v1/quotes/requests/{quoteRequestId}': 'Get quote request',
@@ -26,6 +27,8 @@ const NAMES = {
   'GET /api/v1/orders/by-quote/{quoteId}': 'Get order by quote',
   'GET /api/v1/orders/{orderId}': 'Get order',
   'POST /api/v1/orders/{orderId}/cancel': 'Cancel order',
+  'POST /api/v1/orders/{orderId}/adjust': 'Adjust order',
+  'POST /api/v1/orders:cancel': 'Cancel working orders',
   'POST /api/v1/orders/{orderId}/steps/{stepId}': 'Send order step',
 
   'GET /api/v1/workspaces/{workspaceId}/trades': 'List trades',
@@ -75,7 +78,7 @@ const NAMES = {
 };
 
 // Letters only, 2 to 4 words: safe in YAML frontmatter, Markdown tables and Postman.
-const FORM = /^(List|Get|Create|Update|Delete|Place|Cancel|Request|Stream|Send|Retry|Resume|Rotate|Batch) [A-Za-z]+( [A-Za-z]+){0,2}$/;
+const FORM = /^(List|Get|Create|Update|Delete|Place|Cancel|Adjust|Request|Stream|Send|Retry|Resume|Rotate|Batch) [A-Za-z]+( [A-Za-z]+){0,2}$/;
 
 // Generator tests point TETRAFI_ENDPOINT_NAMES at a JSON map that names their fixture spec.
 function names() {

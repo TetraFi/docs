@@ -37,13 +37,13 @@ function signRequest(signingSecret, method, path, body = '',
 
 // The test vectors on the Authentication page. The secret is an example, never a real one.
 const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
-const body = '{"quoteId":"q_example","minReceive":"9.95"}';
+const body = '{"kind":"market","marketQuoteId":"mq_example","minReceive":"9.95"}';
 const write = signRequest(secret, 'POST', '/api/v1/orders', body, 1795000000, 'Ex4mpleNonce_0123456789');
 const read = signRequest(secret, 'GET', '/api/v1/orders?limit=5', '', 1795000000);
 const changed = signRequest(secret, 'POST', '/api/v1/orders', body.replace('9.95', '9.96'), 1795000000, 'Ex4mpleNonce_0123456789');
 
 const fail = (error) => { console.error(JSON.stringify({ error })); process.exit(1); };
-if (write['X-Signature'] !== '1d39eb3481420b8969e52a21aafb0bd446678ae0db576e92d3662f99ca4792f8') fail('WRITE_VECTOR_MISMATCH');
+if (write['X-Signature'] !== '1cdffbc1b6c2bb054485fab5f355879fa8beeeb4c6d24cb4f971ce30e12d50ae') fail('WRITE_VECTOR_MISMATCH');
 if (read['X-Signature'] !== '29c51b5c2e63a4c97526add948df624234cc531952995ebb761bd1c50be47e54' || 'X-Nonce' in read) fail('READ_VECTOR_MISMATCH');
 if (changed['X-Signature'] === write['X-Signature']) fail('CHANGED_BODY_SAME_SIGNATURE');
 console.log(JSON.stringify({ write: 'matches', read: 'matches', changedBody: 'differs' }));

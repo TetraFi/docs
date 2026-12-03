@@ -7,33 +7,33 @@ keywords: ["error codes", "4xx", "5xx", "Retry-After", "refusal", "error handlin
 import ErrorsParse from '/snippets/samples/errors-parse.mdx';
 import ErrorsWrongWorkspace from '/snippets/samples/errors-wrong-workspace.mdx';
 
-When TetraFi refuses something, it says why and what to do next.
+Each refusal says why, and whether to fix, retry or recover.
 
 <View title="In the app" icon="browser">
 
-The app shows each refusal in plain words, with what to do next. The common ones, and what to do about each, are in the quickstart's [If something goes wrong](/quickstart#if-something-goes-wrong) table.
+The app shows each refusal in plain words, with what to do next. Common ones: [If something goes wrong](/quickstart#if-something-goes-wrong).
 
 </View>
 
 <View title="With the API" icon="code">
 
-Every refusal, `413` and `415` included, is one JSON shape: match on `error`, and use the status class only for a code you do not know.
+Every refusal, `413` and `415` included, is one JSON shape.
 
 ## Decide what to do
 
 | Answer | What to do |
 | --- | --- |
-| An order fails or times out | It may be placed: [recover it by its quote](/trade/orders#retries-and-recovery); never resend with a new key. |
-| An order refusal | Read `details.placementEffect`: `noOrder` means this request placed nothing; if an earlier attempt with the same Idempotency-Key or quote may have been sent, recover it first. `uncertain`, absent or a value you do not know means an order may exist, so recover it by its quote before sending another; never resend it with a new Idempotency-Key. Never decide from the status: a `4xx` can follow a send. |
-| `409` conflict | Change the state first. Retry only where the code says, such as `ORDER_IN_PROGRESS`. |
-| `429` | Wait `Retry-After` ([Rate limits](/reference/rate-limits)), unless the code says otherwise. |
-| `503` | Retry after `Retry-After`, else after a second or two with backoff, signing again. |
-| `408`, `500`, `502`, `504` or a timeout | Outcome unknown: read a write back first. Retry with backoff when `retryable` is `true`. |
+| An order times out | It may be placed: [recover it by its quote](/trade/orders#retries-and-recovery); never resend with a new key. |
+| An order refusal | Read `details.placementEffect`, not the status (a `4xx` can follow a send). `noOrder`: nothing placed by this request; recover an earlier attempt first. `uncertain`, absent or unknown: an order may exist; recover it by its quote, never resend with a new Idempotency-Key. |
+| `409` | Change the state first; retry only where the code says (`ORDER_IN_PROGRESS`). |
+| `429` | Wait `Retry-After` unless the code says otherwise ([limits](/reference/rate-limits)). |
+| `503` | Retry after `Retry-After` (else a second or two, with backoff), signing again. |
+| `408`, `500`, `502`, `504`, timeout | Outcome unknown: read a write back first; retry with backoff when `retryable` is `true`. |
 | Any other `4xx` | Do not retry: fix the request, or act on [`next`](#what-next-tells-you). |
 
 ## Read a refusal
 
-Every refusal carries `error`, `message`, `retryable`, `requestId`, `timestamp`, `docUrl` and, when there is one, `next`. Look up codes in the [error-code reference](/reference/error-codes).
+Every refusal carries `error`, `message`, `retryable`, `requestId`, `timestamp`, `docUrl` and, when there is one, `next`. **Match on `error`**; look it up in the [error-code reference](/reference/error-codes).
 
 <AccordionGroup>
   <Accordion title="Every field">
@@ -125,24 +125,18 @@ use values from GET /api/v1/assets: {"value":"NOT_AN_ASSET","remedy":"Use an ass
 
 `next.kind` names the way forward. On a `kind` you do not recognise, show `message` and stop.
 
-<AccordionGroup>
-  <Accordion title="Every next.kind">
-
 | `next.kind` | What to do |
 | --- | --- |
-| `requote` | Requote it (below). `next.needs` lists what the new quote needs, such as a wallet; empty means requote as it is ([Requotes and expiry](/search/firmness-and-lifetime#requote-a-quote)). |
-| `fund` | The paying account holds too little. Fund it, then get a new price. |
+| `requote` | [Requote it](/search/firmness-and-lifetime#requote-a-quote) (below). `next.needs` lists what the new quote needs, such as a wallet. |
+| `fund` | Fund the paying account, then get a new price. |
 | `order` | Order the quote as it is. |
-| `preflight` | Advanced, not open yet. Order a Basic quote. |
+| `preflight` | Advanced, not open yet: order a Basic quote. |
 
 To requote, send [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with `{"kind":"requote","requote":"<quote id>"}`.
 
-  </Accordion>
-</AccordionGroup>
-
 ## Codes you do not know
 
-Codes can be added at any time: handle an unknown one by its status class ([above](#decide-what-to-do), [compatibility policy](/compatibility#what-your-client-should-do)), show `message` and log `requestId`.
+Codes can be added at any time. Handle an unknown one by its status class ([compatibility](/compatibility#what-your-client-should-do)), show `message`, log `requestId`.
 
 ## Refusals on any request
 
@@ -165,6 +159,7 @@ Codes can be added at any time: handle an unknown one by its status class ([abov
 | 429 `RATE_LIMITED` | A limit is used up, or TetraFi is briefly at capacity. Wait `Retry-After` seconds; `details.retryAfter` is an ISO 8601 duration that can carry a fraction, such as `PT1.5S`. Sending sooner is refused again. |
 | 503 `API_KEY_UNAVAILABLE`, `AUTHORIZATION_UNAVAILABLE`, `KEY_AUTHORITY_UNAVAILABLE`, `VENUE_TRADE_KEY_UNAVAILABLE` | The key or workspace could not be checked. Sign again with a new timestamp and nonce, then retry. |
 | 400 `VENUE_CLIENT_ERROR` | The venue refused the order request. `details.reason` is our [source reason](/reference/error-codes) for it (`venueRefusedUnlisted` when it has none) and `details.venueCode` the venue's own code. Request a new quote, or choose another venue. |
+| 503 `SERVICE_BUSY` | The server shed this request for capacity before doing anything; nothing changed. `details.reason` is `busy`, `deadline` or `memory` (the server is under memory pressure), an open set. Retry the same request after `Retry-After`. |
 | 408 `REQUEST_TIMEOUT`, 500 `INTERNAL_ERROR`, 503 `SERVICE_UNAVAILABLE` | It may not have completed; `details.reason` names the part that failed, such as `storageUnavailable`. A read: retry with backoff. A write: read the resource back first (an order: [by its quote](/trade/orders#recover-an-order-by-its-quote)). Quote `requestId` if it persists. |
 | 409 `IDEMPOTENT_SECRET_ALREADY_SHOWN` | A retry with the same `Idempotency-Key` of a call that created a secret: the resource exists (`details.resourceId`), and its secret was shown once and is not stored. Use the secret from the first answer, or rotate or reissue that resource. |
 | 500 `IDEMPOTENT_ANSWER_UNAVAILABLE` | The request ran, but its answer could not be read. Read the resource before you retry; never send it again with a new `Idempotency-Key`. |
@@ -180,14 +175,23 @@ Codes can be added at any time: handle an unknown one by its status class ([abov
 
 ## Refusals by task
 
-Each guide lists its own: [quotes](/search/how-it-works#refusals), [prices](/search/prices#refusals), [requotes](/search/firmness-and-lifetime#refusals), [orders](/trade/orders#refusals) ([same key, different body](/trade/orders#conflict-same-key-different-body)), [sources](/trade/wallets-and-accounts#when-a-source-is-refused), [balances and fees](/trade/balances#refusals), [settlement](/trade/settlement-and-credit#refusals), [webhooks](/trade/webhooks#refusals).
+Each guide lists its own refusals: [quotes](/search/how-it-works#refusals), [prices](/search/prices#refusals), [requotes](/search/firmness-and-lifetime#refusals), [orders](/trade/orders#refusals), [market orders](/trade/market-orders#refusals), [subscriptions](/trade/quote-subscriptions#refusals), [sources](/trade/wallets-and-accounts#when-a-source-is-refused), [balances and fees](/trade/balances#refusals), [settlement](/trade/settlement-and-credit#refusals), [webhooks](/trade/webhooks#refusals).
 
-A venue left out of a successful quote request is not a refusal: [its `sources` line](/search/how-it-works#sources-why-a-venue-did-or-did-not-quote) says why ([source reasons](/reference/error-codes#source-reasons)).
+A venue missing from a quote answer is not a refusal: [its `sources` line](/search/how-it-works#sources-why-a-venue-did-or-did-not-quote) says why.
 
 <Accordion title="Example script">
   The [full script](https://github.com/TetraFi/docs/blob/main/samples/http/errors.sh) provokes three refusals and places no order.
 </Accordion>
 
-Next: [error codes](/reference/error-codes).
-
 </View>
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Error codes" icon="list" href="/reference/error-codes">
+    Every code and its `details`.
+  </Card>
+  <Card title="Retries and recovery" icon="rotate" href="/trade/orders#retries-and-recovery">
+    Retry orders safely.
+  </Card>
+</CardGroup>

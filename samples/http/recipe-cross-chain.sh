@@ -12,7 +12,7 @@
 #   TETRAFI_FROM_CHAIN      CAIP-2 chain you sell on (default: the first cross-chain route GET /pairs lists)
 #   TETRAFI_TO_CHAIN        CAIP-2 chain you buy on (default: that route's buy network)
 #   TETRAFI_AMOUNT          the amount you sell (default 10: bridges have a minimum, a few USDC on test networks)
-#   TETRAFI_SLIPPAGE_BPS    how far below an indicative quote you accept, in basis points (default 50)
+#   TETRAFI_SLIPPAGE_BPS    how far below a market quote's estimate you accept, in basis points (default 50)
 #   TETRAFI_PLACE_ORDER=1   places the order (yes also works); without it the script stops before ordering
 #
 # Progress goes to stderr; the last line printed is one JSON summary. A search with no quote you
@@ -117,57 +117,44 @@ quotes=$(quote "$request")
 
 # Every venue asked, with its outcome. apiKeyOrganisationWalletScopeRequired or onchainWalletNotUsable
 # means the key has no organisation wallet granted to it that the venue can use.
-jq -c '.sources[] | select(.status != "filteredOut") | {venue: .venue.id, status, reason}' <<<"$quotes" >&2
+jq -c '.sources[] | select(.status != "filteredOut") | {venue: .venue.id, offer, status, reason}' <<<"$quotes" >&2
 
-# next "order" with signing.mode "tetrafi": TetraFi executes the move from an organisation wallet, so
-# the key can order it. signing.mode "you" is a wallet you sign for (recipe-own-wallet.sh).
-# next "preflight": Advanced, not open yet.
-jq -c '.quotes[] | {quoteId: .id, venue: .legs[0].venue.id, next: .next.kind,
-  sell: "\(.sell.amount) on \(.sell.network)", buy: "\(.buy.amount) on \(.buy.network)",
-  eta, tradingSource: (.tradingSource | {kind, financialAccountId, network}), fundingModel}' <<<"$quotes" >&2
-quote=$(jq -c 'first(.quotes[] | select(.next.kind == "order" and .signing.mode != "you")) // empty' <<<"$quotes")
+# A bridge's move is a market quote (marketQuotes, marketQuoteId): an estimate with risk "bridge"
+# and minReceive, the least it delivers. next "order" with signing.mode "tetrafi": TetraFi executes
+# the move from an organisation wallet, so the key can order it. signing.mode "you" is a wallet you
+# sign for (recipe-own-wallet.sh). next "preflight": Advanced, not open yet.
+jq -c '(.quotes + .marketQuotes)[] | {quoteId, marketQuoteId, venue: .legs[0].venue.id, next: .next.kind,
+  sell: "\(.sell.amount) on \(.sell.network)", buy: "\(.buy.amount) on \(.buy.network)", minReceive,
+  settles, tradingSource: (.tradingSource | {kind, financialAccountId, network}), fundingModel}' <<<"$quotes" >&2
+quote=$(jq -c 'first((.quotes + .marketQuotes)[] | select(.next.kind == "order" and .signing.mode != "you")) // empty' <<<"$quotes")
 # endregion
 
 if [[ -z $quote ]]; then
   jq -c --arg f "$from_chain" --arg t "$to_chain" '{from: $f, to: $t, orderable: false,
-    ownWallet: [.quotes[] | select(.next.kind != "order") | {venue: .legs[0].venue.id, next: .next.kind}],
+    ownWallet: [(.quotes + .marketQuotes)[] | select(.next.kind != "order") | {venue: .legs[0].venue.id, next: .next.kind}],
     reasons: [.sources[] | select(.status == "unavailable") | {venue: .venue.id, reason}]}' <<<"$quotes"
   exit 0
 fi
-quote_id=$(jq -r '.id' <<<"$quote")
+quote_id=$(jq -r '.quoteId // .marketQuoteId' <<<"$quote")
 
 if [[ ${TETRAFI_PLACE_ORDER:-} != 1 && ${TETRAFI_PLACE_ORDER:-} != yes ]]; then
-  jq -c --arg f "$from_chain" --arg t "$to_chain" \
-    '{from: $f, to: $t, orderable: true, quoteId: .id, venue: .legs[0].venue.id, ordered: false}' <<<"$quote"
+  jq -c --arg f "$from_chain" --arg t "$to_chain" --arg q "$quote_id" \
+    '{from: $f, to: $t, orderable: true, quoteId: $q, venue: .legs[0].venue.id, ordered: false}' <<<"$quote"
   exit 0
 fi
 
 # region recipe-cross-chain-order
-# When the quote's minReceiveRequired is true, it executes within your limit: send minReceive, the
-# least you accept, here the quoted amount less TETRAFI_SLIPPAGE_BPS (default 50), rounded down to the
-# asset's decimals.
-# The decimals come from the asset catalogue, narrowed to the receive chain.
-network=$(jq -rn --arg c "$to_chain" '$c | @uri') items='[]' cursor=""
-while :; do # follow nextCursor to the last page
-  query="limit=200&network=$network${cursor:+&cursor=$cursor}"
-  page=$(tetrafi GET "/api/v1/assets?$query")
-  items=$(jq -c --argjson seen "$items" '$seen + .items' <<<"$page")
-  cursor=$(jq -r '.nextCursor // empty | @uri' <<<"$page")
-  [[ -n $cursor ]] || break
-done
-decimals=$(jq -r --arg a "$asset" --arg c "$to_chain" '[.[] | select(.asset == $a) | .variants[]
-  | select(.kind == "native") | .deployments[] | select(.network == $c) | .decimals][0]' <<<"$items")
-order_body=$(jq -c --argjson bps "${TETRAFI_SLIPPAGE_BPS:-50}" --argjson d "$decimals" '{kind: "quote", quoteId: .id}
-  + (if .minReceiveRequired == true then {minReceive: ((.buy.amount | tonumber) * (10000 - $bps) / 10000
-      | . * pow(10; $d) | floor | . / pow(10; $d) | tostring)} else {} end)' <<<"$quote")
+# A market quote needs exactly one protection: here slippageBps, TETRAFI_SLIPPAGE_BPS (default 50)
+# below its estimate; the server rounds the bound to the asset's decimals, never looser. A firm
+# quote is ordered as it stands.
+order_body=$(jq -c --argjson bps "${TETRAFI_SLIPPAGE_BPS:-50}" 'if .quoteId then {kind: "quote", quoteId}
+  else {kind: "market", marketQuoteId, slippageBps: $bps} end' <<<"$quote")
 # One Idempotency-Key per order, stored before you send it: a retry with the same key and body
 # returns the first answer instead of moving the funds twice.
 idempotency_key=$(openssl rand -hex 16)
 placed=$(tetrafi POST /api/v1/orders "$order_body" "Idempotency-Key: $idempotency_key")
-# Common progress fields work for every kind; inspect operation only for a known basicTrade.
-jq -c '{kind, orderId, quoteId, status, terminal, statusUrl}
-  + if .kind == "basicTrade" then {operation: (.operation | {connectionId, operationId})}
-    else {} end' <<<"$placed" >&2
+# One order shape for every kind (quote, market) and mode (basic, advanced).
+jq -c '{kind, mode, orderId, quoteId, marketQuoteId, status, terminal, statusUrl}' <<<"$placed" >&2
 # endregion
 
 # region recipe-cross-chain-status
@@ -177,7 +164,7 @@ jq -c '{kind, orderId, quoteId, status, terminal, statusUrl}
 status_url=$(jq -r '.statusUrl' <<<"$placed")
 for _ in $(seq 1 60); do
   state=$(tetrafi GET "$status_url")
-  jq -c '{kind, status, terminal, next}' <<<"$state" >&2
+  jq -c '{kind, mode, status, terminal, filledQuantity, next}' <<<"$state" >&2
   if jq -e '.terminal == true' <<<"$state" >/dev/null; then break; fi
   wait=$(jq -r '.next | select(.kind == "wait") | .retryAfter | capture("^PT(?<s>[0-9]+)S$").s' <<<"$state" 2>/dev/null || true)
   sleep "${wait:-10}"
@@ -187,8 +174,8 @@ done
 # region recipe-cross-chain-arrival
 # Read the documented amounts and bounds, not transaction details outside the public contract.
 # A missing amount is unknown, never zero. Confirm arrival in the destination wallet's app balance.
-# A move TetraFi executes for you keeps its detail under operation.
-if [[ $(jq -r '.kind' <<<"$state") == basicTrade ]]; then
+# A move TetraFi executes for you (mode basic) keeps its detail under operation.
+if [[ $(jq -r '.mode' <<<"$state") == basic ]]; then
   jq -c '.operation | {executionStatus, legsSettlementStatus, bounds: (.bounds | {sell, buy}),
     dispatch: (.dispatch | if . == null then null else {inputSpent, outputReceived, venueOrderId} end)}' <<<"$state" >&2
 fi
@@ -196,5 +183,5 @@ fi
 
 jq -c --arg f "$from_chain" --arg t "$to_chain" --arg q "$quote_id" --arg k "$idempotency_key" \
   --argjson state "$state" --argjson p "$placed" \
-  '{from: $f, to: $t, quoteId: $q, kind: $p.kind, id: $p.orderId,
+  '{from: $f, to: $t, quoteId: $q, kind: $p.kind, mode: $p.mode, id: $p.orderId,
     status: $state.status, terminal: $state.terminal, idempotencyKey: $k}' <<<'{}'

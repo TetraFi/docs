@@ -87,16 +87,18 @@ path="/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/balances?accountId=$account"
 balances=$(tetrafi GET "$path&limit=20")
 jq -c '{rows: [.items[:5][] | {asset, amount, available, locked, valueUsd,
   observedAt, source, freshness}], unreachable}' <<<"$balances" >&2
-# Cache-Control: no-cache reads the venue now, for one venue account only. A
-# venue that refuses the read is a named error; the recorded rows still stand.
-if fresh=$(tetrafi GET "$path&limit=20" "" "Cache-Control: no-cache" 2>/dev/null)
-then
-  jq -c '{rows: (.items | length), observedAt: .items[0].observedAt,
-    expiresAt: .items[0].expiresAt, unreachable}' <<<"$fresh" >&2
-else
-  jq -c '{refused: .error, message}' <<<"$fresh" >&2
-  fresh=$balances
+# read=live reads the venue now, for one venue account, and only for a signed-in
+# member's withdrawal: an API key is refused by name before any venue read. A key
+# reads the recorded rows and accounts[].freshness, which says how old they are.
+# Cache-Control changes nothing on this read.
+if fresh=$(tetrafi GET "$path&limit=20&read=live" 2>/dev/null); then
+  fail LIVE_READ_WITH_KEY
 fi
+[[ $(jq -r '.error // empty' <<<"$fresh") == VENUE_PAYMENT_ACTION_MEMBER_SESSION_REQUIRED ]] \
+  || fail LIVE_READ_KEY_REFUSAL
+jq -c '{accounts: [.accounts[] | {accountId, asOf: .freshness.asOf,
+  refreshing: .freshness.refreshing}]}' <<<"$balances" >&2
+fresh=$balances
 # endregion
 
 # region venue-deposit-history
@@ -125,14 +127,6 @@ if foreign=$(tetrafi GET "/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/accounts?kind
   fail FOREIGN_CURSOR_READ
 fi
 [[ $(jq -r '.error // empty' <<<"$foreign") == CURSOR_INVALID ]] || fail FOREIGN_CURSOR_REFUSAL
-# no-cache without one venue account of this workspace is refused, naming
-# Cache-Control, never answered from what is recorded.
-if unknown=$(tetrafi GET "/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/balances" "" \
-  "Cache-Control: no-cache" 2>/dev/null); then
-  fail NO_CACHE_WITHOUT_ACCOUNT_READ
-fi
-[[ $(jq -r '.error + ":" + .details.field' <<<"$unknown") == INVALID_REQUEST:Cache-Control ]] \
-  || fail NO_CACHE_WITHOUT_ACCOUNT_REFUSAL
 
 jq -cn --argjson b "$fresh" --argjson h "$history" '{assets: ($b.items | length),
   unreachable: ($b.unreachable | length), noCacheWithoutAccount: "INVALID_REQUEST",

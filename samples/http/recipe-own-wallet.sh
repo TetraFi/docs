@@ -17,7 +17,8 @@
 #   TETRAFI_FROM_CHAIN      CAIP-2 chain you sell on (default eip155:8453, Base)
 #   TETRAFI_TO_CHAIN        CAIP-2 chain you receive on (default eip155:1, Ethereum)
 #   TETRAFI_AMOUNT          the amount you sell (default 10)
-#   TETRAFI_SLIPPAGE_BPS    how far below the quote you accept, in basis points (default 50)
+#   TETRAFI_SLIPPAGE_BPS    how far below the estimate you accept, in basis points (default: the
+#                           workspace's default slippage); step 1 is drafted at it
 #   TETRAFI_PLACE_ORDER=1   signs and places the order (yes also works); without it the script stops
 #                           after printing the first step
 #
@@ -76,23 +77,26 @@ to_chain=${TETRAFI_TO_CHAIN:-eip155:1}
 address=$(cast wallet address --private-key "$SIGNER_PRIVATE_KEY")
 
 # region recipe-own-wallet-quote
-# Name the wallet's address for the chain you sell on. Each on-chain quote is then firm for that
+# Name the wallet's address for the chain you sell on. Each on-chain quote is then drafted for that
 # address, and signing.mode "you" means you sign: signing.firstStep is the first thing to sign.
-# A move between chains asks only cross-chain venues; TETRAFI_VENUE keeps one.
+# A swap or bridge from your wallet is a market quote: its step signs its minReceive, taken at
+# slippageBps (absent: the workspace's default). A move between chains asks only cross-chain
+# venues; TETRAFI_VENUE keeps one.
 request=$(jq -nc --arg asset "$asset" --arg buy "$buy_asset" \
   --arg amount "$amount" --arg from "$from_chain" --arg to "$to_chain" \
-  --arg address "$address" --arg venue "${TETRAFI_VENUE:-}" '{
+  --arg address "$address" --arg venue "${TETRAFI_VENUE:-}" --arg bps "${TETRAFI_SLIPPAGE_BPS:-}" '{
   kind: "pair",
   sell: {asset: $asset, network: $from},
   buy: {asset: $buy, network: $to},
   sellAmount: $amount,
   source: {tradingWallets: {($from): {wallet: $address}}}
-} + {filters: ((if $from != $to then {locations: ["crossChain"]} else {} end)
+} + (if $bps != "" then {slippageBps: ($bps | tonumber)} else {} end)
+  + {filters: ((if $from != $to then {locations: ["crossChain"]} else {} end)
   + (if $venue != "" then {venues: {include: [$venue]}} else {} end))}
   | if .filters == {} then del(.filters) else . end')
 quotes=$(tetrafi POST /api/v1/quotes "$request")
-jq -c '.sources[] | select(.status != "filteredOut") | {venue: .venue.id, status, reason}' <<<"$quotes" >&2
-quote=$(jq -c 'first(.quotes[] | select(.next.kind == "order" and .signing.mode == "you"
+jq -c '.sources[] | select(.status != "filteredOut") | {venue: .venue.id, offer, status, reason}' <<<"$quotes" >&2
+quote=$(jq -c 'first((.quotes + .marketQuotes)[] | select(.next.kind == "order" and .signing.mode == "you"
   and .signing.firstStep != null)) // empty' <<<"$quotes")
 # endregion
 
@@ -101,13 +105,13 @@ if [[ -z $quote ]]; then
     reasons: [.sources[] | select(.status == "unavailable") | {venue: .venue.id, reason}]}' <<<"$quotes"
   exit 0
 fi
-quote_id=$(jq -r '.id' <<<"$quote")
+quote_id=$(jq -r '.quoteId // .marketQuoteId' <<<"$quote")
 first_step=$(jq -c '.signing.firstStep' <<<"$quote")
-jq -c '{quoteId: .id, venue: .legs[0].venue.id, buy: .buy.amount,
+jq -c '{quoteId, marketQuoteId, venue: .legs[0].venue.id, buy: .buy.amount, minReceive,
   firstStep: (.signing.firstStep | {purpose, type, network, signBy})}' <<<"$quote" >&2
 
 if [[ ${TETRAFI_PLACE_ORDER:-} != 1 && ${TETRAFI_PLACE_ORDER:-} != yes ]]; then
-  jq -c '{quoteId: .id, orderable: true, ordered: false, firstStep: .signing.firstStep}' <<<"$quote"
+  jq -c --arg q "$quote_id" '{quoteId: $q, orderable: true, ordered: false, firstStep: .signing.firstStep}' <<<"$quote"
   exit 0
 fi
 
@@ -139,14 +143,13 @@ sign_step() {
 # endregion
 
 # region recipe-own-wallet-order
-# Order with step 1 signed. minReceive is the least you accept: the quote less TETRAFI_SLIPPAGE_BPS,
-# at 6 decimals. If it is stricter than the signed step allows, or the chain moved since the quote,
-# nothing is relayed and the order asks for a fresh step 1 in next.
+# Order with step 1 signed. A market quote's order carries the minReceive its signed step carries,
+# exactly: a different bound is refused with PROTECTION_CHANGED (ask a new quote at the slippage you
+# want). If the chain moved since the quote, nothing is relayed and the order asks for a fresh step 1.
 raw=$(sign_step "$first_step")
-order_body=$(jq -c --argjson bps "${TETRAFI_SLIPPAGE_BPS:-50}" --arg raw "$raw" '{kind: "quote", quoteId: .id,
-  firstStep: {stepId: .signing.firstStep.stepId, kind: "signedTransaction", raw: $raw}}
-  + (if .minReceiveRequired == true then {minReceive: ((.buy.amount | tonumber) * (10000 - $bps) / 10000
-      | . * 1000000 | floor | . / 1000000 | tostring)} else {} end)' <<<"$quote")
+order_body=$(jq -c --arg raw "$raw" '(if .quoteId then {kind: "quote", quoteId}
+  else {kind: "market", marketQuoteId, minReceive: .minReceive.amount} end)
+  + {firstStep: {stepId: .signing.firstStep.stepId, kind: "signedTransaction", raw: $raw}}' <<<"$quote")
 # One Idempotency-Key per order, saved with the exact body before you send it (0600, never
 # overwritten): a retry with both returns the first answer and never relays twice. If the answer is
 # lost, keep the file and read GET /api/v1/orders/by-quote/<quoteId>; never rerun the script.

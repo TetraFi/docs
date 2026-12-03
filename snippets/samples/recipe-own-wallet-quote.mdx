@@ -3,23 +3,26 @@
 <CodeGroup>
 
 ```bash cURL
-# Name the wallet's address for the chain you sell on. Each on-chain quote is then firm for that
+# Name the wallet's address for the chain you sell on. Each on-chain quote is then drafted for that
 # address, and signing.mode "you" means you sign: signing.firstStep is the first thing to sign.
-# A move between chains asks only cross-chain venues; TETRAFI_VENUE keeps one.
+# A swap or bridge from your wallet is a market quote: its step signs its minReceive, taken at
+# slippageBps (absent: the workspace's default). A move between chains asks only cross-chain
+# venues; TETRAFI_VENUE keeps one.
 request=$(jq -nc --arg asset "$asset" --arg buy "$buy_asset" \
   --arg amount "$amount" --arg from "$from_chain" --arg to "$to_chain" \
-  --arg address "$address" --arg venue "${TETRAFI_VENUE:-}" '{
+  --arg address "$address" --arg venue "${TETRAFI_VENUE:-}" --arg bps "${TETRAFI_SLIPPAGE_BPS:-}" '{
   kind: "pair",
   sell: {asset: $asset, network: $from},
   buy: {asset: $buy, network: $to},
   sellAmount: $amount,
   source: {tradingWallets: {($from): {wallet: $address}}}
-} + {filters: ((if $from != $to then {locations: ["crossChain"]} else {} end)
+} + (if $bps != "" then {slippageBps: ($bps | tonumber)} else {} end)
+  + {filters: ((if $from != $to then {locations: ["crossChain"]} else {} end)
   + (if $venue != "" then {venues: {include: [$venue]}} else {} end))}
   | if .filters == {} then del(.filters) else . end')
 quotes=$(tetrafi POST /api/v1/quotes "$request")
-jq -c '.sources[] | select(.status != "filteredOut") | {venue: .venue.id, status, reason}' <<<"$quotes" >&2
-quote=$(jq -c 'first(.quotes[] | select(.next.kind == "order" and .signing.mode == "you"
+jq -c '.sources[] | select(.status != "filteredOut") | {venue: .venue.id, offer, status, reason}' <<<"$quotes" >&2
+quote=$(jq -c 'first((.quotes + .marketQuotes)[] | select(.next.kind == "order" and .signing.mode == "you"
   and .signing.firstStep != null)) // empty' <<<"$quotes")
 ```
 

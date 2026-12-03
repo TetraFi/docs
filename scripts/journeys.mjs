@@ -11,7 +11,7 @@ const ACCOUNT = `${W}/venue-accounts/{venueAccountId}`;
 
 const JOURNEYS = [
   { id: 'trade', title: 'Trade', guide: '/trade/how-a-trade-runs', steps: [
-    { label: 'Assets and prices', ops: ['GET /api/v1/assets', 'GET /api/v1/pairs', 'GET /api/v1/prices', 'GET /api/v1/prices/stream'] },
+    { label: 'Assets and prices', ops: ['GET /api/v1/assets', 'GET /api/v1/pairs', 'GET /api/v1/prices', 'GET /api/v1/prices/stream', 'GET /api/v1/prices/corridors'] },
     { label: 'Quote', ops: ['POST /api/v1/quotes', 'GET /api/v1/quotes/requests/{quoteRequestId}'] },
     { label: 'Order', ops: ['POST /api/v1/orders'] },
     { label: 'Status', ops: ['GET /api/v1/orders/{orderId}', 'GET /api/v1/orders/by-quote/{quoteId}', 'GET /api/v1/orders'] },
@@ -36,7 +36,7 @@ const JOURNEYS = [
 ];
 
 const STANDALONE = [
-  'GET /api/v1/me', 'POST /api/v1/oauth/token', 'POST /api/v1/orders/{orderId}/cancel', 'POST /api/v1/batch',
+  'GET /api/v1/me', 'POST /api/v1/oauth/token', 'POST /api/v1/orders/{orderId}/cancel', 'POST /api/v1/orders/{orderId}/adjust', 'POST /api/v1/orders:cancel', 'POST /api/v1/batch',
   `GET ${W}/trades/{tradeId}/settlement/obligations`, `GET ${W}/settlement/plan`,
   `GET ${W}/accounts/{accountId}`, `GET ${W}/movements`, `GET ${W}/movements/{movementId}`,
   `GET ${ACCOUNT}/settlement/obligations`, `GET ${ACCOUNT}/settlement/obligations/{obligationId}`,

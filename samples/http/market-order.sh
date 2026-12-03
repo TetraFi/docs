@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# Live prices order: read Live prices for one size, take a tradable row's priceId, and order it
-# directly with {kind: "stream", priceId, slippageBps}. No quote is requested first: the priceId
-# names the venue, the pair, the size you sell and the price you saw; you add only your limit.
+# Market order: ask for market quotes only, take the best one you can order now, and order it
+# with {kind: "market", marketQuoteId, slippageBps}. A market quote is an estimate: the order
+# fills at the venue's price when it runs, never below the bound your slippage sets.
 #
 # Needs bash, curl, jq and openssl. Reads:
 #   TETRAFI_BASE_URL        https://api.tetrafi.io in production
-#   TETRAFI_API_KEY         your API key, with Read quotes (prices_read) and Place orders (orders_write)
+#   TETRAFI_API_KEY         your API key, with Read quotes and Place orders
 #   TETRAFI_SIGNING_SECRET  the key's signing secret, when request signing is on (venue trading needs it)
 # Optional:
 #   TETRAFI_SELL, TETRAFI_BUY  the pair (default USD for AAVE)
 #   TETRAFI_SIZE               the amount you sell (default 5)
-#   TETRAFI_SLIPPAGE_BPS       your limit below the row's receive amount, in basis points (default 100)
+#   TETRAFI_VENUES             comma-separated venue ids to ask, instead of every venue
+#   TETRAFI_SLIPPAGE_BPS       how far below the estimate the order may fill, in basis points (default 100)
 #   TETRAFI_PLACE_ORDER=1      actually place the order (otherwise the script stops before ordering)
 #
 # The last line printed is one JSON summary. An API error prints its error body and exits 1.
@@ -67,43 +68,43 @@ if [[ ! $slippage_bps =~ ^[0-9]{1,4}$ ]]; then
   exit 1
 fi
 
-# region stream-order-price
-# A row is tradable when its venue streams executable prices to you.
-# Each of its sizes then has a priceId, good for validFor seconds.
-prices=$(tetrafi GET "/api/v1/prices?sell=$sell&buy=$buy&sizes=$size")
-pick='[.sizes[] | select(.priceId != null)
-  | select((.sell | tonumber) == ($size | tonumber))][0]'
-row=$(jq -c --arg size "$size" "[.rows[] | select(.tradable == true)
-  | select($pick != null)][0] // empty" <<<"$prices")
-if [[ -z $row ]]; then
-  # notTradableReason says why not: quoteOnly, sizeNotStreamed, ...
-  jq -c '{error: "NO_TRADABLE_ROW",
-    rows: [.rows[] | {venue: .venue.id, notTradableReason}]}' \
-    <<<"$prices" >&2
+# region market-order-quote
+# Market quotes only, their bound taken at your slippage: minReceive is the least the order
+# may deliver. risk says what can move the fill away from the estimate.
+request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$size" \
+  --argjson bps "$slippage_bps" --arg venues "${TETRAFI_VENUES:-}" '{
+    kind: "pair", sell: {asset: $sell}, buy: {asset: $buy}, sellAmount: $amount,
+    types: ["market"], slippageBps: $bps
+  } + (if $venues == "" then {} else {filters: {venues: {include: ($venues | split(","))}}} end)')
+quotes=$(tetrafi POST /api/v1/quotes "$request")
+market=$(jq -c 'first(.marketQuotes[] | select(.next.kind == "order")) // empty' <<<"$quotes")
+if [[ -z $market ]]; then
+  # sources says why each venue gave none.
+  jq -c '{error: "NO_ORDERABLE_MARKET_QUOTE",
+    sources: [.sources[] | {venue: .venue.id, offer, status, reason}]}' <<<"$quotes" >&2
   exit 1
 fi
-point=$(jq -c --arg size "$size" "$pick" <<<"$row")
-jq -c --argjson p "$point" \
-  '{venue: .venue.id, sell: $p.sell, buy: $p.buy, validFor}' <<<"$row" >&2
+jq -c '{marketQuoteId, venue: .legs[0].venue.id, sell: .sell.amount, estimate: .buy.amount,
+  minReceive, risk, orderableUntil}' <<<"$market" >&2
 # endregion
 
 if [[ ${TETRAFI_PLACE_ORDER:-} != 1 ]]; then
-  jq -nc --argjson row "$row" --argjson p "$point" \
-    '{ok: true, venue: $row.venue.id, sell: $p.sell, buy: $p.buy, validFor: $row.validFor, ordered: false}'
+  jq -nc --argjson q "$market" \
+    '{ok: true, marketQuoteId: $q.marketQuoteId, venue: $q.legs[0].venue.id, sell: $q.sell.amount,
+      estimate: $q.buy.amount, minReceive: $q.minReceive, ordered: false}'
   exit 0
 fi
 
-# region stream-order-place
-# Exactly one limit: slippageBps below the price's receive amount,
-# or minReceive. Order at once: the priceId lapses after validFor
-# seconds, and it orders only once.
-price_id=$(jq -r '.priceId' <<<"$point")
-order_body=$(jq -nc --arg id "$price_id" --argjson bps "$slippage_bps" \
-  '{kind: "stream", priceId: $id, slippageBps: $bps}')
+# region market-order-place
+# Exactly one protection: slippageBps against the estimate, or minReceive.
+# Fill or kill (the default): it fills whole within the bound or not at all.
+# Order before orderableUntil; a market quote orders only once.
+order_body=$(jq -nc --arg id "$(jq -r '.marketQuoteId' <<<"$market")" --argjson bps "$slippage_bps" \
+  '{kind: "market", marketQuoteId: $id, slippageBps: $bps, timeInForce: "fok"}')
 # Save the key with the exact body first: a retry after a timeout
 # resends both unchanged and gets the first answer, never a 2nd order.
 key=$(openssl rand -hex 16)
-record=${TETRAFI_ORDER_RECORD:-stream-order-$key.json}
+record=${TETRAFI_ORDER_RECORD:-market-order-$key.json}
 jq -nc --arg k "$key" --argjson b "$order_body" \
   '{idempotencyKey: $k, body: $b}' >"$record"
 placed=$(tetrafi POST /api/v1/orders "$order_body" "Idempotency-Key: $key")
@@ -115,9 +116,10 @@ for _ in $(seq 1 60); do
   sleep 2
   order=$(tetrafi GET "$status_url")
 done
-jq -c '{orderId, kind, status, terminal}' <<<"$order" >&2
+jq -c '{orderId, kind, mode, status, terminal, filledQuantity, averagePrice}' <<<"$order" >&2
 # endregion
 
-jq -nc --argjson row "$row" --argjson p "$point" --argjson o "$order" --arg k "$key" \
-  '{ok: true, venue: $row.venue.id, sell: $p.sell, buy: $p.buy, ordered: true,
+jq -nc --argjson q "$market" --argjson o "$order" --arg k "$key" \
+  '{ok: true, marketQuoteId: $q.marketQuoteId, venue: $q.legs[0].venue.id, sell: $q.sell.amount,
+    estimate: $q.buy.amount, ordered: true,
     orderId: $o.orderId, status: $o.status, terminal: $o.terminal, idempotencyKey: $k}'

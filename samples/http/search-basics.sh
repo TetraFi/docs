@@ -112,8 +112,8 @@ outcome() {
   entry=$(jq -c --arg name "$1" '{
     request: $name,
     quotes: (.quotes | length),
-    locations: ([.quotes[].location.kind] | unique),
-    commitments: ([.quotes[].quality] | unique),
+    marketQuotes: (.marketQuotes | length),
+    locations: ([(.quotes + .marketQuotes)[].location.kind] | unique),
     sources: (.sources | length),
     outcomes: (reduce .sources[] as $s ({}; .[$s.status] += 1))
   }' <<<"$2")
@@ -140,7 +140,8 @@ sell_chains=$(chains_of "$sell")
 shared_chains=$(jq -c --argjson r "$(chains_of "$buy")" 'map(select(. as $c | $r | index($c)))' <<<"$sell_chains")
 
 # region search-sell-exact
-# Sell exactly `amount` of the sell asset. Each quote states what you would buy.
+# Sell exactly `amount` of the sell asset. Each quote states what you would buy: a firm quote
+# holds it until expiresAt; a market quote estimates it, never delivering less than minReceive.
 request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" '{
   kind: "pair",
   sell: {asset: $sell},
@@ -148,9 +149,10 @@ request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" '{
   sellAmount: $amount
 }')
 sell_exact=$(quote_request "$request")
-jq -c '.quotes[] | {venue: .legs[0].venue.id, location: .location.kind,
-  quality, sell: .sell.amount, buy: .buy.amount, expiresAt}' \
-  <<<"$sell_exact" >&2
+jq -c '.quotes[] | {quoteId, venue: .legs[0].venue.id, location: .location.kind,
+  sell: .sell.amount, buy: .buy.amount, expiresAt}' <<<"$sell_exact" >&2
+jq -c '.marketQuotes[] | {marketQuoteId, venue: .legs[0].venue.id, location: .location.kind,
+  sell: .sell.amount, estimate: .buy.amount, minReceive, orderableUntil}' <<<"$sell_exact" >&2
 # endregion
 outcome sellExact "$sell_exact"
 
@@ -164,7 +166,7 @@ request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$buy_amount" 
   buyAmount: $amount
 }')
 buy_exact=$(quote_request "$request")
-jq -c '.quotes[] | {venue: .legs[0].venue.id, sell: .sell.amount, buy: .buy.amount}' <<<"$buy_exact" >&2
+jq -c '(.quotes + .marketQuotes)[] | {venue: .legs[0].venue.id, sell: .sell.amount, buy: .buy.amount, maxPay}' <<<"$buy_exact" >&2
 jq -c '[.sources[] | select(.status == "unsupported") | {venue: .venue.id, reason}]' <<<"$buy_exact" >&2
 # endregion
 outcome buyExact "$buy_exact"
@@ -172,7 +174,7 @@ outcome buyExact "$buy_exact"
 # region search-single-chain
 # Pin both sides to one chain and keep only quotes that execute on it.
 # The chain comes from discovery: one both assets are deployed on, preferring one a venue just quoted.
-chain=$(jq -r '[.quotes[] | select(.location.kind == "singleChain") | .sell.network][0] // empty' <<<"$sell_exact")
+chain=$(jq -r '[(.quotes + .marketQuotes)[] | select(.location.kind == "singleChain") | .sell.network][0] // empty' <<<"$sell_exact")
 if [[ -z $chain ]]; then chain=$(jq -r '.[0] // empty' <<<"$shared_chains"); fi
 if [[ -z $chain ]]; then
   jq -nc --arg p "$sell" --arg r "$buy" '{error: "NO_SHARED_CHAIN", sell: $p, buy: $r}' >&2
@@ -186,7 +188,7 @@ request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" --ar
   filters: {locations: ["singleChain"]}
 }')
 single_chain=$(quote_request "$request")
-jq -c '{chain: $c, quotes: [.quotes[] | {venue: .legs[0].venue.id, buy: .buy.amount}]}' \
+jq -c '{chain: $c, quotes: [(.quotes + .marketQuotes)[] | {venue: .legs[0].venue.id, buy: .buy.amount}]}' \
   --arg c "$chain" <<<"$single_chain" >&2
 # endregion
 outcome singleChain "$single_chain"
@@ -208,7 +210,7 @@ request=$(jq -nc --arg asset "$sell" --arg amount "$cross_amount" --arg from "$f
   filters: {locations: ["crossChain"]}
 }')
 cross_chain=$(quote_request "$request")
-jq -c '{from: $f, to: $t, quotes: [.quotes[] | {venue: .legs[0].venue.id, buy: .buy.amount, eta}]}' \
+jq -c '{from: $f, to: $t, quotes: [(.quotes + .marketQuotes)[] | {venue: .legs[0].venue.id, buy: .buy.amount, settles}]}' \
   --arg f "$from_chain" --arg t "$to_chain" <<<"$cross_chain" >&2
 # endregion
 outcome crossChain "$cross_chain"
@@ -224,7 +226,8 @@ request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" '{
   filters: {locations: ["offChain"]}
 }')
 off_chain=$(quote_request "$request")
-jq -c '[.quotes[] | {venue: .legs[0].venue.id, quality, buy: .buy.amount}]' <<<"$off_chain" >&2
+jq -c '[.quotes[] | {venue: .legs[0].venue.id, quoteId, buy: .buy.amount}]
+  + [.marketQuotes[] | {venue: .legs[0].venue.id, marketQuoteId, buy: .buy.amount}]' <<<"$off_chain" >&2
 jq -c '[.sources[] | select(.status == "filteredOut") | .venue.id]' <<<"$off_chain" >&2
 # endregion
 outcome offChain "$off_chain"
@@ -247,7 +250,7 @@ while IFS= read -r line; do
     "data: "*)
       data=${line#data: }
       case $event in
-        quote) quote_events=$((quote_events + 1)) ;;   # one PairQuote, best shown as it lands
+        quote|marketQuote) quote_events=$((quote_events + 1)) ;; # one firm or market quote, as it lands
         source) source_events=$((source_events + 1)) ;; # one venue's outcome
         complete) complete=$data ;;                     # the full quote set, as the JSON reply
         error) printf '%s\n' "$data" >&2; exit 1 ;;
@@ -268,15 +271,15 @@ results=$(jq -c --argjson q "$quote_events" --argjson s "$source_events" \
   '.[-1] += {quoteEvents: $q, sourceEvents: $s}' <<<"$results")
 
 # region search-prices
-# Prices for the pair from memory: no venue is asked, so it costs no quote request.
-# Each row is one venue, location and variant pair. Only a tradable row can be ordered (Live prices).
-path="/api/v1/prices?sell=$sell&buy=$buy&sellAmount=$amount"
+# The market's books from memory: no venue is asked, so it costs no quote request.
+# One source per venue account or public book, each with its bids and asks. A price is not an order: to trade, ask POST /quotes.
+path="/api/v1/prices?base=$sell&quote=$buy"
 prices=$(tetrafi GET "$path")
-jq -c '{referenceMid: .referenceMid.buyPerSell, rows: [.rows[] | {venue: .venue.id,
-  location: .location.kind, status, buy: .sizes[0].buy}]}' <<<"$prices" >&2
+jq -c '{referenceMid: .referenceMid.price, sources: [.sources[] | {source: .sourceId, kind, firmness, sizeMeaning,
+  status, bestBid: .bids[0].price, bestAsk: .asks[0].price}]}' <<<"$prices" >&2
 # endregion
-prices_summary=$(jq -c '{request: "prices", rows: (.rows | length),
-  referenceMid: (.referenceMid != null), statuses: (reduce .rows[] as $r ({}; .[$r.status] += 1))}' <<<"$prices")
+prices_summary=$(jq -c '{request: "prices", sources: (.sources | length),
+  referenceMid: (.referenceMid != null), statuses: (reduce .sources[] as $s ({}; .[$s.status] += 1))}' <<<"$prices")
 
 jq -nc --arg sell "$sell" --arg buy "$buy" --argjson assets "$(jq '.items | length' <<<"$assets")" \
   --argjson results "$results" --argjson prices "$prices_summary" \

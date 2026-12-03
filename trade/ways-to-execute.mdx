@@ -1,0 +1,136 @@
+---
+title: "Three ways to execute"
+description: "Execute at market, get a firm quote and then execute, or execute within limits: what each one guarantees, how long it lasts, whether the venue can decline it, and which to choose."
+keywords: ["execute at market", "firm quote", "within limits", "Request for quote", "RFQ", "market quote", "gtd", "last look", "streaming", "prices stream", "limit order"]
+---
+
+Once you have chosen a venue's price, execute it one of three ways. All three end as the same kind of order, followed the same way.
+
+| Way | In one sentence |
+| --- | --- |
+| **Execute at market** | One try at the venue's price when your order arrives, never worse than your bound. |
+| **Get a firm quote, then execute** | The venue holds an exact price for your size; you accept it before it expires. |
+| **Execute within limits** | TetraFi keeps asking the venue until a price meets your limit, or your deadline passes. |
+
+<View title="In the app" icon="browser">
+
+## Choose a way
+
+In **Trade**, request quotes and select a card. Review asks **How to execute** and offers each way the venue supports.
+
+- **Execute at market** is the default on a **Live** card. It fills at the venue's price when your order arrives, never worse than your bound. Where the desk can decline, Review says so; if it does, nothing trades.
+- **Get a firm quote, then execute** is the default on a firm card. The venue holds a price for your exact size with a countdown; you execute exactly that price. If it expires, ask again.
+- **Execute within limits** asks you for a limit and how long to keep asking ([Orders within limits](/trade/orders-within-limits)).
+
+## Which to choose
+
+| If you | Choose |
+| --- | --- |
+| Trade often or quickly, and accept a small move within your slippage | **Execute at market** |
+| Want an amount that will not move while you decide, or trade a large size | **Get a firm quote, then execute** |
+| Have a price in mind and time to wait for it | **Execute within limits** |
+
+To trade on a venue's order book instead, use the **Order** tab beside **Quote**: it places a **Limit** or **Market** order directly.
+
+</View>
+
+<View title="With the API" icon="code">
+
+## Side by side
+
+| | At market | Firm quote | Within limits |
+| --- | --- | --- | --- |
+| Get a price | `POST /api/v1/quotes` | `POST /api/v1/quotes` with `types: ["firm"]` | Optional: a market quote to start from |
+| Order it | `{kind: "market", marketQuoteId}` and one bound | `{kind: "quote", quoteId}` | `{kind: "market", timeInForce: "gtd", expireAt}` and one limit |
+| Price you get | The venue's, within your bound | Exactly as quoted | At or better than your limit, all costs included |
+| Order it before | `orderableUntil` | `expiresAt` | Asks until `expireAt`, at most 24 hours |
+| Can the venue decline | Only where `lastLook` is `declared` | Only where `lastLook` is `declared` | Each ask; it then asks again |
+| Firm asks it uses at a desk | One, when the order runs | One per firm quote | One per ask, paced |
+
+Details for each: [Market orders](/trade/market-orders), [Request for quote](/trade/request-for-quote) and [Orders within limits](/trade/orders-within-limits). What `lastLook` and `executionStyle` mean: [Firm and market quotes](/search/firmness-and-lifetime#last-look-and-execution-style).
+
+## Which to choose
+
+<AccordionGroup>
+  <Accordion title="At market: fast, with a bound">
+    Request quotes with `types` unset: each venue answers one quote, usually a market quote you can order straight away. You set how far the price may move (`slippageBps`, `minReceive` or `maxPay`). A desk's market quote asks the desk for a firm price when the order runs; if the desk declines or the price misses your bound, nothing trades.
+  </Accordion>
+  <Accordion title="Firm quote: an amount that will not move">
+    `types: ["firm"]` asks every venue that sells firm quotes. You accept one by its id before `expiresAt`, with no bound. Each firm quote uses one of the desk's daily [firm-quote budget](/trade/request-for-quote#firm-quote-budgets), so ask when you mean to trade. To keep receiving fresh quotes while you decide, [subscribe](/trade/quote-subscriptions).
+  </Accordion>
+  <Accordion title="Within limits: a price you can wait for">
+    The same market order, tried again until one ask fills within your limit or `expireAt` passes. The venue must list `gtd` in `GET /api/v1/pairs` `orderTypes.market.timeInForce` ([Orders within limits](/trade/orders-within-limits)).
+  </Accordion>
+  <Accordion title="Watch prices without using firm asks">
+    `GET /api/v1/prices/stream` streams each source's book and asks no venue ([Prices](/search/prices)). To trade a level, take a market quote for your size (`types: ["market"]` asks no desk), or place a `kind: "limit"` order where the venue takes one.
+  </Accordion>
+  <Accordion title="What is the same for all three">
+    The permission (**Submit orders** for a key), the `Idempotency-Key` rules, the order resource, its statuses and the venue's refusals. The order's `kind` reads `market` or `quote`. Follow it with [Order status](/trade/order-status).
+  </Accordion>
+</AccordionGroup>
+
+## Examples
+
+<AccordionGroup>
+  <Accordion title="At market: watch the book, then order a market quote">
+    A real answer from a test workspace, shortened. Watch the pair:
+
+```bash Request
+curl -N "$TETRAFI_API/api/v1/prices/stream?pairs=BTC:USDT" -H "Authorization: Bearer $TOKEN"
+```
+
+```text Event
+event: snapshot
+data: {"base":{"asset":"BTC"},"quote":{"asset":"USDT"},"seq":42,"sources":[{"venue":{"id":"binance-orderbook"},"kind":"exchange","firmness":"firm","asks":[{"price":"59326.19","size":"0.00642"}]}]}
+```
+
+    Then take a market quote for your size with `types: ["market"]` and order it with your bound:
+
+```json Request
+{ "kind": "market", "marketQuoteId": "mq_…", "slippageBps": 50 }
+```
+
+```json Response
+{ "orderId": "ff7758d4-…", "kind": "market", "mode": "basic", "status": "filled", "terminal": true,
+  "timeInForce": "fok", "filledQuantity": "0.0001", "averagePrice": "59326.19" }
+```
+  </Accordion>
+  <Accordion title="Firm quote: ask a desk, then accept by id">
+    A real answer from B2C2 in a test workspace, shortened:
+
+```json Request
+{ "kind": "pair", "sell": { "asset": "USD" }, "buy": { "asset": "AAVE" }, "sellAmount": "100", "types": ["firm"] }
+```
+
+```json Response
+{ "quoteRequestId": "rq_…",
+  "quotes": [{ "quoteId": "q_…", "sell": { "asset": "USD", "amount": "100" }, "buy": { "asset": "AAVE", "amount": "1.0856" },
+               "executionStyle": "fokAtQuotedPrice", "lastLook": "declared",
+               "expiresAt": "2026-11-30T11:58:21.360Z", "next": { "kind": "order" } }],
+  "marketQuotes": [],
+  "sources": [{ "venue": { "id": "b2c2-rfq" }, "offer": "firmQuote", "status": "answered" }] }
+```
+
+    Accept it before `expiresAt`, with no bound:
+
+```json Request
+{ "kind": "quote", "quoteId": "q_…" }
+```
+  </Accordion>
+  <Accordion title="Within limits">
+    A real answer, with each attempt: [Orders within limits](/trade/orders-within-limits#example).
+  </Accordion>
+</AccordionGroup>
+
+</View>
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Request for quote" icon="magnifying-glass" href="/trade/request-for-quote">
+    Request quotes for your exact trade and order one by its id.
+  </Card>
+  <Card title="Orders within limits" icon="hourglass-half" href="/trade/orders-within-limits">
+    Keep asking until a price meets your limit.
+  </Card>
+</CardGroup>

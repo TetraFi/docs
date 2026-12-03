@@ -13,7 +13,9 @@ const SHAPES = [
   { rule: 'credential', severity: 'hard', re: /\btfk_[A-Za-z0-9_]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bop:\/\/[^\s"')]+/g },
   { rule: 'private-key-shape', severity: 'hard', re: /(?<![0-9a-fA-F])0x[0-9a-fA-F]{64}(?![0-9a-fA-F])/g },
   { rule: 'retired-surface', severity: 'content', re: /\/api\/v1\/(?:rfq|router|solvers)\b|\/router\/(?:quotes|orders)|quotes\/indicative/g },
-  { rule: 'retired-term', severity: 'content', re: /\bquoteResponse\b|\bintegrityChecksum\b|\bminValidUntil\b|\bcards\[|"intent"\s*:/g },
+  // The retired term is the old intent ENVELOPE ({intentType, inputs, outputs, metadata}); the quote
+  // request's `intent` (QuoteIntent, compare | order) is a live field and is documented.
+  { rule: 'retired-term', severity: 'content', re: /\bquoteResponse\b|\bintegrityChecksum\b|\bminValidUntil\b|\bcards\[|"intent"\s*:\s*\{\s*"(?:intentType|inputs|outputs|metadata)"/g },
   // Backend source paths: maintainer notes in a synced source file must not reach the public site.
   { rule: 'internal-source-path', severity: 'content', re: /\bcrates\/[\w./-]+|\b\w+\.rs\b/g },
 ];

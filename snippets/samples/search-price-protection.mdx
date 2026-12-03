@@ -3,35 +3,41 @@
 <CodeGroup>
 
 ```bash cURL
-# Set how far a non-firm executable quote's delivery may fall below what it quotes. It sets
-# minOut on sell-exact quotes, and maxPay on buy-exact quotes from your venue accounts.
+# Set the slippage each market quote's bound is taken at: minReceive on a sell-exact request,
+# maxPay on a buy-exact one. Without slippageBps, the workspace's default slippage applies.
+# Firm quotes carry no bound: they fill at their exact price or not at all.
 request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$protection_amount" \
   --argjson bps "$protection_bps" '{
   kind: "pair",
   sell: {asset: $sell},
   buy: {asset: $buy},
   sellAmount: $amount,
-  priceProtectionBps: $bps
+  types: ["market"],
+  slippageBps: $bps
 }')
 protected=$(quote_request "$request")
-jq -c '[.quotes[] | select(.minOut != null) | {venue: .legs[0].venue.id, buy: .buy.amount, minOut}]' <<<"$protected" >&2
+jq -c '[.marketQuotes[] | {venue: .legs[0].venue.id, estimate: .buy.amount, minReceive, slippageBps, risk}]' <<<"$protected" >&2
 request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$buy_amount" \
   --argjson bps "$protection_bps" '{
   kind: "pair",
   sell: {asset: $sell},
   buy: {asset: $buy},
   buyAmount: $amount,
-  priceProtectionBps: $bps
+  types: ["market"],
+  slippageBps: $bps
 }')
 protected_exact=$(quote_request "$request")
-jq -c '[.quotes[] | {venue: .legs[0].venue.id, quality, sell: .sell.amount, maxPay}]' <<<"$protected_exact" >&2
+jq -c '[.marketQuotes[] | {venue: .legs[0].venue.id, estimate: .sell.amount, maxPay, slippageBps}]' <<<"$protected_exact" >&2
 ```
 
 ```typescript TypeScript SDK
-// Accept at most 0.5% (50 basis points) less than quoted. Compare `minOut` with `receive.amount`.
-const protectedSet = await client.quote({ ...base, priceProtectionBps: 50 });
-const protection = protectedSet.quotes.map((quote) => ({ quoteId: quote.id, venue: quote.legs.map((leg) => (leg.venue?.id ?? "no venue")).join(' + '),
-  quality: quote.quality, expiresAt: quote.expiresAt, receive: quote.buy.amount, minOut: quote.minOut }));
+// Fill at most 0.5% (50 basis points) below the estimate. Compare each market quote's `minReceive` with `buy.amount`.
+const protectedSet = await client.quote({ ...base, slippageBps: 50 });
+const protection = protectedSet.marketQuotes.map((quote) => ({ marketQuoteId: quote.marketQuoteId,
+  venue: quote.legs.map((leg) => (leg.venue?.id ?? "no venue")).join(' + '), slippageBps: quote.slippageBps ?? null,
+  orderableUntil: quote.orderableUntil, receive: quote.buy.amount, minReceive: quote.minReceive ?? null, maxPay: quote.maxPay ?? null,
+  // The protection goes on the market order too: exactly one of slippageBps, minReceive or maxPay (never sent here).
+  order: { kind: 'market', marketQuoteId: quote.marketQuoteId, slippageBps: 50 } satisfies MarketOrderRequest }));
 ```
 
 </CodeGroup>

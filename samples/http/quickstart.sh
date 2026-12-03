@@ -2,14 +2,15 @@
 # Quickstart: list the pair, request quotes, place an order on the best quote, read its status and
 # read it back from your trade history.
 #
-# Needs bash, curl, jq, openssl and bc (for an exact minimum receive). Reads:
+# Needs bash, curl, jq and openssl. Reads:
 #   TETRAFI_BASE_URL        https://api.tetrafi.io in production
 #   TETRAFI_API_KEY         your API key
 #   TETRAFI_SIGNING_SECRET  the key's signing secret, when request signing is on (venue trading needs it)
 # Optional:
 #   TETRAFI_SELL, TETRAFI_BUY, TETRAFI_AMOUNT  the pair and the amount you sell (default 10 USDC for USDT)
 #   TETRAFI_VENUES          comma-separated venue ids to ask, instead of every venue
-#   TETRAFI_SLIPPAGE_BPS    how far below a quote that is not firm you accept, in basis points (default 50)
+#   TETRAFI_SLIPPAGE_BPS    on a market quote, how far below its estimate you accept, in basis points
+#                           (default: the market quote's own minReceive)
 #   TETRAFI_PLACE_ORDER=1 places the order; without it the script stops before ordering
 #
 # The last line printed is one JSON summary. An API error prints its error body and exits 1.
@@ -64,42 +65,8 @@ send_request() {
 
 # fail_no_actionable_quote QUOTES_RESPONSE: prints each venue's outcome from sources, then exits 1.
 fail_no_actionable_quote() {
-  jq -c '{error: "NO_ACTIONABLE_QUOTE", sources: [.sources[] | {venue: .venue.id, status, reason}]}' <<<"$1" >&2
+  jq -c '{error: "NO_ACTIONABLE_QUOTE", sources: [.sources[] | {venue: .venue.id, offer, status, reason}]}' <<<"$1" >&2
   exit 1
-}
-
-# minimum_receive AMOUNT BPS DECIMALS
-# Only decimal strings enter bc: no binary floats, exponent notation or rounding up.
-minimum_receive() {
-  local amount=$1 bps=$2 decimals=$3 minimum
-  if [[ ! $amount =~ ^[0-9]+([.][0-9]+)?$ ||
-        ! $bps =~ ^(0|[1-9][0-9]{0,3})$ ||
-        ! $decimals =~ ^(0|[1-9][0-9]{0,2})$ ]] || (( decimals > 255 )); then
-    echo 'Invalid decimal amount, slippage (0-9999 bps), or asset decimals (0-255).' >&2
-    return 1
-  fi
-  minimum=$(printf 'scale=%s; %s * (10000 - %s) / 10000\n' "$decimals" "$amount" "$bps" | bc)
-  minimum=${minimum//$'\\\n'/} # bc may wrap a long result; remove only its line continuations.
-  [[ $minimum != .* ]] || minimum="0$minimum"
-  if [[ ! $minimum =~ ^[0-9]+([.][0-9]+)?$ || ! $minimum =~ [1-9] ]]; then
-    echo 'Minimum receive must be positive; this amount is below the asset precision.' >&2
-    return 1
-  fi
-  printf '%s\n' "$minimum"
-}
-
-# quote_min_receive QUOTE ASSETS_RESPONSE BPS
-# The quote's buy.amount less BPS, rounded down to the receive asset's decimals. Without a buy
-# chain, it uses the lowest precision listed for the native asset.
-quote_min_receive() {
-  local quote=$1 assets=$2 bps=$3 decimals buy_amount
-  decimals=$(jq -er --arg a "$(jq -r '.buy.asset' <<<"$quote")" \
-    --arg c "$(jq -r '.buy.network // empty' <<<"$quote")" '[.items[] | select(.asset == $a)
-      | .variants[] | select(.kind == "native") | .deployments[]
-      | select($c == "" or .network == $c) | .decimals]
-      | if length > 0 then min else error("RECEIVE_ASSET_DECIMALS_MISSING") end' <<<"$assets") || return 1
-  buy_amount=$(jq -er '.buy.amount | strings' <<<"$quote") || buy_amount=''
-  minimum_receive "$buy_amount" "$bps" "$decimals"
 }
 
 # order_record_path QUOTE_ID: ./tetrafi-order-<quoteId>.json in the current directory.
@@ -159,7 +126,7 @@ load_order_record() {
   if ! jq -e --arg q "$quote_id" '.quoteId == $q
     and (.idempotencyKey | type == "string" and test("^[a-f0-9]{32}$"))
     and (.exactBody | type == "string")
-    and (.exactBody | fromjson | .quoteId == $q)' <<<"$saved_record" >/dev/null; then
+    and (.exactBody | fromjson | (.quoteId // .marketQuoteId) == $q)' <<<"$saved_record" >/dev/null; then
     echo 'Order record is unreadable or mismatched. Do not replace it with a new key.' >&2
     order_recovery
     exit 1
@@ -176,7 +143,7 @@ check_order_answer() {
     and (.statusUrl | type == "string" and startswith("/api/v1/orders/"))
     and (.status | type == "string" and length > 0)
     and (.terminal | type == "boolean")
-    and (.quoteId == null or .quoteId == $q)' <<<"$1" >/dev/null \
+    and ((.quoteId // .marketQuoteId) == null or (.quoteId // .marketQuoteId) == $q)' <<<"$1" >/dev/null \
     || [[ $(jq -s 'length' <<<"$1") != 1 ]]; then
     echo 'Order answer is unreadable; it is not proof that nothing was placed.' >&2
     return 1
@@ -194,9 +161,7 @@ check_order_answer() {
 # tetrafi METHOD PATH [BODY] [HEADER]: sends one request with your key and prints the response body.
 tetrafi() {
   local method=$1 path=$2 body=${3:-} extra=${4:-}
-  # TetraFi-Version names the API version this code was written for; without it, the key's own
-  # pinned version applies. Every response names the version it answered in.
-  local headers=(-H "X-API-Key: $TETRAFI_API_KEY" -H "Accept: application/json" -H "TetraFi-Version: 2026-11-17")
+  local headers=(-H "X-API-Key: $TETRAFI_API_KEY" -H "Accept: application/json")
   if [[ -n $body ]]; then headers+=(-H "Content-Type: application/json"); fi
   if [[ -n $extra ]]; then headers+=(-H "$extra"); fi
   # With request signing on, sign every request: X-Timestamp and X-Signature, plus X-Nonce on writes.
@@ -235,13 +200,23 @@ request=$(jq -n --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" \
   } + (if $venues == "" then {} else {filters: {venues: {include: ($venues | split(","))}}} end)')
 quotes=$(tetrafi POST /api/v1/quotes "$request")
 
-# Quotes arrive best first (most received, net of fees). Take the best one you can order now.
+# Two lists, each best first (most received, net of fees): quotes holds firm quotes (quoteId q_,
+# the venue's exact price until expiresAt) and marketQuotes holds market quotes (marketQuoteId mq_,
+# an estimate never filled below its minReceive). Take the best one you can order now, firm first.
 # If there is none, sources lists every venue asked with its status and reason.
-quote=$(jq -c 'first(.quotes[] | select(.next.kind == "order")) // empty' <<<"$quotes")
-[[ -n $quote ]] || fail_no_actionable_quote "$quotes"
-quote_id=$(jq -r '.id' <<<"$quote")
-jq -c '{quoteId: .id, venue: .legs[0].venue.id, mode: .legs[0].venue.integrationMode,
-  sell: .sell.amount, buy: .buy.amount, next: .next.kind, expiresAt}' <<<"$quote" >&2
+firm=$(jq -c 'first(.quotes[] | select(.next.kind == "order")) // empty' <<<"$quotes")
+market=$(jq -c 'first(.marketQuotes[] | select(.next.kind == "order")) // empty' <<<"$quotes")
+if [[ -n $firm ]]; then
+  quote_id=$(jq -r '.quoteId' <<<"$firm")
+  jq -c '{quoteId, venue: .legs[0].venue.id, mode: .legs[0].venue.integrationMode,
+    sell: .sell.amount, buy: .buy.amount, next: .next.kind, expiresAt}' <<<"$firm" >&2
+elif [[ -n $market ]]; then
+  quote_id=$(jq -r '.marketQuoteId' <<<"$market")
+  jq -c '{marketQuoteId, venue: .legs[0].venue.id, mode: .legs[0].venue.integrationMode,
+    sell: .sell.amount, buy: .buy.amount, minReceive, next: .next.kind, orderableUntil}' <<<"$market" >&2
+else
+  fail_no_actionable_quote "$quotes"
+fi
 # endregion
 
 if [[ ${TETRAFI_PLACE_ORDER:-} != 1 ]]; then
@@ -250,34 +225,21 @@ if [[ ${TETRAFI_PLACE_ORDER:-} != 1 ]]; then
   exit 0
 fi
 
-# region quickstart-assets
-# The asset catalogue, read only for minReceive: the receive asset's
-# decimals, from GET /assets narrowed to the quote's receive network.
-assets='{"items":[]}'
-if [[ $(jq -r '.minReceiveRequired' <<<"$quote") == true ]]; then
-  network=$(jq -r '.buy.network // empty | @uri' <<<"$quote")
-  items='[]' cursor=""
-  while :; do # follow nextCursor to the last page
-    query="limit=200${network:+&network=$network}${cursor:+&cursor=$cursor}"
-    page=$(tetrafi GET "/api/v1/assets?$query")
-    items=$(jq -c --argjson seen "$items" '$seen + .items' <<<"$page")
-    cursor=$(jq -r '.nextCursor // empty | @uri' <<<"$page")
-    [[ -n $cursor ]] || break
-  done
-  assets=$(jq -c '{items: .}' <<<"$items")
-fi
-# endregion
-
 # region quickstart-order
 # Save the order before sending it: quote id, a new Idempotency-Key and the exact body.
 # A retry with the same key and body returns the first answer, never a second order.
 order_record=$(order_record_path "$quote_id")
 if [[ ! -e $order_record && ! -L $order_record ]]; then
-  order_body=$(jq -c '{kind: "quote", quoteId: .id}' <<<"$quote")
-  if [[ $(jq -r '.minReceiveRequired' <<<"$quote") == true ]]; then
-    # minReceive: the quoted buy.amount less your slippage, rounded down to the asset's decimals.
-    min_receive=$(quote_min_receive "$quote" "$assets" "${TETRAFI_SLIPPAGE_BPS:-50}")
-    order_body=$(jq -c --arg m "$min_receive" '{kind: "quote", quoteId: .id, minReceive: $m}' <<<"$quote")
+  if [[ -n $firm ]]; then
+    # A firm quote is ordered as it stands: no protection, it fills at its price or not at all.
+    order_body=$(jq -c '{kind: "quote", quoteId}' <<<"$firm")
+  else
+    # A market order needs exactly one protection: your slippageBps against the estimate, or
+    # the market quote's own minReceive (maxPay on a buyAmount request). It never fills past it.
+    order_body=$(jq -c --arg bps "${TETRAFI_SLIPPAGE_BPS:-}" '{kind: "market", marketQuoteId}
+      + if $bps != "" then {slippageBps: ($bps | tonumber)}
+        elif .minReceive then {minReceive: .minReceive.amount}
+        else {maxPay: .maxPay.amount} end' <<<"$market")
   fi
   save_order_record "$quote_id" "$(openssl rand -hex 16)" "$order_body"
 fi
@@ -291,14 +253,15 @@ if ! placed=$(tetrafi POST /api/v1/orders "$order_body" "Idempotency-Key: $idemp
   exit 1
 fi
 echo "Order request saved in $order_record; reuse it for every retry." >&2
-jq -c '{kind, quoteId}' <<<"$placed" >&2
+jq -c '{kind, mode, quoteId, marketQuoteId}' <<<"$placed" >&2
 # endregion
 
 # region quickstart-status
-# Read the order at the statusUrl the answer gave: one envelope for Basic and Advanced orders.
+# Read the order at the statusUrl the answer gave: one order shape for every kind and mode.
 # terminal says whether it can still change; next, when present, says what to do meanwhile.
 order=$(tetrafi GET "$(jq -r '.statusUrl' <<<"$placed")")
-jq -c --arg k "$idempotency_key" '{kind, status, terminal, next, idempotencyKey: $k}' <<<"$order"
+jq -c --arg k "$idempotency_key" '{kind, mode, status, terminal, filledQuantity, averagePrice, next,
+  idempotencyKey: $k}' <<<"$order"
 # endregion
 
 # region quickstart-trade

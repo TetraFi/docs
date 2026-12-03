@@ -80,13 +80,11 @@ echo "orders: ${#orders[@]} across $pages pages" >&2
 # is null until it is measured, never the quote carried forward. A fee whose amount was not
 # reported is left out of fees and its kind listed in unrecordedFees: show it as not recorded,
 # never as 0. settlesBy is null when no deadline is recorded, for example a same-chain DEX swap.
-filled=""
-for status in settled filled; do
-  [[ -n $filled ]] || filled=$(tetrafi GET "/api/v1/orders?limit=1&from=$since&status=$status" | jq -r '.items[0].orderId // empty')
-done
+filled=$(tetrafi GET "/api/v1/orders?limit=1&from=$since&status=filled" | jq -r '.items[0].orderId // empty')
 if [[ -n $filled ]]; then
   filled=$(tetrafi GET "/api/v1/orders/$filled")
-  jq -c '{orderId, kind, quotedBuyAmount, settledBuyAmount, fills: [.fills[] | {amount, at, network}],
+  jq -c '{orderId, kind, settlementStatus, quotedBuyAmount, settledBuyAmount,
+    fills: [.fills[] | {side, quantity, quoteAmount, at, network}],
     fees: [.fees[] | {kind, amount, asset, includedInPrice}], unrecordedFees, settlesBy}' <<<"$filled" >&2
 fi
 # endregion

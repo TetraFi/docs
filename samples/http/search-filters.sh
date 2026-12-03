@@ -11,8 +11,8 @@
 #   TETRAFI_MODALITIES             comma-separated venue types to keep (default orderBook)
 #   TETRAFI_VENUE                  the venue id to keep or drop (default: the first venue that
 #                                  answers a plain search)
-#   TETRAFI_PROTECTION_BPS         price protection in basis points, 0 to 1000 (default 100)
-#   TETRAFI_PROTECTION_AMOUNT      the amount you sell in the price protection search (default 1000)
+#   TETRAFI_SLIPPAGE_BPS           slippage for market quotes' bound, in basis points (default 100)
+#   TETRAFI_PROTECTION_AMOUNT      the amount you sell in the slippage search (default 1000)
 #   TETRAFI_BUY_AMOUNT             the amount you buy in its buy-exact search (default 0.001)
 #
 # Every search asks for quotes only: nothing is ordered. The last line printed is one JSON
@@ -92,8 +92,8 @@ outcome() {
   entry=$(jq -c --arg name "$1" '{
     request: $name,
     quotes: (.quotes | length),
-    locations: ([.quotes[].location.kind] | unique),
-    commitments: ([.quotes[].quality] | unique),
+    marketQuotes: (.marketQuotes | length),
+    locations: ([.quotes[], .marketQuotes[] | .location.kind] | unique),
     sources: (.sources | length),
     outcomes: (reduce .sources[] as $s ({}; .[$s.status] += 1))
   }' <<<"$2")
@@ -104,7 +104,7 @@ sell=${TETRAFI_SELL:-USDC}
 buy=${TETRAFI_BUY:-ETH}
 amount=${TETRAFI_AMOUNT:-10}
 modalities=${TETRAFI_MODALITIES:-orderBook}
-protection_bps=${TETRAFI_PROTECTION_BPS:-100}
+protection_bps=${TETRAFI_SLIPPAGE_BPS:-100}
 protection_amount=${TETRAFI_PROTECTION_AMOUNT:-1000}
 buy_amount=${TETRAFI_BUY_AMOUNT:-0.001}
 
@@ -145,7 +145,7 @@ request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" --ar
   filters: {modalities: ($types | split(","))}
 }')
 by_type=$(quote_request "$request")
-jq -c '[.quotes[] | {venue: .legs[0].venue.id, modality: .legs[0].venue.modality, buy: .buy.amount}]' <<<"$by_type" >&2
+jq -c '[(.quotes + .marketQuotes)[] | {venue: .legs[0].venue.id, modality: .legs[0].venue.modality, buy: .buy.amount}]' <<<"$by_type" >&2
 jq -c '[.sources[] | select(.status == "filteredOut") | {venue: .venue.id, modality: .venue.modality}]' <<<"$by_type" >&2
 # endregion
 outcome modalities "$by_type"
@@ -160,7 +160,8 @@ request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" --ar
   filters: {venues: {include: [$venue]}}
 }')
 only=$(quote_request "$request")
-jq -c '[.quotes[] | {venue: .legs[0].venue.id, quality, buy: .buy.amount}]' <<<"$only" >&2
+jq -c '[.quotes[] | {venue: .legs[0].venue.id, quoteId, buy: .buy.amount}]
+  + [.marketQuotes[] | {venue: .legs[0].venue.id, marketQuoteId, buy: .buy.amount}]' <<<"$only" >&2
 jq -c '[.sources[] | select(.status != "filteredOut") | {venue: .venue.id, status}]' <<<"$only" >&2
 # endregion
 outcome venueInclude "$only"
@@ -175,7 +176,7 @@ request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" --ar
   filters: {venues: {exclude: [$venue]}}
 }')
 without=$(quote_request "$request")
-jq -c '[.quotes[] | {venue: .legs[0].venue.id, buy: .buy.amount}]' <<<"$without" >&2
+jq -c '[(.quotes + .marketQuotes)[] | {venue: .legs[0].venue.id, buy: .buy.amount}]' <<<"$without" >&2
 jq -c --arg v "$venue" '.sources[] | select(.venue.id == $v)' <<<"$without" >&2
 # endregion
 outcome venueExclude "$without"
@@ -193,37 +194,37 @@ request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" '{
   filters: {variants: {sell: "nativeOnly", buy: "nativeOnly"}}
 }')
 native=$(quote_request "$request")
-jq -c '[.quotes[] | {venue: .legs[0].venue.id, sell: .sell.variant, buy: .buy.variant}]' <<<"$native" >&2
+jq -c '[(.quotes + .marketQuotes)[] | {venue: .legs[0].venue.id, sell: .sell.variant, buy: .buy.variant}]' <<<"$native" >&2
 jq -c '[.sources[] | select(.status != "answered") | {venue: .venue.id, status, reason}]' <<<"$native" >&2
 # endregion
 outcome nativeOnly "$native"
 
 # region search-firm-only
-# Keep only firm quotes: the venue is bound to the price until expiresAt. Indicative quotes and
-# executable estimates held to minOut (order-book and AMM quotes) are dropped once venues answer,
-# so a venue that gave only those still reads answered in sources, with no quote in quotes.
+# Ask for firm quotes only: each venue holds its price until expiresAt. Venues that sell only
+# market quotes (order books, AMMs, bridges) are not asked and read typeNotRequested in sources.
+# A desk that quotes firm only when named reads priceOnRequest: name it to get its firm quote.
 request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" '{
   kind: "pair",
   sell: {asset: $sell},
   buy: {asset: $buy},
   sellAmount: $amount,
-  filters: {firmOnly: true}
+  types: ["firm"]
 }')
 firm_only=$(quote_request "$request")
-jq -c '[.quotes[] | {venue: .legs[0].venue.id, quality, expiresAt}]' <<<"$firm_only" >&2
-jq -c '[.quotes[].legs[0].venue.id] as $quoted
-  | [.sources[] | select(.status == "answered" and (.venue.id | IN($quoted[]) | not)) | .venue.id]' <<<"$firm_only" >&2
+jq -c '[.quotes[] | {venue: .legs[0].venue.id, quoteId, lastLook, expiresAt}]' <<<"$firm_only" >&2
+jq -c '[.sources[] | select(.reason == "typeNotRequested" or .status == "priceOnRequest")
+  | {venue: .venue.id, offer, status, reason}]' <<<"$firm_only" >&2
 # endregion
 outcome firmOnly "$firm_only"
-if ! jq -e 'all(.quotes[]; .quality == "firm")' <<<"$firm_only" >/dev/null; then
-  echo '{"error":"FIRM_ONLY_KEPT_A_NON_FIRM_QUOTE"}' >&2
+if ! jq -e '.marketQuotes | length == 0' <<<"$firm_only" >/dev/null; then
+  echo '{"error":"FIRM_ONLY_RETURNED_A_MARKET_QUOTE"}' >&2
   exit 1
 fi
 
 # The filter's earlier name is refused by name, never ignored.
 old_name=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" '{
   kind: "pair",
-  sell: {asset: $sell}, buy: {asset: $buy}, sellAmount: $amount, filters: {executableOnly: true}}')
+  sell: {asset: $sell}, buy: {asset: $buy}, sellAmount: $amount, filters: {firmOnly: true}}')
 for _ in 1 2; do
   if old_refusal=$(tetrafi POST /api/v1/quotes "$old_name" 2>/dev/null); then
     echo '{"error":"OLD_FILTER_NAME_ACCEPTED"}' >&2
@@ -238,63 +239,67 @@ if [[ $(jq -r '.error' <<<"$old_refusal") != INVALID_REQUEST ]]; then
   echo '{"error":"OLD_FILTER_NAME_NOT_REFUSED"}' >&2
   exit 1
 fi
-jq -c '{oldName: "filters.executableOnly", error, details}' <<<"$old_refusal" >&2
+jq -c '{oldName: "filters.firmOnly", error, details}' <<<"$old_refusal" >&2
 
-# region search-sort-eta
-# Order quotes by expected time to delivery, fastest first, instead of by net received.
+# region search-sort-fastest
+# Order quotes by how soon the trade settles, fastest first, instead of by net received.
+# Each array is ranked on its own. settles.kind says how: read an unknown kind as unstated.
 request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" '{
   kind: "pair",
   sell: {asset: $sell},
   buy: {asset: $buy},
   sellAmount: $amount,
-  sort: "eta"
+  sort: "fastest"
 }')
-by_eta=$(quote_request "$request")
-jq -c '[.quotes[] | {venue: .legs[0].venue.id, eta, netReceived}]' <<<"$by_eta" >&2
+by_fastest=$(quote_request "$request")
+jq -c '[(.quotes + .marketQuotes)[] | {venue: .legs[0].venue.id, settles, netReceived}]' <<<"$by_fastest" >&2
 # endregion
-outcome sortEta "$by_eta"
+outcome sortFastest "$by_fastest"
 
 # region search-price-protection
-# Set how far a non-firm executable quote's delivery may fall below what it quotes. It sets
-# minOut on sell-exact quotes, and maxPay on buy-exact quotes from your venue accounts.
+# Set the slippage each market quote's bound is taken at: minReceive on a sell-exact request,
+# maxPay on a buy-exact one. Without slippageBps, the workspace's default slippage applies.
+# Firm quotes carry no bound: they fill at their exact price or not at all.
 request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$protection_amount" \
   --argjson bps "$protection_bps" '{
   kind: "pair",
   sell: {asset: $sell},
   buy: {asset: $buy},
   sellAmount: $amount,
-  priceProtectionBps: $bps
+  types: ["market"],
+  slippageBps: $bps
 }')
 protected=$(quote_request "$request")
-jq -c '[.quotes[] | select(.minOut != null) | {venue: .legs[0].venue.id, buy: .buy.amount, minOut}]' <<<"$protected" >&2
+jq -c '[.marketQuotes[] | {venue: .legs[0].venue.id, estimate: .buy.amount, minReceive, slippageBps, risk}]' <<<"$protected" >&2
 request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$buy_amount" \
   --argjson bps "$protection_bps" '{
   kind: "pair",
   sell: {asset: $sell},
   buy: {asset: $buy},
   buyAmount: $amount,
-  priceProtectionBps: $bps
+  types: ["market"],
+  slippageBps: $bps
 }')
 protected_exact=$(quote_request "$request")
-jq -c '[.quotes[] | {venue: .legs[0].venue.id, quality, sell: .sell.amount, maxPay}]' <<<"$protected_exact" >&2
+jq -c '[.marketQuotes[] | {venue: .legs[0].venue.id, estimate: .sell.amount, maxPay, slippageBps}]' <<<"$protected_exact" >&2
 # endregion
-outcome priceProtection "$protected"
-outcome priceProtectionBuyExact "$protected_exact"
+outcome slippage "$protected"
+outcome slippageBuyExact "$protected_exact"
 
 # Extra detail for the summary: which venue the venue filters named, how it read, and what
 # each filter left behind.
 jq -nc --arg sell "$sell" --arg buy "$buy" --arg venue "$venue" \
   --argjson assets "$(jq '.items | length' <<<"$assets")" --argjson results "$results" \
-  --argjson include "$(jq -c '[.quotes[].legs[0].venue.id] | unique' <<<"$only")" \
+  --argjson include "$(jq -c '[.quotes[], .marketQuotes[] | .legs[0].venue.id] | unique' <<<"$only")" \
   --argjson excluded "$(jq -c --arg v "$venue" '[.sources[] | select(.venue.id == $v) | .status]' <<<"$without")" \
-  --argjson variants "$(jq -c '[.quotes[] | [.sell.variant.kind, .buy.variant.kind]] | unique' <<<"$native")" \
+  --argjson variants "$(jq -c '[(.quotes + .marketQuotes)[] | [.sell.variant.kind, .buy.variant.kind]] | unique' <<<"$native")" \
   --argjson variantReasons "$(jq -c '[.sources[] | select(.status != "answered") | .reason] | unique' <<<"$native")" \
-  --argjson etaOrder "$(jq -c '[.quotes[] | .eta]' <<<"$by_eta")" \
-  --argjson minOut "$(jq -c '[.quotes[] | select(.minOut != null) | {buy: .buy.amount, minOut}]' <<<"$protected")" \
-  --argjson maxPay "$(jq -c '[.quotes[] | {quality, sell: .sell.amount, maxPay}]' <<<"$protected_exact")" \
+  --argjson settlesOrder "$(jq -c '[.marketQuotes[] | .settles]' <<<"$by_fastest")" \
+  --argjson minReceive "$(jq -c '[.marketQuotes[] | {buy: .buy.amount, minReceive}]' <<<"$protected")" \
+  --argjson maxPay "$(jq -c '[.marketQuotes[] | {sell: .sell.amount, maxPay}]' <<<"$protected_exact")" \
   --argjson bps "$protection_bps" \
   '{pair: {sell: $sell, buy: $buy}, assetsListed: $assets, venue: $venue,
     detail: {includeQuotedBy: $include, excludedVenueStatus: $excluded, nativeOnlyVariants: $variants,
-      nativeOnlyReasons: $variantReasons, etaOrder: $etaOrder, protectionBps: $bps,
-      minOut: $minOut, maxPay: $maxPay},
+      nativeOnlyReasons: $variantReasons, settlesOrder: $settlesOrder, slippageBps: $bps,
+      minReceive: $minReceive, maxPay: $maxPay},
     requests: $results}'

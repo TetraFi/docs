@@ -8,15 +8,19 @@ import WebhookVerify from '/snippets/samples/webhook-verify.mdx';
 import WebhookCreate from '/snippets/samples/webhook-create.mdx';
 import WebhookTest from '/snippets/samples/webhook-test.mdx';
 
-Instead of polling, let TetraFi tell you when an order changes: it posts a signed `order.updated` event ([Standard Webhooks](https://www.standardwebhooks.com)) to your HTTPS endpoint each time one of your orders changes status.
+Stop polling: TetraFi posts a signed `order.updated` event ([Standard Webhooks](https://www.standardwebhooks.com)) to your HTTPS endpoint each time one of your orders changes status.
+
+<Note>
+An order within limits (`kind: "market"`, `timeInForce: "gtd"`) sends no `order.updated` event yet: poll [`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order) for it.
+</Note>
 
 <View title="In the app" icon="browser">
 
 ## Set up an endpoint
 
-In **Settings**, **Integrations**, **Webhooks**, select **Add webhook**. Enter the **Webhook URL**, choose the **Events**, then **Copy your signing secret** into your system. You need Manage webhooks.
+In **Settings**, **Integrations**, **Webhooks**, select **Add webhook** (you need Manage webhooks). Enter the **Webhook URL**, choose the **Events**, then **Copy your signing secret** into your system.
 
-The events go to your system, not to the app: your developers verify and handle each delivery (**With the API**).
+Events go to your system, not the app: your developers verify and handle each delivery (**With the API**).
 
 </View>
 
@@ -57,7 +61,7 @@ Paths are under `/api/v1/workspaces/{workspaceId}`.
     </Accordion>
   </Step>
   <Step title="Verify every delivery">
-    Check the signature over the exact bytes, before parsing; refuse a `webhook-timestamp` over five minutes from your clock, either way. A [Standard Webhooks library](https://github.com/standard-webhooks/standard-webhooks) does it for you.
+    Check the signature over the exact bytes, before parsing. Refuse a `webhook-timestamp` more than five minutes from your clock, either way. A [Standard Webhooks library](https://github.com/standard-webhooks/standard-webhooks) does both.
 
     <Accordion title="By hand, with samples">
       The library is `standardwebhooks` on npm or PyPI.
@@ -74,7 +78,7 @@ Paths are under `/api/v1/workspaces/{workspaceId}`.
     </Accordion>
   </Step>
   <Step title="Acknowledge, then handle it once">
-    Answer a `2xx` within 10 seconds, once verified and stored, then work; anything else is [retried](#retries-pauses-and-missed-events). Deliveries come at least once, in any order: deduplicate on the body's `id`, and read `statusUrl` for the status.
+    Verify, store, answer `2xx` within 10 seconds, then work; anything else is [retried](#retries-pauses-and-missed-events). Deliveries come at least once, in any order: deduplicate on the body's `id` and read `statusUrl` for the status.
   </Step>
   <Step title="Send a test delivery">
     `POST …/webhooks/{webhookId}/deliveries` with `{"kind":"test"}` and a new `Idempotency-Key`; it reads `success: true` once your receiver acknowledged it.
@@ -102,25 +106,24 @@ A `POST` with a JSON body and three `webhook-` headers. It only says an order ch
 {
   "id": "…",
   "type": "order.updated",
-  "apiVersion": "2026-11-17",
   "occurredAt": "2026-10-30T09:12:44.000Z",
   "data": {
-    "orderId": "…", "kind": "basicTrade", "status": "working", "terminal": false, "statusUrl": "/api/v1/orders/…",
+    "orderId": "…", "kind": "market", "mode": "basic", "status": "working", "terminal": false, "statusUrl": "/api/v1/orders/…",
     "next": { "kind": "sign", "stepId": "7a41d0e5-…", "sequence": 2 }
   }
 }
 ```
 
-`data.kind` is `basicTrade` or `advancedTrade`, and can gain values; `terminal` is always present. `data` may also carry `settlement` and `settlementStatus`. `data.next` is the order's next action, in the order's `next` shape, and absent when there is nothing to do: `stepId` and `sequence` are present when `kind` is `sign` (rolling out), and absent otherwise. Read the order for the step itself.
+`data.kind` is the order's product, `quote`, `market` or `limit`, and `data.mode` how it executes, `basic` or `advanced`, as on the [order](/trade/order-status); both can gain values, and `terminal` is always present. `data` may also carry `settlement` and `settlementStatus`. `data.next` is the order's next action, in the order's `next` shape, and absent when there is nothing to do: `stepId` and `sequence` are present when `kind` is `sign` (rolling out), and absent otherwise. Read the order for the step itself.
 
-Answer unknown fields and event types with a `2xx` and ignore them. `apiVersion` is the version the endpoint's bodies use: the version current when it was created, until you move it with `PATCH …/webhooks/{webhookId}` and `apiVersion`. A breaking change ships only under a new version ([Versioning](/reference/conventions#versioning)).
+Answer unknown fields and event types with a `2xx` and ignore them. Bodies have one current shape; a change to it is listed in the [Changelog](/changelog) ([How the API changes](/reference/conventions#how-the-api-changes)).
 
   </Accordion>
 </AccordionGroup>
 
 ## Manage an endpoint
 
-Every call has its [API reference page](/api-reference/intros/webhooks), with its refusals. Each `POST` takes an `Idempotency-Key`; a `PATCH` sends `If-Match` with the `ETag` from `GET`. In the app: Integrations → Webhooks.
+Each `POST` takes an `Idempotency-Key`; a `PATCH` sends `If-Match` with the `ETag` from `GET`. Details per call: the [API reference](/api-reference/intros/webhooks). In the app: Integrations → Webhooks.
 
 <AccordionGroup>
   <Accordion title="What each call answers">
@@ -139,15 +142,16 @@ Every call has its [API reference page](/api-reference/intros/webhooks), with it
 | List deliveries | `items`, `totalCount` and `nextCursor`. Each delivery has `success`, `errorMessage` and `redeliverAvailable`; `payload` is the delivered body for a test event, and absent for order, settlement and treasury events. How many receipts are kept is the endpoint's own `deliveryRetention` (`GET …/webhooks/{webhookId}`). |
 | Redeliver | `200` with a delivery record: check its `success`. Resends the retained payload to the current URL, signed with the current secret. Your receiver gets the event again; it keeps its body `id`, so [deduplicate](#set-up-an-endpoint) as for any delivery. A retry with the same `Idempotency-Key` and body returns the first redelivery instead of sending another. |
 | Resume | Reactivates a paused endpoint. Then redeliver what it missed. |
-| Update | `PATCH` with `If-Match` changes `url`, `events`, `active` or `apiVersion`, and answers the endpoint as `GET` does. `apiVersion` must be a supported version (otherwise `400 API_VERSION_UNSUPPORTED`); later bodies use it. |
-| Get | The endpoint, with its `apiVersion` and `deliveryRetention`. An endpoint subscribed to automation events also carries `automationAmounts`: its `status` is `included`, `withheld` (some deliveries carry `amountVisibility` instead of amounts, because the endpoint's owner may not see them) or `unavailable`, with a `reason` when not included. Read a status you do not know as `withheld`. |
+| Update | `PATCH` with `If-Match` changes `url`, `events` or `active`, and answers the endpoint as `GET` does. |
+| Get | The endpoint, with its `deliveryRetention`. An endpoint subscribed to automation events also carries `automationAmounts`: its `status` is `included`, `withheld` (some deliveries carry `amountVisibility` instead of amounts, because the endpoint's owner may not see them) or `unavailable`, with a `reason` when not included. Read a status you do not know as `withheld`. |
 
   </Accordion>
 </AccordionGroup>
 
 ## Retries, pauses and missed events
 
-An unacknowledged delivery is retried after 5 seconds, 30 seconds, 10 minutes, 1 hour, 6 hours and 24 hours. After five deliveries in a row fail every retry, the endpoint pauses: fix it, call `POST …/resume`, then redeliver the failures.
+- **Retries:** an unacknowledged delivery is retried after 5 seconds, 30 seconds, 10 minutes, 1 hour, 6 hours and 24 hours.
+- **Pause:** after five deliveries in a row fail every retry, the endpoint pauses. Fix it, call `POST …/resume`, then redeliver the failures.
 
 <AccordionGroup>
   <Accordion title="The delivery log">
@@ -159,23 +163,29 @@ An unacknowledged delivery is retried after 5 seconds, 30 seconds, 10 minutes, 1
 
 <Accordion title="Webhook refusals">
 
-| Status and code | Why, and what to do |
-| --- | --- |
-| `400 WEBHOOK_EVENT_UNKNOWN` | An `events` entry is not an event TetraFi sends; `details.acceptedKeys` lists the ones you can subscribe to. Subscribe only to listed events. |
-| `403 WEBHOOK_PRINCIPAL_UNRESOLVED` | The credential cannot be recorded as the endpoint's accountable principal. Use a member session, a member's API key or a service account of this workspace. |
-| `403 WEBHOOK_AUTOMATION_AMOUNTS_NOT_READABLE` | Creating or updating with automation events, the credential may not see the amounts of every automation in the workspace; nothing is saved. Use a member or service account that can read every account the automations use, or leave the automation events out. |
-| `404 WEBHOOK_NOT_FOUND` | No endpoint with that id in this workspace. Use an id from the webhook list. |
-| `404 WEBHOOK_DELIVERY_NOT_FOUND` | The delivery id is not in this endpoint's log. Use an id from its delivery log. |
-| `409 WEBHOOK_EXISTS` | The workspace already has an endpoint for that URL. Use it, or register another URL. |
-| `409 WEBHOOK_CONFLICT` | The endpoint's state does not allow this action, such as a paused endpoint. Resume it or read its state, then send again. |
-| `409 WEBHOOK_REDELIVERY_REFUSED` | Not resendable now, such as while paused or an attempt is pending. Resume, or wait for the pending attempt. |
-| `409 WEBHOOK_REDELIVERY_NOT_AVAILABLE` | Withheld for lack of read access; never resent. Restore access for later events. |
-| `412 WEBHOOK_VERSION_CONFLICT` | The endpoint changed since your `If-Match` version; nothing changed. Read it again and review what changed before you update it. |
-| `428 WEBHOOK_VERSION_REQUIRED` | A `PATCH` without `If-Match`; nothing changed. Send the `ETag` from `GET` in `If-Match`. |
-| `503 WEBHOOK_AUTOMATION_AMOUNTS_UNAVAILABLE` | Whether the credential may see automation amounts could not be read; nothing is saved. Retry shortly. |
+| Code | When | What to do |
+| --- | --- | --- |
+| `400 WEBHOOK_EVENT_UNKNOWN` | An `events` entry is not an event TetraFi sends; `details.acceptedKeys` lists the ones you can subscribe to. | Subscribe only to listed events. |
+| `403 WEBHOOK_PRINCIPAL_UNRESOLVED` | The credential cannot be recorded as the endpoint's accountable principal. | Use a member session, a member's API key or a service account of this workspace. |
+| `403 WEBHOOK_AUTOMATION_AMOUNTS_NOT_READABLE` | Creating or updating with automation events, the credential may not see the amounts of every automation in the workspace; nothing is saved. | Use a member or service account that can read every account the automations use, or leave the automation events out. |
+| `404 WEBHOOK_NOT_FOUND` | No endpoint with that id in this workspace. | Use an id from the webhook list. |
+| `404 WEBHOOK_DELIVERY_NOT_FOUND` | The delivery id is not in this endpoint's log. | Use an id from its delivery log. |
+| `409 WEBHOOK_EXISTS` | The workspace already has an endpoint for that URL. | Use it, or register another URL. |
+| `409 WEBHOOK_CONFLICT` | The endpoint's state does not allow this action, such as a paused endpoint. | Resume it or read its state, then send again. |
+| `409 WEBHOOK_REDELIVERY_REFUSED` | Not resendable now, such as while paused or an attempt is pending. | Resume, or wait for the pending attempt. |
+| `409 WEBHOOK_REDELIVERY_NOT_AVAILABLE` | Withheld for lack of read access; never resent. | Restore access for later events. |
+| `412 WEBHOOK_VERSION_CONFLICT` | The endpoint changed since your `If-Match` version; nothing changed. | Read it again and review what changed before you update it. |
+| `428 WEBHOOK_VERSION_REQUIRED` | A `PATCH` without `If-Match`; nothing changed. | Send the `ETag` from `GET` in `If-Match`. |
+| `503 WEBHOOK_AUTOMATION_AMOUNTS_UNAVAILABLE` | Whether the credential may see automation amounts could not be read; nothing is saved. | Retry shortly. |
 
 </Accordion>
 
-Next: [Order status](/trade/order-status), the state behind an event, and every [event type](/reference/webhook-events).
 
 </View>
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Order status" icon="list-check" href="/trade/order-status">The state behind an event.</Card>
+  <Card title="Event catalogue" icon="bell" href="/reference/webhook-events">Every event type.</Card>
+</CardGroup>

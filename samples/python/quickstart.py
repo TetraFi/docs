@@ -7,7 +7,6 @@ import re
 import secrets
 import sys
 import time
-from decimal import Decimal, ROUND_DOWN, localcontext
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import quote as url_quote
@@ -55,33 +54,29 @@ def required(name):
     return value
 
 
-def minimum_receive(amount, bps, decimals):
-    if (not isinstance(amount, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", amount)
-            or not re.fullmatch(r"0|[1-9][0-9]{0,3}", bps)
-            or type(decimals) is not int or not 0 <= decimals <= 255):
-        raise ValueError("Invalid decimal amount, slippage (0-9999 bps), or asset decimals (0-255).")
-    with localcontext() as ctx:
-        ctx.prec = len(amount) + decimals + 5
-        minimum = (Decimal(amount) * (10000 - int(bps)) / 10000).quantize(
-            Decimal(1).scaleb(-decimals), rounding=ROUND_DOWN)
-    if not minimum:
-        raise ValueError("Minimum receive must be positive; this amount is below the asset precision.")
-    return format(minimum, "f")
+def quote_id_of(item):
+    return item.get("quoteId") or item.get("marketQuoteId")
 
 
-def order_body(quote, assets):
-    body = {"kind": "quote", "quoteId": quote["id"]}
-    if quote.get("minReceiveRequired") is True:
-        buy = quote["buy"]
-        decimals = [deployment["decimals"]
-                    for item in assets["items"] if item["asset"] == buy["asset"]
-                    for variant in item["variants"] if variant["kind"] == "native"
-                    for deployment in variant["deployments"]
-                    if not buy.get("network") or deployment["network"] == buy["network"]]
-        if not decimals:
-            raise ValueError("RECEIVE_ASSET_DECIMALS_MISSING")
-        bps = os.environ.get("TETRAFI_SLIPPAGE_BPS") or "50"
-        body["minReceive"] = minimum_receive(buy["amount"], bps, min(decimals))
+def order_body(quote, slippage_bps=None):
+    # A firm quote (quoteId, q_) is ordered as it stands: no protection. A market quote
+    # (marketQuoteId, mq_) needs exactly one: your slippageBps against its estimate, or its own
+    # minReceive (maxPay on a buyAmount request). Execution never goes past it.
+    if quote.get("quoteId"):
+        return compact({"kind": "quote", "quoteId": quote["quoteId"]})
+    body = {"kind": "market", "marketQuoteId": quote["marketQuoteId"]}
+    if slippage_bps is None:
+        slippage_bps = os.environ.get("TETRAFI_SLIPPAGE_BPS")
+    if slippage_bps:
+        if not re.fullmatch(r"0|[1-9][0-9]{0,3}", slippage_bps):
+            raise ValueError("Slippage is 0-9999 bps.")
+        body["slippageBps"] = int(slippage_bps)
+    elif quote.get("minReceive"):
+        body["minReceive"] = quote["minReceive"]["amount"]
+    elif quote.get("maxPay"):
+        body["maxPay"] = quote["maxPay"]["amount"]
+    else:
+        raise ValueError("This market quote states no bound; pass TETRAFI_SLIPPAGE_BPS.")
     return compact(body)
 
 
@@ -91,10 +86,11 @@ def record_path(quote_id):
     return Path(f"tetrafi-order-{quote_id}.json")
 
 
-def save_and_load(path, quote, assets):
+def save_and_load(path, quote):
+    quote_id = quote_id_of(quote)
     if not path.exists() and not path.is_symlink():
-        record = {"quoteId": quote["id"], "idempotencyKey": secrets.token_hex(16),
-                  "exactBody": order_body(quote, assets)}
+        record = {"quoteId": quote_id, "idempotencyKey": secrets.token_hex(16),
+                  "exactBody": order_body(quote)}
         # Exclusive creation: a competing run cannot overwrite the first key.
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as output:
@@ -102,10 +98,10 @@ def save_and_load(path, quote, assets):
     if path.is_symlink() or not path.is_file():
         raise ValueError("Order record is not a regular file.")
     record = json.loads(path.read_text(encoding="utf-8"))
-    if (record["quoteId"] != quote["id"]
+    if (record["quoteId"] != quote_id
             or not re.fullmatch(r"[a-f0-9]{32}", record["idempotencyKey"])
             or not isinstance(record["exactBody"], str)
-            or json.loads(record["exactBody"])["quoteId"] != quote["id"]):
+            or quote_id_of(json.loads(record["exactBody"])) != quote_id):
         raise ValueError("Order record is unreadable or mismatched. Do not replace it with a new key.")
     return record
 
@@ -116,7 +112,7 @@ def check_order_answer(order, quote_id):
                        for key in ("kind", "orderId", "statusUrl", "status"))
             or not order["statusUrl"].startswith("/api/v1/orders/")
             or type(order.get("terminal")) is not bool
-            or order.get("quoteId") not in (None, quote_id)):
+            or quote_id_of(order) not in (None, quote_id)):
         raise ValueError("Order answer is unreadable; it is not proof that nothing was placed.")
 
 
@@ -138,8 +134,7 @@ def main():
 
     def tetrafi(method, path, body="", extra=None):
         data = body.encode()
-        headers = {"X-API-Key": api_key, "Accept": "application/json",
-                   "TetraFi-Version": "2026-11-17"}
+        headers = {"X-API-Key": api_key, "Accept": "application/json"}
         headers.update(extra or {})
         if data:
             headers["Content-Type"] = "application/json"
@@ -184,67 +179,63 @@ def main():
         request["filters"] = {"venues": {"include": venues.split(",")}}
     quotes = tetrafi("POST", "/api/v1/quotes", compact(request))
 
-    # Quotes arrive best first. Take the first quote you can order now.
-    quote = next((item for item in quotes["quotes"]
-                  if (item.get("next") or {}).get("kind") == "order"), None)
+    # Two lists, each best first: quotes (firm, quoteId q_, exact until
+    # expiresAt) and marketQuotes (an estimate, marketQuoteId mq_, never
+    # filled below minReceive). Take the first you can order now, firm first.
+    def orderable(item):
+        return (item.get("next") or {}).get("kind") == "order"
+    quote = next((item for item in quotes["quotes"] if orderable(item)),
+                 next((item for item in quotes["marketQuotes"]
+                       if orderable(item)), None))
     if quote is None:
-        sources = [{"venue": item["venue"]["id"], "status": item["status"],
-                    "reason": item.get("reason")} for item in quotes["sources"]]
+        sources = [{"venue": item["venue"]["id"], "offer": item.get("offer"),
+                    "status": item["status"], "reason": item.get("reason")}
+                   for item in quotes["sources"]]
         error = {"error": "NO_ACTIONABLE_QUOTE", "sources": sources}
         raise ValueError(compact(error))
     venue = quote["legs"][0]["venue"]
-    print(compact({"quoteId": quote["id"], "venue": venue["id"],
+    print(compact({"id": quote_id_of(quote), "venue": venue["id"],
                    "mode": venue["integrationMode"],
                    "sell": quote["sell"]["amount"],
-                   "buy": quote["buy"]["amount"], "next": quote["next"]["kind"],
-                   "expiresAt": quote["expiresAt"]}), file=sys.stderr)
+                   "buy": quote["buy"]["amount"],
+                   "minReceive": quote.get("minReceive"),
+                   "next": quote["next"]["kind"],
+                   "until": quote.get("expiresAt") or quote.get("orderableUntil")}),
+          file=sys.stderr)
     # endregion
 
     if os.environ.get("TETRAFI_PLACE_ORDER") != "1":
-        print(compact({"quoteId": quote["id"], "ordered": False}))
+        print(compact({"quoteId": quote_id_of(quote), "ordered": False}))
         return
-
-    # region quickstart-assets
-    # The asset catalogue, read only for minReceive: the receive asset's
-    # decimals, from GET /assets narrowed to the quote's receive network.
-    assets = {"items": []}
-    if quote.get("minReceiveRequired") is True:
-        network = quote["buy"].get("network")
-        narrow = f"&network={url_quote(network, safe='')}" if network else ""
-        cursor = ""
-        while True:  # follow nextCursor to the last page
-            query = f"&cursor={url_quote(cursor, safe='')}" if cursor else ""
-            page = tetrafi("GET", f"/api/v1/assets?limit=200{narrow}{query}")
-            assets["items"] += page["items"]
-            cursor = page.get("nextCursor") or ""
-            if not cursor:
-                break
-    # endregion
 
     # region quickstart-order
     # Save quote id, Idempotency-Key and exact body before sending.
-    # order_body applies slippage and rounds minReceive down when required.
-    record = record_path(quote["id"])
+    # order_body: a firm quote as it stands, a market quote with one bound.
+    quote_id = quote_id_of(quote)
+    record = record_path(quote_id)
     try:
-        saved = save_and_load(record, quote, assets)
+        saved = save_and_load(record, quote)
         idempotency_key = saved["idempotencyKey"]
         placed = tetrafi("POST", "/api/v1/orders", saved["exactBody"],
                          {"Idempotency-Key": idempotency_key})
-        check_order_answer(placed, quote["id"])
+        check_order_answer(placed, quote_id)
     except Exception:
-        recovery(record, quote["id"])
+        recovery(record, quote_id)
         raise
     print(f"Order request saved in {record}; reuse it for every retry.",
           file=sys.stderr)
-    print(compact({"kind": placed["kind"], "quoteId": placed.get("quoteId")}),
-          file=sys.stderr)
+    print(compact({"kind": placed["kind"], "mode": placed.get("mode"),
+                   "quoteId": quote_id_of(placed)}), file=sys.stderr)
     # endregion
 
     # region quickstart-status
     # terminal says whether status can still change; next says what to do.
     order = tetrafi("GET", placed["statusUrl"])
-    print(compact({"kind": order["kind"], "status": order["status"],
-                   "terminal": order["terminal"], "next": order.get("next"),
+    print(compact({"kind": order["kind"], "mode": order.get("mode"),
+                   "status": order["status"], "terminal": order["terminal"],
+                   "filledQuantity": order.get("filledQuantity"),
+                   "averagePrice": order.get("averagePrice"),
+                   "next": order.get("next"),
                    "idempotencyKey": idempotency_key}))
     # endregion
 
@@ -263,27 +254,29 @@ def main():
 
 def self_test():
     secret = bytes(range(32)).hex()
-    body = b'{"quoteId":"q_example","minReceive":"9.95"}'
+    body = b'{"kind":"market","marketQuoteId":"mq_example","minReceive":"9.95"}'
     path = "/api/v1/orders"
     nonce = "Ex4mpleNonce_0123456789"
     write = sign_request(secret, "POST", path, body, 1795000000, nonce)
     read = sign_request(secret, "GET", path + "?limit=5", b"", 1795000000)
     changed = sign_request(secret, "POST", path, body.replace(b"9.95", b"9.96"),
                            1795000000, nonce)
-    assert write["X-Signature"] == "1d39eb3481420b8969e52a21aafb0bd446678ae0db576e92d3662f99ca4792f8"
+    assert write["X-Signature"] == "1cdffbc1b6c2bb054485fab5f355879fa8beeeb4c6d24cb4f971ce30e12d50ae"
     assert write["X-Nonce"] == nonce
     assert read["X-Signature"] == "29c51b5c2e63a4c97526add948df624234cc531952995ebb761bd1c50be47e54"
     assert "X-Nonce" not in read
     assert changed["X-Signature"] != write["X-Signature"]
-    assert minimum_receive("10.003", "50", 2) == "9.95"
-    assert minimum_receive("9007199254740993.23", "0", 2) == "9007199254740993.23"
+    assert order_body({"quoteId": "q_1", "expiresAt": "x"}, "50") == '{"kind":"quote","quoteId":"q_1"}'
+    market = {"marketQuoteId": "mq_1", "minReceive": {"asset": "ETH", "amount": "0.0031"}}
+    assert order_body(market, "") == '{"kind":"market","marketQuoteId":"mq_1","minReceive":"0.0031"}'
+    assert order_body(market, "30") == '{"kind":"market","marketQuoteId":"mq_1","slippageBps":30}'
     try:
-        minimum_receive("0.01", "50", 2)
+        order_body({"marketQuoteId": "mq_1"}, "")
     except ValueError as error:
-        assert "positive" in str(error)
+        assert "no bound" in str(error)
     else:
-        raise AssertionError("zero minimum must be refused")
-    print("Python quickstart: signing vectors and exact minimum receive pass")
+        raise AssertionError("a market quote without a bound must be refused")
+    print("Python quickstart: signing vectors and order bodies pass")
 
 
 if __name__ == "__main__":

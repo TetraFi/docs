@@ -12,13 +12,23 @@ request=$(jq -n --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" \
   } + (if $venues == "" then {} else {filters: {venues: {include: ($venues | split(","))}}} end)')
 quotes=$(tetrafi POST /api/v1/quotes "$request")
 
-# Quotes arrive best first (most received, net of fees). Take the best one you can order now.
+# Two lists, each best first (most received, net of fees): quotes holds firm quotes (quoteId q_,
+# the venue's exact price until expiresAt) and marketQuotes holds market quotes (marketQuoteId mq_,
+# an estimate never filled below its minReceive). Take the best one you can order now, firm first.
 # If there is none, sources lists every venue asked with its status and reason.
-quote=$(jq -c 'first(.quotes[] | select(.next.kind == "order")) // empty' <<<"$quotes")
-[[ -n $quote ]] || fail_no_actionable_quote "$quotes"
-quote_id=$(jq -r '.id' <<<"$quote")
-jq -c '{quoteId: .id, venue: .legs[0].venue.id, mode: .legs[0].venue.integrationMode,
-  sell: .sell.amount, buy: .buy.amount, next: .next.kind, expiresAt}' <<<"$quote" >&2
+firm=$(jq -c 'first(.quotes[] | select(.next.kind == "order")) // empty' <<<"$quotes")
+market=$(jq -c 'first(.marketQuotes[] | select(.next.kind == "order")) // empty' <<<"$quotes")
+if [[ -n $firm ]]; then
+  quote_id=$(jq -r '.quoteId' <<<"$firm")
+  jq -c '{quoteId, venue: .legs[0].venue.id, mode: .legs[0].venue.integrationMode,
+    sell: .sell.amount, buy: .buy.amount, next: .next.kind, expiresAt}' <<<"$firm" >&2
+elif [[ -n $market ]]; then
+  quote_id=$(jq -r '.marketQuoteId' <<<"$market")
+  jq -c '{marketQuoteId, venue: .legs[0].venue.id, mode: .legs[0].venue.integrationMode,
+    sell: .sell.amount, buy: .buy.amount, minReceive, next: .next.kind, orderableUntil}' <<<"$market" >&2
+else
+  fail_no_actionable_quote "$quotes"
+fi
 ```
 
 ```javascript Node.js
@@ -28,18 +38,22 @@ const venues = process.env.TETRAFI_VENUES;
 if (venues) request.filters = { venues: { include: venues.split(',') } };
 const quotes = await tetrafi('POST', '/api/v1/quotes', json(request));
 
-// Quotes arrive best first. Take the first quote you can order now.
-const quote = quotes.quotes.find((item) => item.next?.kind === 'order');
+// Two lists, each best first: quotes (firm, quoteId q_, exact until
+// expiresAt) and marketQuotes (an estimate, marketQuoteId mq_, never
+// filled below minReceive). Take the first you can order now, firm first.
+const orderable = (item) => item.next?.kind === 'order';
+const quote = quotes.quotes.find(orderable)
+  ?? quotes.marketQuotes.find(orderable);
 if (!quote) {
-  const sources = quotes.sources.map(({ venue, status, reason }) => ({
-    venue: venue.id, status, reason: reason ?? null,
+  const sources = quotes.sources.map(({ venue, offer, status, reason }) => ({
+    venue: venue.id, offer: offer ?? null, status, reason: reason ?? null,
   }));
   throw new Error(json({ error: 'NO_ACTIONABLE_QUOTE', sources }));
 }
-console.error(json({ quoteId: quote.id, venue: quote.legs[0]?.venue.id,
+console.error(json({ id: quoteIdOf(quote), venue: quote.legs[0]?.venue.id,
   mode: quote.legs[0]?.venue.integrationMode, sell: quote.sell.amount,
-  buy: quote.buy.amount, next: quote.next.kind,
-  expiresAt: quote.expiresAt }));
+  buy: quote.buy.amount, minReceive: quote.minReceive ?? null,
+  next: quote.next.kind, until: quote.expiresAt ?? quote.orderableUntil }));
 ```
 
 ```python Python
@@ -50,36 +64,46 @@ if venues:
     request["filters"] = {"venues": {"include": venues.split(",")}}
 quotes = tetrafi("POST", "/api/v1/quotes", compact(request))
 
-# Quotes arrive best first. Take the first quote you can order now.
-quote = next((item for item in quotes["quotes"]
-              if (item.get("next") or {}).get("kind") == "order"), None)
+# Two lists, each best first: quotes (firm, quoteId q_, exact until
+# expiresAt) and marketQuotes (an estimate, marketQuoteId mq_, never
+# filled below minReceive). Take the first you can order now, firm first.
+def orderable(item):
+    return (item.get("next") or {}).get("kind") == "order"
+quote = next((item for item in quotes["quotes"] if orderable(item)),
+             next((item for item in quotes["marketQuotes"]
+                   if orderable(item)), None))
 if quote is None:
-    sources = [{"venue": item["venue"]["id"], "status": item["status"],
-                "reason": item.get("reason")} for item in quotes["sources"]]
+    sources = [{"venue": item["venue"]["id"], "offer": item.get("offer"),
+                "status": item["status"], "reason": item.get("reason")}
+               for item in quotes["sources"]]
     error = {"error": "NO_ACTIONABLE_QUOTE", "sources": sources}
     raise ValueError(compact(error))
 venue = quote["legs"][0]["venue"]
-print(compact({"quoteId": quote["id"], "venue": venue["id"],
+print(compact({"id": quote_id_of(quote), "venue": venue["id"],
                "mode": venue["integrationMode"],
                "sell": quote["sell"]["amount"],
-               "buy": quote["buy"]["amount"], "next": quote["next"]["kind"],
-               "expiresAt": quote["expiresAt"]}), file=sys.stderr)
+               "buy": quote["buy"]["amount"],
+               "minReceive": quote.get("minReceive"),
+               "next": quote["next"]["kind"],
+               "until": quote.get("expiresAt") or quote.get("orderableUntil")}),
+      file=sys.stderr)
 ```
 
 ```typescript TypeScript SDK
 // Ask every venue at once: sell exactly 10 USDC, buy ETH, unless TETRAFI_QUOTE_REQUEST names your own
-// request. Each quote is held by its id.
+// request. The answer lists firm quotes (the venue's exact price until `expiresAt`) and market quotes (an
+// estimate, filled within a minimum), each held by its id.
 let request = given;
 if (!request) {
   if (!usdc || !eth) throw new Error('This workspace cannot reach USDC and ETH yet.');
   request = { sell: { asset: usdc.asset }, buy: { asset: eth.asset }, sellAmount: '10' };
 }
-const set = await client.quote(request);
+const answer = await client.getTradeOptions(request);
 // Every venue that was considered says what happened, including the ones that gave no quote and why.
-const notQuoted = set.sources.filter((source) => source.status !== 'answered')
+const notQuoted = answer.sources.filter((source) => source.status !== 'answered')
   .map((source) => `${source.venue.id}: ${source.status}`);
-// Quotes arrive best first. Take the first one you can act on right now.
-const best: Quote | undefined = set.quotes.find((quote) => quote.next.kind === 'order');
+// `best` ranks both kinds together. Take the first option you can act on right now.
+const best: TradeOption | undefined = answer.best.find((option) => option.next.kind === 'order');
 if (!best) throw new Error(`No quote can be ordered yet. Not quoted: ${notQuoted.join('; ') || 'none'}`);
 ```
 

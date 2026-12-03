@@ -86,8 +86,9 @@ base="/api/v1/workspaces/$workspace/venue-accounts/$account"
 
 # region credit-ledger
 # The ledger: signed positions and the credit line from the last recorded observation. A key never starts
-# a venue read: source is recorded, and stale is true past an hour. 409 LEDGER_NOT_OBSERVED means nothing
-# is recorded yet; a member opening the account in the app records a read.
+# a venue read: source is recorded, and stale is true past an hour.
+# 409 VENUE_ACCOUNT_READ_NOT_OBSERVED: nothing is recorded yet;
+# a member opening the account in the app queues a read.
 if ledger=$(tetrafi GET "$base/ledger" 2>/dev/null); then
   jq -c '{source, stale, observedAt, readAt, positions: [.positions[] | {asset, amount}]}' <<<"$ledger" >&2
 else

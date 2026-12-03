@@ -1,7 +1,7 @@
 ---
 title: "Conventions"
-description: "The rules every TetraFi API request and response follows: amounts, times, ids, chains, paging, errors, request ids, rate limits, idempotency and versioning."
-keywords: ["pagination", "cursor", "decimals", "CAIP-2", "camelCase", "batch", "time format", "idempotency", "request id", "API version"]
+description: "The rules every TetraFi API request and response follows: amounts, times, ids, chains, paging, errors, request ids, rate limits, idempotency and how the API changes."
+keywords: ["pagination", "cursor", "decimals", "CAIP-2", "camelCase", "batch", "time format", "idempotency", "request id", "changelog"]
 ---
 
 import ConventionsPaging from '/snippets/samples/conventions-paging.mdx';
@@ -19,7 +19,7 @@ These rules hold on every endpoint, so implement them once. The examples order n
 | **Match on `error`** | Never on `message`: every refusal has one body ([Errors and refusals](/trade/errors)). |
 | **Idempotency-Key** | On every `POST /api/v1/orders`: a retry returns the first answer ([Idempotency](#rate-limits-and-idempotency)). |
 | **429 means wait** | Wait `Retry-After`, then retry ([Rate limits](/reference/rate-limits)). |
-| **Pinned version** | A key is answered in the version it pinned when created ([Versioning](#versioning)). |
+| **One current shape** | No version header or pin: every change lands in place, with a [Changelog](/changelog) line ([How the API changes](#how-the-api-changes)). |
 
 ## Requests
 
@@ -31,7 +31,7 @@ Base URL `https://api.tetrafi.io`; every path starts with `/api/v1`.
 | Base URL | `https://api.tetrafi.io`. Every path starts with `/api/v1`. |
 | Credentials | `X-API-Key` on every request, plus a signature when request signing is on ([Authentication](/authentication)). |
 | Workspace | The key implies its workspace, so it needs no `X-Workspace-Id`; a path under `/api/v1/workspaces/{workspaceId}/` names it. A header you send anyway must be the key's own. |
-| Version | Optional `TetraFi-Version: YYYY-MM-DD`. Without it, a key's requests use the version it pinned when created ([Versioning](#versioning)). |
+| Paths | A workspace's records sit under `/api/v1/workspaces/{workspaceId}/`. Orders are the exception, on purpose: `/api/v1/orders`, `/api/v1/orders/{orderId}`, `/api/v1/orders:cancel` and `/api/v1/orders:aggregate` stay at the top level, the short path every integration calls. A key already names its workspace; a signed-in session names it with `X-Workspace-Id`. Quotes and prices name no workspace either. |
 | Bodies | JSON, sent with `Content-Type: application/json`. |
 </Accordion>
 
@@ -58,7 +58,7 @@ Example outputs across these docs were recorded on test networks, so some show t
 | --- | --- |
 | Amount precision | At most the asset's decimals. More is refused with `400 AMOUNT_PRECISION_EXCEEDED` (`details.field`, `details.decimals`, `details.allowed`) before any quote or funding check. |
 | Ids | Never parse or validate their shape. Example: `"q_01JAY7Q5M3ZK8V2N4R6T8W0XYB"`. |
-| Variants | A record whose shape depends on a tag (`kind`, `status`), such as `"kind": "basicTrade"`, can gain variants. Branch on the tag, read a known variant's fields only inside its branch, and keep a default branch for one you do not know. In the TypeScript SDK (not published yet; see [SDK and samples](/sdk)), narrow with `isVariant(value, tag, name)`: comparing the tag with `===` does not narrow to that variant's fields. |
+| Variants | A record whose shape depends on a tag (`kind`, `status`), such as `"kind": "market"`, can gain variants. Branch on the tag, read a known variant's fields only inside its branch, and keep a default branch for one you do not know. In the TypeScript SDK (not published yet; see [SDK and samples](/sdk)), narrow with `isVariant(value, tag, name)`: comparing the tag with `===` does not narrow to that variant's fields. |
 | Lifecycle | A record's lifecycle is always `status`, such as `"status": "settled"`; an observation of a figure read from a venue or ledger keeps `state` (`observed`, `notStarted`, …). |
 </Accordion>
 
@@ -148,23 +148,12 @@ A limit answers `429` with `Retry-After`; an `Idempotency-Key` makes a retry ret
 
 </Accordion>
 
-## Versioning
+## How the API changes
 
-The API is versioned by date. The one supported version today is `2026-11-17`.
+There is one API and one current shape: no dated versions, no version header and no version pin.
 
-<Accordion title="Pins, requests, webhooks and upgrading">
-| Rule | Detail |
-| --- | --- |
-| Your key's pin | Every API key records the version current when it was created, and its requests are answered in that version. |
-| One request | Send `TetraFi-Version: YYYY-MM-DD` to choose the version of that request. A value that is not exactly one supported date answers `400 API_VERSION_UNSUPPORTED` before anything runs. |
-| The answer | Every response names its version in a `TetraFi-Version` header. |
-| Read your pin | `GET /api/v1/me` answers your key's pinned version in `apiVersion`. |
-| Webhooks | Each endpoint records the version current when it was created, readable as `apiVersion` on the endpoint; every body carries it as `apiVersion`. Move an endpoint's pin with `PATCH …/webhooks/{webhookId}` and `{"apiVersion": "YYYY-MM-DD"}`, without recreating it. |
-| Upgrading | Test a newer version by sending its date in `TetraFi-Version`, then create a new key, which pins the newest version, and retire the old one. Move each webhook's pin when your receiver is ready. |
-</Accordion>
-
-<Accordion title="What can change within a version">
-  Within a version, changes are additive: new operations, optional fields, headers, enumeration values, variants and error codes ([Designed to grow](#designed-to-grow)). A breaking change ships only as a new dated version. Until the launch date in the [Compatibility](/compatibility) policy, a change can still rename or remove something in place; each one is listed in the [Changelog](/changelog) with what to change.
+<Accordion title="Changes and what to do">
+  Every change lands in place and is listed in the [Changelog](/changelog) on the day it ships. Most are additive: new operations, optional fields, headers, enumeration values, variants and error codes ([Designed to grow](#designed-to-grow)). A change that is not backward compatible is marked **Breaking** there, with what to change in your client. The [Compatibility](/compatibility) policy says what your client should tolerate.
 </Accordion>
 
 ## Designed to grow
@@ -174,12 +163,11 @@ Routes over several venues, mixed signers, non-EVM signing and broker trading ar
 <Accordion title="What your client tolerates">
 | What can grow | What your client does |
 | --- | --- |
-| Order kinds | `basicTrade` today; routed trades and others come as new `kind` values. Every kind carries `orderId`, `kind`, `status`, `terminal`, `statusUrl` and `next`: follow those on a kind you do not know, and never resubmit it. |
+| Order kinds and modes | `kind` is `quote`, `market` or `limit`, `mode` is `basic` or `advanced`; others come as new values. Every order carries `orderId`, `kind`, `mode`, `status`, `terminal`, `statusUrl` and `next`: follow those on a value you do not know, and never resubmit it. |
 | Union variants and step `type`s | Branch on the tag (`kind`, `type`), keep a default branch, and ignore a variant you do not know. Never sign a step whose `type` you do not know. |
 | Signers, legs and networks | `legs`, `signing.signers`, `operation.steps` and `fills` hold one item today and can hold several. They point at each other by `legId` and `stepId`, never by position. A step's `signer` (`you`, `tetrafi` or `venue`) says who signs it: sign only `you`. A field that names one venue or signer keeps its meaning: the single-venue summary, or the first paying leg's. |
 | `details` keys | Per code, and can grow. Read the keys you know, such as `legId`, `stepId` and `venueId`; ignore the rest. |
 | `venue` on a leg | Can be `null`, on a leg no venue runs. Read `legs[].venue` as optional. |
 | Generating a client | Open enumerations are published as `anyOf` an `enum` and a plain `string`, marked `x-extensible-enum`. Generate them as the known values or any string, never as a closed enum that fails to parse a new value. |
-| Your version | Read your key's pin at `GET /api/v1/me` (`apiVersion`); move a webhook's pin with `PATCH` and `apiVersion` ([Versioning](#versioning)). |
-| After launch | A breaking change ships only in a new dated version, which you reach when you choose. Until launch, changes land in place and are listed in the [Changelog](/changelog). |
+| Breaking changes | Rare, and they land in place like every change, marked **Breaking** in the [Changelog](/changelog) with what to change ([How the API changes](#how-the-api-changes)). |
 </Accordion>

@@ -1,120 +1,148 @@
 ---
-title: "Firmness and requotes"
-description: "Read what a quote commits to and until when, and ask its venue again to change how it executes, get an executable price or refresh it after it expires."
-keywords: ["firm quote", "indicative", "expiry", "expiresAt", "TTL", "requote"]
+title: "Firm and market quotes"
+description: "A firm quote holds an exact amount until it expires; a market quote is an estimate filled within your slippage. Read which you hold, until when, and ask its venue again."
+keywords: ["firm quote", "market quote", "quoteId", "marketQuoteId", "expiresAt", "orderableUntil", "lastLook", "types", "requote"]
 ---
 
 import RequoteAgain from '/snippets/samples/requote-again.mdx';
 import RequoteProtection from '/snippets/samples/requote-protection.mdx';
 import RequoteExpired from '/snippets/samples/requote-expired.mdx';
 
-Before you order, know what a price commits to, and until when.
+Before you order, know what a quote commits to, and until when.
 
 <View title="In the app" icon="browser">
 
 ## At a glance
 
-Filter the quotes in **Trade** by what they commit to:
+**Trade** shows one card per venue: its market price when it has one now, otherwise its firm price.
 
-| Filter | What it guarantees |
+| Card | What it guarantees |
 | --- | --- |
-| **Firm** | The venue delivers exactly what it quoted while the quote holds. |
-| **Executable** | The venue trades while the quote holds; delivery may move a little, within your price protection. |
-| **Indicative** | Nothing: the venue's current price, asked again when you order. |
-| **Needs a step** | Something comes first, such as funding or a requote. |
+| **Firm** | The venue delivers exactly the amount shown, if you accept before the countdown ends. |
+| **Market** | An estimate, filled at the venue's price when the order runs, never past your slippage. It reads **Live** and updates itself. |
+| **Price on request** | A desk whose firm price was not asked this time. Select **Get firm price**. |
 
 ## Lifetime and requotes
 
-**Valid for** shows how long each quote holds. Order while the review reads **Quote held**; once it reads **Quote expired**, select **Requote** or **Requote and execute**. If no replacement comes back, the app says **Quote expired; no replacement quote was available. Nothing was ordered.**
+Accept a firm quote before its countdown ends. An expired firm card stays greyed out with **Get new price**, which asks the venue again; nothing is ordered until you confirm. An expired market card offers **Refresh estimate**, which reads the venue's price again.
 
-## Ask for firm prices
+## Ask for firm quotes
 
-On a quote that is not firm, select **Get firm quote**, then **Execute at the firm price** while it holds.
+On a market card, or a desk under **Price on request**, select **Get firm price**: the card becomes a firm price with a countdown. **Firm quotes only** in **More filters** asks every desk for a firm quote.
 
 </View>
 
 <View title="With the API" icon="code">
 
-Each quote states it in `quality`, and until when in `expiresAt`.
-
 ## At a glance
 
-Order any of them only when `next.kind` is `order`.
+Firm quotes arrive in `quotes`, market quotes in `marketQuotes`. Order one only when its `next.kind` is `order`.
 
-| `quality` | What it guarantees |
-| --- | --- |
-| `firm` | The venue delivers exactly `buy.amount` until `expiresAt`, the ordering deadline. |
-| `executable` | The venue trades until `expiresAt`, the ordering deadline. Delivery may move, but never below `minOut`. |
-| `indicative` | Nothing: it is the venue's current price. Order it with `minReceive`. |
+| | Firm quote (`q_`) | Market quote (`mq_`) |
+| --- | --- | --- |
+| What it guarantees | The venue delivers exactly `buy.amount` for `sell.amount`. | An estimate: the fill is never below `minReceive` (or above `maxPay`). |
+| Order it | `{kind: "quote", quoteId}`, no protection | `{kind: "market", marketQuoteId}` with one protection ([Market orders](/trade/market-orders)) |
+| Until | `expiresAt` | `orderableUntil` |
+| Also states | `lastLook`, `executionStyle` | `risk`, `observedAt`, `executionStyle`; `lastLook` on a desk stream |
 
-## Firm, executable and indicative
+## What each covers
 
 <AccordionGroup>
-  <Accordion title="How to recognise each, and what firmness does not cover">
+  <Accordion title="What a firm quote does not cover">
 
-| `quality` | How to recognise it |
-| --- | --- |
-| `firm` | `expiresAt` set. `minOut` and `staleAfter` are `null`. |
-| `executable` | `expiresAt` set and `minOut` set by your [price protection](/search/how-it-works#filters-and-sort). `staleAfter` is `null`. Order-book and AMM quotes are executable. |
-| `indicative` | `expiresAt` `null` and `staleAfter` set. `minOut` is `null`. Order it with `minReceive` (below). |
-
-- Ordering a `firm` or `executable` quote whose `next.kind` is `fund` is refused with `409 FUNDING_SHORTFALL`.
-- Treat a `quality` you do not recognise as `indicative`.
-- No venue re-checks an accepted price before it fills: an order inside a firm quote's window trades at that price or is refused unsent.
+- The venue may still decline it where `lastLook` is `declared` ([Last look](#last-look-and-execution-style)).
+- Ordering a quote whose `next.kind` is `fund` is refused with `409 FUNDING_SHORTFALL`.
+- An order inside a firm quote's window trades at that exact price or is refused unsent; it is never asked again for you.
 - Firmness does not waive funding, wallet, permission or pre-trade checks. It does not mean the order will be accepted or settle immediately.
-- A [price](/search/prices) is never firm: only a quote can be.
+- A [price](/search/prices) is never firm: only a quote can be. An `indicative` row in `sources` is a reference price and cannot be ordered.
 
 </Accordion>
-  <Accordion title="Order an indicative quote" id="order-an-indicative-quote">
+  <Accordion title="Market quote risks" id="market-quote-risks">
 
-| Its `next.kind` | What to do |
+`risk` names what can move a market order's fill from its estimate: `bookMoves` (an order book), `venueReask` (the desk prices again at execution), `onChainSlippage` (a pool), `bridge`, `multiLeg`. An empty list means nothing can. Treat an unknown value as a risk.
+
+  </Accordion>
+</AccordionGroup>
+
+## Last look and execution style
+
+How the order runs, and whether the venue can still say no.
+
+<AccordionGroup>
+  <Accordion title="lastLook: can the venue decline?">
+
+| On | `lastLook` | Meaning |
+| --- | --- | --- |
+| A firm quote | `declared` | The venue may still decline it after you accept. Nothing then trades. |
+| A firm quote | `none` | The venue must fill it. |
+| A market quote priced from a desk's stream | `declared` | When the order runs, the desk may decline the fill or price past your bound. Nothing then trades. |
+| Any other market quote | absent | Last look is not declared. That is not a promise of a fill: an order book or pool fills within your bound or not at all. |
+
+  </Accordion>
+  <Accordion title="executionStyle: how the order runs">
+
+| `executionStyle` | How the order runs |
 | --- | --- |
-| `order` | Order it with `minReceive`, the least you accept. The venue is asked for its price when you order, and the trade happens only if it delivers at least that ([Orders](/trade/orders#venues-that-execute-within-your-limit)). |
-| `requote` | [Requote it](#requote-a-quote) to get an executable price first. |
+| `acceptById` | TetraFi accepts the venue's held firm quote by its id. |
+| `fokAtQuotedPrice` | TetraFi sends a fill-or-kill at exactly the quoted price: it fills at that price or better, or not at all. |
+| `fillWithinLimit` | The order fills within your bound (`minReceive` or `maxPay`), not at the estimate. Every market quote says this. |
+| `approveThenRequote` | Start the order before `expiresAt`. If needed, your wallet first approves the exact amount, then the venue is asked again for a price on the same wallet and network; it can never spend more or deliver less than the quote states. |
+
+New values may be added: treat one you do not know as other.
 
   </Accordion>
 </AccordionGroup>
 
 ## Lifetime and requotes
 
-- Order before `expiresAt`, read from the quote, never a timer started on your side.
-- Until `retainUntil`, ordering a lapsed quote answers `410 QUOTE_EXPIRED` with `next.kind: "requote"` and sends nothing: [requote the same id](#refresh-an-expired-quote).
-- After it, a requote or an order answers `410 REQUOTE_WINDOW_CLOSED` with `next.kind: "search"`: search again.
+- Order by the quote's own expiry, not your timer.
+- Up to 10 minutes after it lapsed, ordering it answers `410 QUOTE_EXPIRED` with `next.kind: "requote"` and sends nothing: [requote the same id](#refresh-an-expired-quote).
+- After that, an order or a requote answers `410 REQUOTE_WINDOW_CLOSED` with `next.kind: "search"`: search again.
 
-## Ask for firm prices
+## Ask for firm quotes
 
-`firmness` sets what desks are asked for; `filters.firmOnly` only removes results that are not firm. `firmness: "firm"` asks every eligible desk up front; `auto`, the default, asks a production desk only when named in `filters.venues.include`; `indicative` never asks.
+Each venue gives one quote: with `types` unset, its market quote when it has a price now, else its firm quote. `types: ["firm"]` asks every venue that sells firm quotes.
 
 <AccordionGroup>
-  <Accordion title="Desks that stream their RFQ (Keyrock)">
+  <Accordion title="Each types value">
 
-A desk whose RFQ streams replacement quotes (Keyrock) keeps the RFQ that a named default-mode request opened for about 150 seconds, and an order on that quote, with `minReceive`, takes the RFQ's latest price without asking the desk again. `firmness: "firm"` answers a firm quote within the desk's own validity (3 seconds for Keyrock). An API key's default request that does not name the desk gets its live price and opens no RFQ: name the venue to keep one open for a later order.
+| `types` | Each venue answers |
+| --- | --- |
+| Unset (the default) | A market quote (`mq_`) when it has a market price now: a desk's working price stream, an order book, a pool, a bridge or a solver. Otherwise a firm quote (`q_`), asked once: a desk with no stream, a stream that is down or stale, or a size above the stream's tiers. |
+| `["firm"]` | A firm quote from every venue that sells one, streaming desks included, each asked once. A venue that sells none reads `filteredOut` with the reason `typeNotRequested`. |
+| `["market"]` | Market quotes only. No desk is asked for a firm quote, so it is safe for polling. |
+
+A venue appears in `quotes` or `marketQuotes`, never both. A refused or capped firm ask leaves the desk's market quote standing, with the refusal as a `sources` row.
 
   </Accordion>
-  <Accordion title="How filters.firmOnly behaves">
+  <Accordion title="Unasked, short-lived or withdrawn desks">
 
-`filters.firmOnly` is `true`, or `false` (default).
+A venue whose firm quote was not asked on this request has a `sources` row with status `priceOnRequest` and reason `firmQuoteOnRequest`. This happens with `types: ["market"]` for a desk with no market price for your size, and with `types` unset for a venue that answered a market quote but also sells firm quotes. Ask it inside the request you made with `{kind: "venue", request, venue, types: ["firm"]}` (**Get firm price** in the app).
 
-- It drops executable estimates and indicative quotes after the venues answer. The same venues are asked, and the search counts against the [quote limit](/reference/rate-limits) as usual.
-- A venue that gave only estimates still reads `answered` in `sources`, with no quote in `quotes`.
-- Send it when you are about to trade and compare only committed amounts. Leave it out when you compare prices: an order book or a pool may give the best one, protected by `minOut`.
-- `filters.executableOnly` is refused with `400 INVALID_REQUEST`.
+That row sits beside a venue's market row only where a firm quote could still price. A market row with no price right now (`noMarketPrice`, `priceStreamStale`, `insufficientDepth`) keeps it. A market row that refuses the pair, chain route, size, account or wallet (`pairNotServed`, `amountBelowMinimum`, `notConnected`) is the venue's only row there, since a firm ask would meet the same refusal.
+
+A desk's firm answer with too little life left for an order to reach the venue in time, or one that arrives after its own life, is not held. With `types` unset it prices the desk's market quote instead: the order asks the desk again and checks your bound. With `types: ["firm"]` its row reads `unavailable` with the reason `firmQuoteTooShort`.
+
+A venue withdrawn from quotes until its fills can be matched to the quote, such as VALR's Simple Buy/Sell, is never asked: it reads `unsupported` with the reason `venueWithdrawn`.
+
+  </Accordion>
+  <Accordion title="Retired names">
+
+`firmness`, `filters.firmOnly` and `filters.executableOnly` are refused with `400 INVALID_REQUEST`. Use `types`.
 
 </Accordion>
 </AccordionGroup>
 
 ## Quote times
 
-Use the returned `expiresAt`: each venue type sets its own window, and network time or an older observation can leave less.
-
 <AccordionGroup>
   <Accordion title="Every quote time">
 
-<ResponseField name="expiresAt" type="string">On `firm` and `executable` quotes: the last time the quote can be ordered. It is not a settlement deadline.</ResponseField>
-<ResponseField name="staleAfter" type="string">On `indicative` quotes: when the price is old.</ResponseField>
-<ResponseField name="observedAt" type="string">On `indicative` quotes: when the venue's price or book was read.</ResponseField>
-<ResponseField name="retainUntil" type="string">On every held quote: the last time it can be requoted, 10 minutes after it lapsed (`expiresAt`, or `staleAfter` for an indicative quote).</ResponseField>
-<ResponseField name="firmAskAvailableAt" type="string">On desk quotes, when known: your workspace has reached the desk's firm-quote limit until then.</ResponseField>
+Use the returned times: each venue type sets its own window, and network time or an older observation can leave less.
+
+<ResponseField name="expiresAt" type="string">On a firm quote: the last instant an order is still sent to the venue in time, the venue's own expiry less its send margin and the order's budget. An order up to then is taken; after it, `410 QUOTE_EXPIRED`. It is not a settlement deadline.</ResponseField>
+<ResponseField name="orderableUntil" type="string">On a market quote: the last time it can be ordered.</ResponseField>
+<ResponseField name="observedAt" type="string">On a market quote: when the venue's price, book or pool was read.</ResponseField>
 
 When `next.kind` is `requote`, `next.needs` lists what the new quote needs from you, such as a trading wallet to name; an empty list means requote it as it is.
 
@@ -123,19 +151,18 @@ When `next.kind` is `requote`, `next.needs` lists what the new quote needs from 
 
 | Venue type | Window |
 | --- | --- |
-| Exchange or OTC desk (RFQ) | The venue's own quote terms. For example, Keyrock declares 3 seconds and Binance RFQ 30 seconds. |
-| Order book | At most 5 seconds from pricing, and never past the book's freshness or the request deadline. |
-| AMM or DEX | The route's returned deadline. A Basic Uniswap quote is held for at most 60 seconds. |
+| Exchange or OTC desk (firm quote) | The venue's own quote terms. For example, Keyrock declares 3 seconds and Binance RFQ 30 seconds. |
+| Order book or desk price stream (market quote) | 60 seconds from `observedAt`. A desk's market quote priced from its firm answer keeps that answer's expiry. |
+| AMM or DEX (market quote) | At most 60 seconds from `observedAt`. |
 | Solver | The solver's returned validity. |
-| Bridge | Native CCTP quotes have a 60-second window. Basic Across and Relay quotes are capped at 60 seconds, or their provider's expiry if earlier. |
-| Indicative | No orderable expiry: refresh after `staleAfter`, or requote. |
+| Bridge (market quote) | Native CCTP quotes have a 60-second window. Basic Across and Relay quotes are capped at 60 seconds, or their provider's expiry if earlier. |
 
   </Accordion>
 </AccordionGroup>
 
 ## Requote a quote
 
-Send a quote's id to get one new quote from its venue: to change how it executes (`source`, `deliverTo`, `corridor` or `priceProtectionBps`), to firm up a quote reading `next.kind: "requote"`, or to refresh it after expiry.
+Send a quote's id to get one new quote from its venue: to change `source`, `deliverTo`, `route`, `variant` or `slippageBps`, to ask for a firm quote, or after expiry.
 
 <Steps>
   <Step title="Send the quote id">
@@ -144,18 +171,19 @@ Send a quote's id to get one new quote from its venue: to change how it executes
     <RequoteAgain />
   </Step>
   <Step title="Order the new id">
-    The new quote's `requoteOf` names the original.
+    The new quote, of the same kind unless you sent `types: ["firm"]`, names the original in `requoteOf`.
 
 ```json Response (shortened) expandable
 {
-  "quotes": [
+  "quotes": [],
+  "marketQuotes": [
     {
-      "id": "q_01M5XJXN…",
-      "requoteOf": "q_01M5XJXM…",
-      "quality": "executable",
+      "marketQuoteId": "mq_01M5XJXN…",
+      "requoteOf": "mq_01M5XJXM…",
       "buy": { "asset": "USDT", "amount": "5.00685" },
-      "minOut": "4.99182",
-      "expiresAt": "2026-10-27T02:27:15.792Z",
+      "minReceive": { "asset": "USDT", "amount": "4.98182" },
+      "slippageBps": 50,
+      "orderableUntil": "2026-10-27T02:27:15.792Z",
       "next": { "kind": "order" }
     }
   ]
@@ -168,11 +196,13 @@ Send a quote's id to get one new quote from its venue: to change how it executes
   <Accordion title="Requote fields">
 
 <ParamField body="kind" type="string" required>`"requote"`.</ParamField>
-<ParamField body="requote" type="string" required>The quote id (`q_…`).</ParamField>
-<ParamField body="source" type="object">A different trading wallet per chain (`source.tradingWallets`), venue account (`source.venueAccountId`) or funding account (`source.fundingAccountId`), each a `financialAccountId` from the answer's `sourceOptions`.</ParamField>
+<ParamField body="requote" type="string" required>The quote id (`q_…` or `mq_…`).</ParamField>
+<ParamField body="types" type="string[]">`["firm"]` asks the venue for a firm quote, on `route` when you send one. Without it, the requote asks for the same kind again.</ParamField>
+<ParamField body="source" type="object">A different trading wallet per chain (`source.tradingWallets`), venue account (`source.accountId`) or funding account (`source.fundingAccountId`), each a `financialAccountId` from the answer's `sourceOptions`.</ParamField>
 <ParamField body="deliverTo" type="object">Where the output goes ([Where the output goes](/trade/wallets-and-accounts#where-the-output-goes)). With an API key, a venue account's output stays on the account.</ParamField>
-<ParamField body="corridor" type="object">`{"from": "<chain>", "to": "<chain>"}`: another chain pair the original listed in `corridors`.</ParamField>
-<ParamField body="priceProtectionBps" type="integer">0 to 1000, for the new quote's `minOut`.</ParamField>
+<ParamField body="route" type="object">`{"from": "<chain>", "to": "<chain>"}`: another chain route the original listed in `corridors`, or its own. The new quote's `routeChoice` then reads `pinned`, and so does every later refresh of it.</ParamField>
+<ParamField body="variant" type="object">`{sell?, buy?}`: another token version for a side, one the original listed in `variantOptions`.</ParamField>
+<ParamField body="slippageBps" type="integer">For a market quote: the slippage its new `minReceive` or `maxPay` is taken at.</ParamField>
 
 A field you leave out keeps the original's. The pair, amount, side and filters cannot change: sending them is `400 REQUOTE_FIELDS_CONFLICT`. For a different pair or amount, search again.
 
@@ -180,14 +210,15 @@ A field you leave out keeps the original's. The pair, amount, side and filters c
   <Accordion title="How a requote behaves">
 
 - The answer is JSON, never a stream.
-- The original stays orderable until its own `expiresAt`. Each quote can still be ordered once.
-- Only that venue is asked (for a route, every venue on that same route). If it declines, you get a named refusal; TetraFi never substitutes another venue.
+- The original stays orderable until its own `expiresAt` or `orderableUntil`. Each quote can still be ordered once.
+- Only that venue is asked (for a route, every venue on that same route), and `sources` lists only those venues. If it declines, you get a named refusal; TetraFi never substitutes another venue.
+- A requote on the quote's own route keeps its `routeChoice` reasons and `compared` from the first request: a card the ranker chose still reads `best`.
 - A requote counts against the [quote limit](/reference/rate-limits).
 
 </Accordion>
-  <Accordion title="Example: a different price protection">
+  <Accordion title="Example: a different slippage">
 
-Here a requote at 50 basis points lowers `minOut` from `4.99182` to `4.98181` on the same quoted amount:
+Here a market quote requoted at 50 basis points carries a `minReceive` 0.5% below its estimate, rounded up:
 
 <RequoteProtection />
 
@@ -196,7 +227,7 @@ Here a requote at 50 basis points lowers `minOut` from `4.99182` to `4.98181` on
 
 ## Refresh an expired quote
 
-Requote the same id, as above, while `retainUntil` holds.
+Requote the same id within 10 minutes of expiry.
 
 <Accordion title="Example">
 
@@ -204,7 +235,7 @@ Requote the same id, as above, while `retainUntil` holds.
 
 ```json Output
 {"error":"QUOTE_EXPIRED","next":{"kind":"requote","needs":[]}}
-{"quoteId":"q_01M5XJNK…","requoteOf":"q_01M5XJNB…","buy":"5.0068","expiresAt":"2026-10-27T02:22:49.076Z"}
+{"marketQuoteId":"mq_01M5XJNK…","requoteOf":"mq_01M5XJNB…","buy":"5.0068","orderableUntil":"2026-10-27T02:22:49.076Z"}
 ```
 
 </Accordion>
@@ -216,23 +247,24 @@ Requote the same id, as above, while `retainUntil` holds.
 | Status and code | Why, and what to do |
 | --- | --- |
 | 400 `REQUOTE_FIELDS_CONFLICT` | A field that cannot go with `requote`, such as `sellAmount` or `filters`. Send only the requote fields, or search again. |
-| 400 `CORRIDOR_NOT_OFFERED` | The original was not offered on that corridor. Use one from its `corridors`. |
+| 400 `ROUTE_NOT_OFFERED` | The original was not offered on that chain route. Use one from its `corridors`. |
+| 400 `ASSET_VARIANT_NOT_ON_NETWORK` | The original did not offer that token version. Use one from its `variantOptions`. |
 | 400 `WALLET_NOT_ON_NETWORK` | The trading wallet you named is not on that chain. Name a wallet listed for that chain. |
 | 403 `SOURCE_NOT_OWNED` | A wallet or account you named is not one you can use. Name one from `sourceOptions`. |
-| 403 `ACCOUNT_NOT_AVAILABLE` | That venue account is not the one this quote was priced on. Leave out `source.venueAccountId`. |
+| 403 `ACCOUNT_NOT_AVAILABLE` | That venue account is not the one this quote was priced on. Leave out `source.accountId`. |
 | 403 `VENUE_NOT_AVAILABLE_TO_CREDENTIAL` | This credential cannot ask this venue for a firm quote. Use a key with Read quotes and Submit orders. |
 | 404 `QUOTE_NOT_FOUND` | No quote with this id is available to you, including another key's quote. Requote only quotes your key requested. |
 | 409 `PERSONAL_TARGET_NOT_ALLOWED` | An API key named a personal wallet. Name an organisation wallet. |
-| 409 `REQUOTE_REFUSED` | The venue declined; `details.reason` carries a token, such as `productNotQuoted`. Show `message`. The original still holds until it expires. |
+| 409 `REQUOTE_REFUSED` | The venue declined; `details.reason` carries a token, such as `productNotQuoted`, or `noMarketPrice` when the venue had no market price now (ask for a firm quote). Show `message`. The original still holds until it expires. |
 | 409 `REQUOTE_NEEDS_WALLET` | The venue quotes only once you choose a wallet. Requote with `source.tradingWallets`. |
-| 410 `REQUOTE_WINDOW_CLOSED` | Past `retainUntil`. Search again. |
-| 429 `RATE_LIMITED`, `VENUE_FIRM_QUOTE_LIMITED`, `BUDGET_EXHAUSTED` | The quote limit, the venue's firm-quote limit or the venue's quote budget is used up. Wait `Retry-After` seconds; `firmAskAvailableAt` says when a desk reopens, where known. |
+| 410 `REQUOTE_WINDOW_CLOSED` | More than 10 minutes after the quote lapsed. Search again. |
+| 429 `RATE_LIMITED`, `VENUE_FIRM_QUOTE_LIMITED`, `BUDGET_EXHAUSTED` | The quote limit, the venue's firm-quote limit or the venue's quote budget is used up. Wait `Retry-After` seconds; a capped desk's firm row in `sources` carries `retryAfter`, and a `429 VENUE_FIRM_QUOTE_LIMITED` carries `details.resetsAt`. |
 | 503 `QUOTE_STORE_UNAVAILABLE` | Held quotes cannot be read just now. Send the same requote again after a second. |
 | 504 `REQUOTE_TIMED_OUT` | The venue did not answer in time. Try again, or order the original while it holds. |
 
 </Accordion>
 
-The [full script](https://github.com/TetraFi/docs/blob/main/samples/http/orders.sh) requotes at another price protection and refreshes an expired quote.
+The [full script](https://github.com/TetraFi/docs/blob/main/samples/http/orders.sh) requotes at another slippage and refreshes an expired quote.
 
 </View>
 
