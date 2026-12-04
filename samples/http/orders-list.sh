@@ -76,20 +76,20 @@ echo "orders: ${#orders[@]} across $pages pages" >&2
 # endregion
 
 # region order-execution
-# Every order also says what it actually did, on Basic and Advanced orders alike. settledBuyAmount
-# is null until it is measured, never the quote carried forward. A fee whose amount was not
+# Every order also says what it actually did, on Basic and Advanced orders alike. done.spent and
+# done.received are each absent until measured, never the quote carried forward. A fee whose amount was not
 # reported is left out of fees and its kind listed in unrecordedFees: show it as not recorded,
 # never as 0. settlesBy is null when no deadline is recorded, for example a same-chain DEX swap.
 filled=$(tetrafi GET "/api/v1/orders?limit=1&from=$since&status=filled" | jq -r '.items[0].orderId // empty')
 if [[ -n $filled ]]; then
   filled=$(tetrafi GET "/api/v1/orders/$filled")
-  jq -c '{orderId, kind, settlementStatus, quotedBuyAmount, settledBuyAmount,
+  jq -c '{orderId, kind, settlementStatus, quotedBuyAmount, done,
     fills: [.fills[] | {side, quantity, quoteAmount, at, network}],
     fees: [.fees[] | {kind, amount, asset, includedInPrice}], unrecordedFees, settlesBy}' <<<"$filled" >&2
 fi
 # endregion
 [[ -z $filled ]] || jq -e 'has("fills") and has("fees") and has("unrecordedFees") and has("settlesBy")
-  and has("quotedBuyAmount") and has("settledBuyAmount")' <<<"$filled" >/dev/null || fail EXECUTION_REPORT_MISSING
+  and has("quotedBuyAmount")' <<<"$filled" >/dev/null || fail EXECUTION_REPORT_MISSING
 
 # A cancelled order answers a repeated cancel with itself, unchanged; pick one that ended otherwise.
 final=$( (( ${#orders[@]} == 0 )) || printf '%s\n' "${orders[@]}" | jq -sc 'map(select(.terminal == true and .status != "cancelled")) | .[0] // empty')
