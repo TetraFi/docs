@@ -81,8 +81,9 @@ Your key needs **Submit orders** with [venue trading](/authentication#trade-on-y
   <ParamField body="side" type="string" required>`buy` or `sell` the base asset.</ParamField>
   <ParamField body="quantity" type="string" required>How much base asset, on the lot step.</ParamField>
   <ParamField body="limitPrice" type="string" required>The worst price you accept, quote per base, on the price tick.</ParamField>
-  <ParamField body="venues" type="string[]">Exactly one account id (`acct_…`). Required, since `routing` defaults to `venues`.</ParamField>
-  <ParamField body="routing" type="string">`venues`, the default: work at the account `venues` names. `smart` is not available for limit orders yet (`422 SMART_ROUTING_UNAVAILABLE`).</ParamField>
+  <ParamField body="venues" type="string[]">Exactly one account id (`acct_…`). Required with `routing: "venues"` (the default); refused with `routing: "smart"`.</ParamField>
+  <ParamField body="routing" type="string">`venues`, the default: work at the account `venues` names. `smart` with `timeInForce: "ioc"` sweeps several venues ([Sweep several venues](#sweep-several-venues)); with `fok` it answers `400 FOK_MULTI_VENUE_UNSUPPORTED`, with `gtc` `422 SMART_ROUTING_UNAVAILABLE`.</ParamField>
+  <ParamField body="filters" type="object">With `routing: "smart"`: `{venues: {include, exclude}}`, the venues the sweep may use, by venue id (`400 VENUE_UNKNOWN` for an unknown id). Refused with `routing: "venues"`.</ParamField>
   <ParamField body="timeInForce" type="string">`gtc` (the default) rests until filled, cancelled or expired. `ioc` fills what it can now and cancels the rest. `fok` fills whole now or not at all.</ParamField>
   <ParamField body="postOnly" type="boolean">`true` to rest only, never take. With `gtc` only, where `orderTypes.limit.postOnly` is `true`.</ParamField>
   <ParamField body="expireAt" type="string">When a `gtc` order expires, where `orderTypes.limit.expiry` is `true`.</ParamField>
@@ -103,6 +104,26 @@ POST /api/v1/orders
 
 A read moments later shows `working`, with the venue order in `children[].venueOrderId`.
 </Accordion>
+
+## Sweep several venues
+
+Send `routing: "smart"` and `timeInForce: "ioc"` without `venues`, and TetraFi splits the order across the venues you trade, each part at your `limitPrice` or better. Choose venues with `filters.venues` (`{include, exclude}`, venue ids). A sweep uses the network class your deployment trades: testnet on dev and developer stacks, mainnet in production.
+
+| You send | Answer |
+| --- | --- |
+| `routing: "smart"`, `timeInForce: "ioc"` | The order sweeps the venues `filters.venues` allows |
+| `routing: "smart"` with `fok` | `400 FOK_MULTI_VENUE_UNSUPPORTED`, `details.field` `timeInForce`: fill-or-kill works at one venue |
+| `routing: "smart"` with `gtc` (the default) | `422 SMART_ROUTING_UNAVAILABLE`, `details.field` `timeInForce`: smart orders that rest come later |
+
+None of the refusals holds or sends anything, and the same `Idempotency-Key` is admitted afresh.
+
+**What a sweep promises.** A venue's minimum size and minimum notional decide whether a part is sent; a part below them is not sent and its share goes to the other venues (never rounded up). Each part is capped by the account's fresh spendable balance, the stage cap, the venue's maximum and what the order still has open. **Limit mode** (`limitPrice`): every part is an IOC at your `limitPrice` rounded to that venue's tick in your favour (buys down, sells up), size rounded down to the lot; fees are shown and are outside the price. **Market mode** (one of `minReceive`, `maxPay`, `slippageBps`): your bound is all-in, for the whole order and prorated to what fills: selling S with `minReceive` R, you receive net of fees at least R × spent ÷ S; buying B with `maxPay` M, you pay including fees at most M × received ÷ B. `slippageBps` is fixed as an absolute bound at admission. A venue whose fee rate is unknown is left out and named. The order is never filled beyond its quantity. An IOC that fills part ends `expired` with its fills; one that fills nothing ends `unfilled`. The order's `paid`, `received`, `marketBound` and each part's `limitPrice` let you check this yourself.
+
+```json
+{"kind":"limit","base":"BTC","quote":"USDT","side":"buy","quantity":"0.01","limitPrice":"95000","timeInForce":"ioc","routing":"smart","filters":{"venues":{"include":["binance","bybit"]}}}
+```
+
+Each part is an IOC at 95000 or below (rounded down to its venue's tick); the parts together never exceed 0.01 BTC.
 
 ## Change, cancel, read fills
 
@@ -146,7 +167,11 @@ Nothing was placed in any of these.
 | `422 POST_ONLY_UNSUPPORTED`, `POST_ONLY_WITH_TAKER_TIF` | The venue takes no post-only orders, or you sent it with `ioc` or `fok`. |
 | `422 POST_ONLY_WOULD_TAKE` | The price crosses the book now. Rest at or behind the best price on your side. |
 | `422 EXPIRY_UNSUPPORTED`, `PRICE_BASIS_UNSUPPORTED` | The venue takes no `expireAt`, or not that `limitPriceBasis`. |
-| `422 SMART_ROUTING_UNAVAILABLE` | `routing: "smart"`, or several accounts in `venues`. Name one account. |
+| `400 FOK_MULTI_VENUE_UNSUPPORTED` | `fok` with several accounts in `venues` (`details.field` `venues`), or with `routing: "smart"` (`details.field` `timeInForce`). Fill-or-kill works at one venue: send `ioc` to sweep, or name one account. |
+| `422 SMART_ROUTING_UNAVAILABLE` | `routing: "smart"` with `gtc` (the default). Smart orders that rest come later: send `ioc` to sweep now, or name one account. |
+| `400 INVALID_REQUEST` naming `venues` | Several accounts with `ioc` or `gtc`, or `venues` with `routing: "smart"`. Name one account, or sweep with `routing: "smart"`, `timeInForce: "ioc"` and `filters.venues`. |
+| `422 NO_ELIGIBLE_VENUE` | A sweep found no source that can fill now (`details.reason` `noExecutableSource`, with `details.excluded`), or none with a price within your `limitPrice` (`nothingWithinLimit`). |
+| `503 ORDER_BOOK_UNAVAILABLE` | TetraFi's order book for planning a sweep could not be read. Nothing was held or sent: retry with the same `Idempotency-Key`. |
 | `404 VENUE_ACCOUNT_NOT_FOUND` | `venues` names no account of your workspace. Use an `acct_…` id. |
 | `409 CLIENT_ORDER_ID_IN_USE` | An order of your workspace already has that `clientOrderId`, ended ones included. `details.orderId` names it. Use another. |
 

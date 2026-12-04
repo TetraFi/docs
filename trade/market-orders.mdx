@@ -118,13 +118,45 @@ Nothing is sent in any of these, and the quote can still be ordered.
     `{kind: "market", sell, buy, sellAmount, venues, slippageBps}` asks one venue account for its price and orders it in one call.
 
     - `routing` defaults to `venues`: name the account in `venues` by its `acct_…` id, the `accountId` of the item in [`GET …/accounts?kind=venueAccount`](/trade/balances#list-your-exchange-accounts).
-    - `routing: "smart"` is not available yet: every order kind answers `422 SMART_ROUTING_UNAVAILABLE` (`details.field` `routing`) and nothing is placed. To compare venues first, request [quotes](/search/how-it-works) and order the one you choose by its `marketQuoteId`.
+    - `routing: "smart"` with `timeInForce: "ioc"` sweeps several venues instead ([Sweep several venues](#sweep-several-venues)). To compare venues first, request [quotes](/search/how-it-works) and order the one you choose by its `marketQuoteId`; an order by `marketQuoteId` takes no `routing` (`400 INVALID_REQUEST` naming `routing`).
     - A connection id or a `venueAccountId` in `venues` answers `400 INVALID_REQUEST`, with `details.field` `venues`. An `acct_…` id that is not one of your venue accounts answers `404 VENUE_ACCOUNT_NOT_FOUND`.
-    - Fill-or-kill takes one venue account: more answer `400 FOK_MULTI_VENUE_UNSUPPORTED`.
+    - Fill-or-kill takes one venue account: more answer `400 FOK_MULTI_VENUE_UNSUPPORTED` (`details.field` `venues`); with `ioc`, more answer `400 INVALID_REQUEST` naming `venues`.
     - When the venue has no price for your size, nothing is sent: `409 VENUE_QUOTE_NOT_PRICED`, with `details.cause` saying why.
     - At a desk that prices only when asked (its route's `orderTypes.market.kind` is `dealerAskThenExecute`), the order (`fok` or no `timeInForce`) answers `200` with a final order. TetraFi asks the desk for your exact size, then asks again on Execute and sends only within your `minReceive` or `maxPay`. It ends filled, or refused with nothing sent: `409 QUOTE_PRICE_MOVED` when the first answer is already beyond your bound, `409 VENUE_QUOTE_OUTSIDE_BOUNDS` when the second is, or `429 VENUE_FIRM_QUOTE_LIMITED` when the desk's firm-quote cap is spent.
   </Accordion>
 </AccordionGroup>
+
+## Sweep several venues
+
+`{kind: "market", sell, buy, sellAmount, routing: "smart", timeInForce: "ioc", minReceive}` lets TetraFi split one order across the venues you trade, inside your bound. Send exactly one of `minReceive` (you fix what you sell), `maxPay` (you fix what you buy) or `slippageBps`. Choose venues with `filters.venues` (`{include, exclude}`, venue ids as on [quotes](/search/how-it-works)); `venues` (account ids) is refused with `routing: "smart"`. A sweep uses the network class your deployment trades: testnet on dev and developer stacks, mainnet in production.
+
+| You send | Answer |
+| --- | --- |
+| `routing: "smart"`, `timeInForce: "ioc"` | The order sweeps the venues `filters.venues` allows |
+| `routing: "smart"` with `fok`, or no `timeInForce` (a market order's default) | `400 FOK_MULTI_VENUE_UNSUPPORTED`, `details.field` `timeInForce`: fill-or-kill works at one venue. Send `ioc` |
+| `routing: "smart"` with `gtd` | `422 SMART_ROUTING_UNAVAILABLE`, `details.field` `timeInForce`: smart orders that repeat come later. Send `ioc`, or name one venue account |
+| No source can fill it now | `422 NO_ELIGIBLE_VENUE`, `details.reason` `noExecutableSource`; `details.excluded` lists each venue left out with its `reason` |
+| Sources can fill, none within your bound | `422 NO_ELIGIBLE_VENUE`, `details.reason` `nothingWithinLimit`: widen the bound or try again |
+| TetraFi's order book could not be read | `503 ORDER_BOOK_UNAVAILABLE`: retry shortly with the same `Idempotency-Key` |
+
+None of these refusals holds or sends anything, and the same `Idempotency-Key` is admitted afresh.
+
+**What a sweep promises.** A venue's minimum size and minimum notional decide whether a part is sent; a part below them is not sent and its share goes to the other venues (never rounded up). Each part is capped by the account's fresh spendable balance, the stage cap, the venue's maximum and what the order still has open. **Limit mode** (`limitPrice`): every part is an IOC at your `limitPrice` rounded to that venue's tick in your favour (buys down, sells up), size rounded down to the lot; fees are shown and are outside the price. **Market mode** (one of `minReceive`, `maxPay`, `slippageBps`): your bound is all-in, for the whole order and prorated to what fills: selling S with `minReceive` R, you receive net of fees at least R × spent ÷ S; buying B with `maxPay` M, you pay including fees at most M × received ÷ B. `slippageBps` is fixed as an absolute bound at admission. A venue whose fee rate is unknown is left out and named. The order is never filled beyond its quantity. An IOC that fills part ends `expired` with its fills; one that fills nothing ends `unfilled`. The order's `paid`, `received`, `marketBound` and each part's `limitPrice` let you check this yourself.
+
+```json
+{
+  "kind": "market",
+  "sell": {"asset": "USDT"},
+  "buy": {"asset": "BTC"},
+  "sellAmount": "200",
+  "minReceive": "0.00199",
+  "timeInForce": "ioc",
+  "routing": "smart",
+  "filters": {"venues": {"include": ["binance", "bybit"]}}
+}
+```
+
+Selling 200 USDT with `minReceive` 0.00199 BTC: if the sweep spends 150 USDT, you receive at least 0.00199 × 150 ÷ 200 = 0.0014925 BTC after fees.
 
 ## Refusals
 
