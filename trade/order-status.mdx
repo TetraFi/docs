@@ -259,14 +259,15 @@ Each cancel of an order worked at the venue is recorded as an event.
 ## Catch up after a gap
 
 <AccordionGroup>
-  <Accordion title="Two reads">
-    After a restart, a dropped connection or missed webhooks:
+  <Accordion title="One read">
+    After a restart, a dropped connection or missed webhooks, list what changed since your checkpoint: `GET /api/v1/orders?sort=-updatedAt`, following `nextCursor` until an order's `updatedAt` is older than the newest `updatedAt` you hold. It lists orders of every kind, placed or changed while you were away, from any of your keys or the app, most recently changed first.
 
-    1. **New orders:** `GET /api/v1/orders?kind=quote,market,limit&from=<createdAt of the newest order you hold>&to=<now>`, following `nextCursor` until it is `null`. `from` and `to` filter on when an order was created, so this finds orders placed while you were away, from any of your keys or the app.
-    2. **Changes to open orders:** `GET /api/v1/orders/{orderId}` for each order you hold whose `terminal` is not `true`. Replace your copy with the answer, and add the `fills` you do not have yet, by `fillId`.
+    - Replace your copy of each order with the answer when its `version` is higher than yours, and add the `fills` you do not have yet, by `fillId`.
+    - An order that changes while you page moves above your cursor: you see it once in this pass, and the next catch-up finds its newer change.
+    - Keep the newest `updatedAt` you have seen as your next checkpoint. A `nextCursor` is valid only for the sort that issued it.
   </Accordion>
   <Accordion title="Webhooks or polling">
-    - Subscribe to `order.updated` ([Webhooks](/trade/webhooks)) and read the order its event names. Deliveries come at least once and in any order, and the delivery log is not a full history, so run the two reads after any gap.
+    - Subscribe to `order.updated` ([Webhooks](/trade/webhooks)) and read the order its event names. Deliveries come at least once and in any order, and the delivery log is not a full history, so run the catch-up read after any gap.
     - Without webhooks, read each open order at its `statusUrl` on your own schedule, within your [rate limits](/reference/rate-limits).
   </Accordion>
 </AccordionGroup>
@@ -284,7 +285,7 @@ Each cancel of an order worked at the venue is recorded as an event.
 Each `event` carries the whole order, exactly as `GET /api/v1/orders/{orderId}` returns it, and a `seq` that rises by 1 per frame on its `stream`. Keep the last `{stream, seq}` you applied.
 
 - **After a drop**, subscribe again with `"resumeFrom": {"stream": "os_8d1f…", "seq": 41}`. Within 5 minutes every change you missed follows in order, once.
-- **`resync`** means re-read: run the [two reads](#catch-up-after-a-gap) and keep the new `stream`. It comes when a resume cannot be proven (`reason: "resumeUnavailable"`) or live frames were lost (`"missed"`). Treat a `seq` gap you see, or an unknown `reason`, the same way.
+- **`resync`** means re-read: run the [catch-up read](#catch-up-after-a-gap) and keep the new `stream`. It comes when a resume cannot be proven (`reason: "resumeUnavailable"`) or live frames were lost (`"missed"`). Treat a `seq` gap you see, or an unknown `reason`, the same way.
 - **`heartbeat`** arrives every 30 seconds with each stream's `seq`. If nothing arrives for about a minute, reconnect and resume.
 - **Close 4009** means a newer connection resumed your stream: do not reconnect that socket. Close 1001 (server restart): reconnect and resume. Close 1008: the key no longer reads orders.
 - Skip a frame `type` or field you do not know.
