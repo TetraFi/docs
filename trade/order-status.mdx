@@ -44,7 +44,7 @@ Venues that settle on a schedule: [Settlement and credit](/trade/settlement-and-
 
 <View title="With the API" icon="code">
 
-**Read the order at its `statusUrl` until `terminal` is `true`**, after `next.retryAfter` or an [`order.updated` webhook](/trade/webhooks) (none yet within limits). No public order WebSocket yet ([why](#catch-up-after-a-gap)).
+**Read the order at its `statusUrl` until `terminal` is `true`**, after `next.retryAfter` or an [`order.updated` webhook](/trade/webhooks) (none yet within limits), or follow every change live on the [order WebSocket](#follow-orders-live).
 
 ## At a glance
 
@@ -265,13 +265,31 @@ Each cancel of an order worked at the venue is recorded as an event.
     1. **New orders:** `GET /api/v1/orders?kind=quote,market,limit&from=<createdAt of the newest order you hold>&to=<now>`, following `nextCursor` until it is `null`. `from` and `to` filter on when an order was created, so this finds orders placed while you were away, from any of your keys or the app.
     2. **Changes to open orders:** `GET /api/v1/orders/{orderId}` for each order you hold whose `terminal` is not `true`. Replace your copy with the answer, and add the `fills` you do not have yet, by `fillId`.
   </Accordion>
-  <Accordion title="No WebSocket yet">
-    The app's order WebSocket is not part of the public API. A published order stream, with a sequence number and resume after a disconnect, comes later. Until then, webhooks say when to read, and the reads are the record.
-
+  <Accordion title="Webhooks or polling">
     - Subscribe to `order.updated` ([Webhooks](/trade/webhooks)) and read the order its event names. Deliveries come at least once and in any order, and the delivery log is not a full history, so run the two reads after any gap.
     - Without webhooks, read each open order at its `statusUrl` on your own schedule, within your [rate limits](/reference/rate-limits).
   </Accordion>
 </AccordionGroup>
+
+## Follow orders live
+
+`GET /api/v1/ws` opens the order WebSocket. Send your API key as `X-API-Key` on the upgrade (signed like any request when your key requires signing), then subscribe:
+
+```json
+{"type": "subscribe", "topic": "orders:*"}
+{"type": "subscribed", "topic": "orders:*", "stream": "os_8d1f…", "seq": 0, "resumed": false}
+{"type": "event", "topic": "orders:<orderId>", "stream": "os_8d1f…", "seq": 1, "data": {"orderId": "…", "status": "partiallyFilled", "version": 4, "…": "…"}}
+```
+
+Each `event` carries the whole order, exactly as `GET /api/v1/orders/{orderId}` returns it, and a `seq` that rises by 1 per frame on its `stream`. Keep the last `{stream, seq}` you applied.
+
+- **After a drop**, subscribe again with `"resumeFrom": {"stream": "os_8d1f…", "seq": 41}`. Within 5 minutes every change you missed follows in order, once.
+- **`resync`** means re-read: run the [two reads](#catch-up-after-a-gap) and keep the new `stream`. It comes when a resume cannot be proven (`reason: "resumeUnavailable"`) or live frames were lost (`"missed"`). Treat a `seq` gap you see, or an unknown `reason`, the same way.
+- **`heartbeat`** arrives every 30 seconds with each stream's `seq`. If nothing arrives for about a minute, reconnect and resume.
+- **Close 4009** means a newer connection resumed your stream: do not reconnect that socket. Close 1001 (server restart): reconnect and resume. Close 1008: the key no longer reads orders.
+- Skip a frame `type` or field you do not know.
+
+The SDK's `streamOrders()` does all of this for you. The frames are the `WsClientMessage` and `WsServerMessage` schemas of the API reference (Orders, "Stream order changes over a WebSocket").
 
 </View>
 
