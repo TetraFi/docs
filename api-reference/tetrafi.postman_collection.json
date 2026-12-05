@@ -367,7 +367,7 @@
               "key": "clientOrderId",
               "value": "<clientOrderId>",
               "disabled": true,
-              "description": "Exact caller reference. A reference names one order in the workspace for good, so this\nanswers at most one order."
+              "description": "Exact caller reference. A reference names one order in the workspace for good, so this\nanswers that order, or none while no order is recorded under it (a placement still in flight\nholds it without an order). Two orders placed before references were unique across order\nkinds may share one; both are then listed, each with its own `orderId`."
             },
             {
               "key": "base",
@@ -392,6 +392,12 @@
               "value": "tetrafi",
               "disabled": true,
               "description": "Who placed the order: TetraFi (the default), or external: orders seen on a connected\nvenue account that were placed at the venue directly (read-only)."
+            },
+            {
+              "key": "sort",
+              "value": "createdAt",
+              "disabled": true,
+              "description": "The order of the list: `-createdAt` (the default, newest first), `createdAt`, `-updatedAt`\n(the most recently changed first) or `updatedAt`. Ties are broken by `orderId`. A\n`nextCursor` is valid only for the sort that issued it. Any other value is refused."
             }
           ]
         }
@@ -474,7 +480,7 @@
             "value": "application/json"
           }
         ],
-        "description": "Cancel all working orders\n\nCancels every working order of the workspace that the body names: all of them with `{}`, or those of one venue account (`accountId`, its account id `acct_…`) and pair (`base`, `quote`). Orders placed outside TetraFi are never touched. Each order is cancelled as its own cancel would cancel it, at most 500 per call; `remaining` says how many matching orders it left, so call it again until it reads 0. Cancelling is allowed also while the workspace is frozen or the venue account is paused.",
+        "description": "Cancel all working orders\n\nCancels every working order of the workspace that the body names: all of them with `{}`, or those of one venue account (`accountId`, its account id `acct_…`) and pair (`base`, `quote`). Orders placed outside TetraFi are never touched. Each order is cancelled as its own cancel would cancel it, at most 500 per call; `remaining` says how many matching orders it left, so call it again until it reads 0. Or, with `clientOrderId` alone, the one order of the workspace that holds that reference, of any kind, cancelled exactly as `POST /orders/{orderId}/cancel` would cancel it and answered in the same parts: the order in `orderIds`, or in `refused` with the refusal its own cancel answers; a reference no order holds answers an empty list. Cancelling is allowed also while the workspace is frozen or the venue account is paused.",
         "url": {
           "raw": "{{baseUrl}}/api/v1/orders:cancel",
           "host": [
@@ -598,9 +604,13 @@
             "value": "<Idempotency-Key>",
             "disabled": false,
             "description": "Required. Every API key must send it, and so must every caller of an order worked at its venue (a limit order, or a market order at an order book); a missing key there answers 400 IDEMPOTENCY_KEY_REQUIRED. For an order worked at its venue, a retry with the same key replays the first answer (202 and the same body, with `Idempotent-Replayed: true`), even after the order has ended; the same key on another order answers 409 IDEMPOTENCY_CONFLICT, and a new key after the order has ended answers 409 ORDER_NOT_CANCELLABLE. Any other order is cancelled at most once, whatever the key."
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
           }
         ],
-        "description": "Cancel an order\n\nCancels an order that has not been sent yet, a pay-in still waiting for funds, or a working limit order at its venue. The answer is the order.",
+        "description": "Cancel an order\n\nCancels an order that has not been sent yet, a pay-in still waiting for funds, or a working limit order at its venue. The answer is the order. A two-leg route order holding its middle asset (next.middleAssetHeld) takes an optional body: heldAsset keep (the default) ends it with the middle asset kept in the venue account (endReason ROUTE_MIDDLE_ASSET_KEPT); heldAsset sellBack sells it back to the asset the route sold, with at most one of minReceive (the least of that asset to receive) and slippageBps (how far below the price the first leg paid it may go), and needs an Idempotency-Key: the answer is 202 with the order working, and once the sale fills the order ends cancelled with endReason ROUTE_UNWOUND. Every other order is cancelled with no body.",
         "url": {
           "raw": "{{baseUrl}}/api/v1/orders/:orderId/cancel",
           "host": [
@@ -620,6 +630,128 @@
               "description": "The identifier accepted by `GET /orders/{orderId}`"
             }
           ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "List order fills",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "description": "List an order's fills\n\nEvery fill of one order, page by page: each item is the same object as the order's `fills[]`, which holds only the latest 50 (`fillsScope`). Newest first; `sort=executedAt` reads oldest first. `childId` keeps one venue order's fills (comma = any of); an id that is not a child of this order matches nothing. Voided fills never appear. A GET never calls a venue.",
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/:orderId/fills",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "orders",
+            ":orderId",
+            "fills"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "0",
+              "disabled": true,
+              "description": "Fills per page, 1 to 100; 50 when absent"
+            },
+            {
+              "key": "cursor",
+              "value": "<cursor>",
+              "disabled": true,
+              "description": "The previous page's nextCursor"
+            },
+            {
+              "key": "childId",
+              "value": "<childId>",
+              "disabled": true,
+              "description": "Only these venue orders' fills (comma = any of)"
+            },
+            {
+              "key": "sort",
+              "value": "<sort>",
+              "disabled": true,
+              "description": "`-executedAt` (default, newest first) or `executedAt`"
+            }
+          ],
+          "variable": [
+            {
+              "key": "orderId",
+              "value": "<orderId>",
+              "description": "Order ID"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Retry held route",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "<Idempotency-Key>",
+            "disabled": false,
+            "description": "Required. Repeating the same key and body answers the first answer again and sends nothing twice; another body under the same key is 409 IDEMPOTENCY_CONFLICT."
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "description": "Complete a held route\n\nCompletes a held two-leg route order: its second leg is sent again for the middle asset the venue account holds (the order's next.middleAssetHeld), as a new child with the next attempt. Send no body to keep the route's own least receipt (pro rata to what is held), or one of minReceive (the least of the asset the route buys to receive for it) and slippageBps (how far below the second leg's quoted rate it may go). The answer is the order at once, working with its next absent while the leg runs; read it, or follow its order events. Filled: the order ends filled. Nothing within the bound: it is held again, its next.middleAssetHeld.code ROUTE_LEG_NOT_FILLED. To sell the middle asset back or keep it, cancel the order with heldAsset sellBack or keep.",
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/:orderId/retry",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "orders",
+            ":orderId",
+            "retry"
+          ],
+          "variable": [
+            {
+              "key": "orderId",
+              "value": "<orderId>",
+              "description": "The identifier accepted by `GET /orders/{orderId}`"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
         }
       },
       "response": []
@@ -808,7 +940,7 @@
             "value": "application/json"
           }
         ],
-        "description": "Get indicative prices\n\nReturns every source that prices one pair for this workspace, two-sided: each venue book's bids and asks, labelled by kind, firmness and size meaning, from prices already observed; no venue is asked. Use it to show a book or size a trade, then request quotes to trade.",
+        "description": "Get indicative prices\n\nReturns every source that prices one pair for this workspace, two-sided: each venue book's bids and asks, labelled by kind, how it executes and size meaning, from prices already observed; no venue is asked. Use it to show a book or size a trade, then request quotes to trade.",
         "url": {
           "raw": "{{baseUrl}}/api/v1/prices",
           "host": [
@@ -851,10 +983,10 @@
               "description": "connected (default): the workspace's venue accounts and the keyless public books it may use; all: every public book too; those it cannot use are listed in sources with access reference and their own levels, and join neither aggregated (nor its window) nor sweep"
             },
             {
-              "key": "firmness",
-              "value": "<firmness>",
+              "key": "executable",
+              "value": "<executable>",
               "disabled": true,
-              "description": "any (default): aggregated and sweep merge every live source (exchange depth, desks' size tiers, dealer streams, pools), each part marked with how it executes; firm: firm sources only (exchanges, and a desk's tiers only where the LP confirmed them tradeable). sources always lists every source"
+              "description": "any (default): aggregated and sweep merge every live source (exchange depth, desks' size tiers, dealer streams, pools), each part marked with how it executes; now: only sources that execute now at their prices (marketable exchange depth, and a desk's firm tiers only where the LP confirmed them tradeable). sources always lists every source"
             },
             {
               "key": "aggregate",
@@ -890,7 +1022,25 @@
               "key": "sizes",
               "value": "<sizes>",
               "disabled": true,
-              "description": "Comma-separated base quantities for sweep, 1 to 8, each a positive plain decimal. Defaults convert 100 000, 500 000, 1 000 000, 5 000 000 and 10 000 000 USD at the base Asset's USD reference price and round to clean sizes."
+              "description": "Comma-separated sweep sizes, 1 to 8, in sizesIn units (base by default), each a positive plain decimal. Defaults convert 100 000, 500 000, 1 000 000, 5 000 000 and 10 000 000 USD at the base Asset's USD reference price and round to clean sizes."
+            },
+            {
+              "key": "sizesIn",
+              "value": "<sizesIn>",
+              "disabled": true,
+              "description": "base (default) or quote: the unit of sizes. quote sizes the ask side by the quote it pays and the bid side by the quote it receives, and takes explicit sizes; with mode=limit only base"
+            },
+            {
+              "key": "mode",
+              "value": "<mode>",
+              "disabled": true,
+              "description": "limit or market, given with limitPrice: how the bound binds, as the order of that kind would. Either mode allocates on all-in prices (pricing=raw is refused): limit first cuts each source at its venue price, before fees; market bounds the all-in price, fees in. Each sweep part names what stopped it in boundBy"
+            },
+            {
+              "key": "limitPrice",
+              "value": "<limitPrice>",
+              "disabled": true,
+              "description": "The parent order's price bound in quote per base, a positive plain decimal, given with mode: no level, tier or pool level past it fills, and a side that cannot reach its size within it is partial"
             }
           ]
         }
@@ -1045,8 +1195,8 @@
               "description": "As GET /prices, applied to every pair"
             },
             {
-              "key": "firmness",
-              "value": "<firmness>",
+              "key": "executable",
+              "value": "<executable>",
               "disabled": true,
               "description": "As GET /prices, applied to every pair"
             },
@@ -1084,7 +1234,25 @@
               "key": "sizes",
               "value": "<sizes>",
               "disabled": true,
-              "description": "Base sizes for every pair. Omit to convert the USD size band independently at each base Asset's USD reference price."
+              "description": "Sizes for every pair, in sizesIn units. Omit to convert the USD size band independently at each base Asset's USD reference price."
+            },
+            {
+              "key": "sizesIn",
+              "value": "<sizesIn>",
+              "disabled": true,
+              "description": "As GET /prices, applied to every pair"
+            },
+            {
+              "key": "mode",
+              "value": "<mode>",
+              "disabled": true,
+              "description": "As GET /prices, applied to every pair"
+            },
+            {
+              "key": "limitPrice",
+              "value": "<limitPrice>",
+              "disabled": true,
+              "description": "As GET /prices, applied to every pair"
             }
           ]
         }
@@ -1131,7 +1299,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"buy\": {\n    \"asset\": \"USDC\"\n  },\n  \"kind\": \"pair\",\n  \"sell\": {\n    \"asset\": \"USD\"\n  },\n  \"sellAmount\": \"25000\"\n}",
+          "raw": "{\n  \"kind\": \"pair\",\n  \"sell\": {\n    \"asset\": \"USD\"\n  },\n  \"buy\": {\n    \"asset\": \"USDC\"\n  },\n  \"sellAmount\": \"25000\"\n}",
           "options": {
             "raw": {
               "language": "json"
@@ -3025,7 +3193,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"connectionId\": \"platform-turnkey\",\n  \"displayName\": \"Treasury\",\n  \"family\": \"evm\",\n  \"networks\": [\n    \"eip155:84532\"\n  ],\n  \"ownerGroup\": {\n    \"members\": [\n      {\n        \"factors\": [],\n        \"needed\": 1,\n        \"person\": \"33333333-3333-4333-8333-333333333333\"\n      }\n    ],\n    \"threshold\": 1\n  },\n  \"scope\": \"organisation\"\n}",
+          "raw": "{\n  \"scope\": \"organisation\",\n  \"connectionId\": \"platform-turnkey\",\n  \"family\": \"evm\",\n  \"networks\": [\n    \"eip155:84532\"\n  ],\n  \"displayName\": \"Treasury\",\n  \"ownerGroup\": {\n    \"members\": [\n      {\n        \"person\": \"33333333-3333-4333-8333-333333333333\",\n        \"factors\": [],\n        \"needed\": 1\n      }\n    ],\n    \"threshold\": 1\n  }\n}",
           "options": {
             "raw": {
               "language": "json"
@@ -3213,7 +3381,7 @@
         },
         "body": {
           "mode": "raw",
-          "raw": "{\n  \"events\": [\n    \"order.updated\"\n  ],\n  \"url\": \"https://hooks.example.com/order-updates\"\n}",
+          "raw": "{\n  \"url\": \"https://hooks.example.com/order-updates\",\n  \"events\": [\n    \"order.updated\"\n  ]\n}",
           "options": {
             "raw": {
               "language": "json"
@@ -3619,6 +3787,45 @@
               "key": "webhookId",
               "value": "<webhookId>",
               "description": "Webhook ID"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Stream order changes",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "<Authorization>",
+            "disabled": true,
+            "description": "Bearer access token for programmatic clients. Browser sessions use a single-use ticket."
+          }
+        ],
+        "description": "Stream order changes, quotes and prices over a WebSocket\n\nUpgrades to a WebSocket that pushes each committed change of the workspace's orders, numbered so a client that drops can resume without a gap, and streams quotes and prices: the same events `POST /api/v1/quotes` and `GET /api/v1/prices/stream` send, on one socket.\n\n## Authentication\n\nProgrammatic clients send `X-API-Key` (signed like any request when the key requires signing) or `Authorization: Bearer` on the upgrade. A credential in the URL (`?token=`) is always refused with `401 WS_TICKET_REQUIRED`, even beside a valid ticket or header.\nOrder subscriptions read one workspace: an API key's own (it implies it), or the one a session names with `?workspaceId=<id>` (if a key sends it, it must be its own). They need effective `ViewOrders` permission (an API key: `orders_read`). Events are filtered against that workspace before delivery.\nThe `quotes` and `prices:` topics read the socket's workspace too, with the scope and permission their routes need (an API key: `quotes_write`, `prices_read`); another workspace is refused at the handshake (`WORKSPACE_SCOPE_MISMATCH`).\nAnonymous connections are accepted but cannot subscribe to topics.\n\n## Protocol\n\nEvery frame is a JSON text message with a `type`: the client sends `WsClientMessage`, the server sends `WsServerMessage`. Both are open: skip a frame `type` or a field you do not know.\n\n### Streams, seq and resume\n\nEach `orders:` subscription is a stream with an opaque `stream` id. The `subscribed` frame names it and the `seq` numbering continues from (0 on a new stream); every `event` frame carries `stream` and its `seq`, which rises by exactly 1 per frame for this connection. Keep the last `{stream, seq}` you applied per topic.\nAfter a drop, subscribe again with `resumeFrom: {stream, seq}`: within 5 minutes every change you missed follows in order, once, then live frames (`subscribed` says `resumed: true`). When the server cannot prove the gap (older than the window, an unknown stream, its log lost, another credential), it sends `resync` with reason `resumeUnavailable` and a new stream: re-read your orders (`GET /api/v1/orders?terminal=false` plus the orders you track); nothing is replayed partially. A live loss the log cannot cover sends `resync` with reason `missed`. Treat a `seq` gap you observe, and an unknown `reason`, like `resumeUnavailable`.\nEach frame's order carries its `version`; a frame whose `version` is not above the last you applied for that order can be dropped.\n\n### Quote and price topics\n\n`quotes` runs one `POST /api/v1/quotes` body, sent as `request`, and `prices:BASE-QUOTE` runs `GET /api/v1/prices/stream` for that pair, its other query parameters sent as `query`. Each `event` frame carries the route's event: `event` is its name and `data` its data, byte for byte what the route's event stream sends (`subscribed`, `quote`, `marketQuote`, `source`, `complete`, `pushedMarketQuote`, `marketQuoteWithdrawn`, `subscriptionEnded`, `snapshot`, `end`, `error`, an open set). The same gates, caps and limits apply: a quote subscription's window is at most 120 seconds with at most one push per second per card, and each `prices:` topic takes one of the open price-stream places of `GET /api/v1/prices/stream` (4 per principal, 16 per workspace, across every server).\nA refusal before the topic opens is one `event` frame named `error` carrying the error body the route answers (its code and details: for example `RATE_LIMITED` with `details.limit` `priceStreams`), and no `subscribed` frame.\nEach topic is a stream with its own `stream` id and `seq`, as on `orders:`. A quote or price topic never replays: after a drop, subscribe again (a `resumeFrom` is answered with a new stream, `resumed: false`); its first frames are the whole state (the opening round, the current snapshot).\nRenew a quote subscription by sending the same `request` again on the same socket, after `subscriptionEnded` or before it: the renewal asks market quotes only, so no desk is asked for a firm price twice; it replaces the running subscription. A server process that is shutting down first ends each topic with its own end event (`subscriptionEnded` with reason `serverClosed`, `end` with reason `serverClosed`), then closes with code 1001: reconnect and subscribe again.\n\n### Client → Server messages\n\n```json\n{\"type\": \"subscribe\", \"topic\": \"orders:*\"}\n{\"type\": \"subscribe\", \"topic\": \"orders:*\", \"resumeFrom\": {\"stream\": \"os_8d1f0c2a9b7e4f61a3c5d9e2b4f6a8c0\", \"seq\": 41}}\n{\"type\": \"subscribe\", \"topic\": \"quotes\", \"request\": {\"sell\": {\"asset\": \"USDT\"}, \"buy\": {\"asset\": \"USDC\"}, \"sellAmount\": \"5.1\", \"subscribe\": \"PT60S\"}}\n{\"type\": \"subscribe\", \"topic\": \"prices:BTC-USDT\", \"query\": {\"throttleMs\": \"1000\", \"depth\": \"5\"}}\n{\"type\": \"unsubscribe\", \"topic\": \"orders:*\"}\n{\"type\": \"ping\"}\n```\n\n### Server → Client messages\n\n**Subscription acknowledged:**\n```json\n{\"type\": \"subscribed\", \"topic\": \"orders:*\", \"stream\": \"os_8d1f0c2a9b7e4f61a3c5d9e2b4f6a8c0\", \"seq\": 0, \"resumed\": false}\n```\n\n**Order changed:** `data` is the whole order (schema `Order`), the same object `GET /api/v1/orders/{orderId}` returns to the subscriber, for every product (`kind`) and mode (`mode`), sent after each committed change.\n```json\n{\"type\": \"event\", \"topic\": \"orders:<orderId>\", \"stream\": \"os_8d1f0c2a9b7e4f61a3c5d9e2b4f6a8c0\", \"seq\": 42, \"data\": {\"orderId\": \"…\", \"kind\": \"limit\", \"mode\": \"basic\", \"status\": \"partiallyFilled\", \"terminal\": false, \"version\": 5, \"…\": \"…\"}}\n```\n\n**Quote or price event:** `data` is the route's event data, named by `event`.\n```json\n{\"type\": \"event\", \"topic\": \"quotes\", \"stream\": \"qs_5b0e…\", \"seq\": 7, \"event\": \"pushedMarketQuote\", \"data\": {\"marketQuoteId\": \"mq_…\", \"replaces\": \"mq_…\", \"pushedAt\": \"2026-12-04T19:09:05.118Z\", \"…\": \"…\"}}\n{\"type\": \"event\", \"topic\": \"prices:BTC-USDT\", \"stream\": \"ps_91c2…\", \"seq\": 3, \"event\": \"snapshot\", \"data\": {\"base\": {\"asset\": \"BTC\"}, \"quote\": {\"asset\": \"USDT\"}, \"seq\": 3, \"…\": \"…\"}}\n```\n\n**Heartbeat:** every 30 seconds, each stream's current `seq` (browsers and most clients cannot see protocol pings). If no frame or heartbeat arrives for about 60 seconds, reconnect and resume.\n```json\n{\"type\": \"heartbeat\", \"at\": \"2026-12-03T10:01:00Z\", \"streams\": [{\"topic\": \"orders:*\", \"stream\": \"os_8d1f0c2a9b7e4f61a3c5d9e2b4f6a8c0\", \"seq\": 42}]}\n```\n\n**Re-read:**\n```json\n{\"type\": \"resync\", \"topic\": \"orders:*\", \"reason\": \"resumeUnavailable\"}\n{\"type\": \"resync\", \"topic\": \"orders:*\", \"reason\": \"missed\", \"stream\": \"os_c410…\", \"seq\": 0}\n```\n\n**Venue display (working orders):** when the venue's private stream reports a working order of the subscribed workspace (placed, filled, cancelled, expired), the server sends its view at once, before TetraFi has read and recorded the change. It is display only: recorded is always false, nothing is stored, and no webhook or signal follows it. The recorded change follows as the usual event frame (on the Binance spot testnet, about 1 to 2 s later). Figures are the venue's own decimal strings, null when the venue sent none; venueExecution and venueStatus are the venue's own values (an open set); asOf is the recorded order's own asOf, which a display frame never advances.\n```json\n{\"type\": \"orderDisplay\", \"topic\": \"orders:<orderId>\", \"data\": {\"orderId\": \"…\", \"recorded\": false, \"source\": \"venueStream\", \"venue\": \"binance-orderbook\", \"venueOrderId\": \"472457\", \"venueExecution\": \"…\", \"venueStatus\": \"…\", \"lastFillQuantity\": \"60\", \"lastFillPrice\": \"0.0863\", \"venueFilledQuantity\": \"60\", \"venueTime\": \"2026-11-28T19:12:47.886Z\", \"receivedAt\": \"2026-11-28T19:12:48.003Z\", \"asOf\": \"2026-11-28T19:12:40.512Z\"}}\n```\n\n**Error:**\n```json\n{\"type\": \"error\", \"code\": \"INVALID_TOPIC\", \"message\": \"...\"}\n```\n\n**Pong (response to client ping):**\n```json\n{\"type\": \"pong\"}\n```\n\n## Topics\n\n| Topic pattern | Description |\n|---|---|\n| `orders:<orderId>` | Each change of one order, as the whole order; for a working order also its venue display frames |\n| `orders:*` | Each change of every order visible to the authenticated `workspaceId`, as the whole order |\n| `quotes` | The event stream of one `POST /api/v1/quotes` body (`request`), a subscription included |\n| `prices:BASE-QUOTE` | The event stream of `GET /api/v1/prices/stream` for one pair, with `query` |\n\nThe `venue-trades:` topics are retired: subscribing answers `INVALID_TOPIC` naming `orders:`.\n\n## Connection limits\n\n- Max **5 concurrent connections per user per server process** (each API replica has its own cap)\n- Max **50 subscriptions per connection**\n- Idle connections closed after **5 minutes** of inactivity\n- Server sends a ping every **30 seconds**; reply with pong to keep alive\n- A server process that is shutting down (a deploy or rollout) closes its sockets with code **1001** (going away): reconnect and subscribe again\n- A socket subscribed to `orders:` whose order access is refused, checked on every order frame and every 30 s heartbeat (a revoked API key, a removed member, a lost order-read permission or scope) closes with code **1008** (policy violation): reconnect only with a credential that still reads orders. A momentary failure to read that access keeps the socket open (a frame due then is not sent)\n- A socket whose stream a newer connection resumed closes with code **4009** (stream taken over): do not reconnect it, the newer connection owns the stream\n\n## Error codes\n\n| Code | Meaning |\n|---|---|\n| `INVALID_TOPIC` | Topic string is malformed or uses an unknown prefix |\n| `SUBSCRIPTION_LIMIT` | Max 50 subscriptions per connection reached |\n| `INVALID_MESSAGE` | Message is not valid JSON or has unknown `type` |\n| `UNAUTHORIZED` | The session may not subscribe to this topic |\n| `ORDER_STREAM_UNAVAILABLE` | This server cannot stream order changes (it keeps no order log): read `GET /api/v1/orders` instead |\n| `AUTHORIZATION_UNAVAILABLE` | The socket's current access to a `quotes` or `prices:` topic could not be read: nothing opened; subscribe again shortly |\n",
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/ws",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "ws"
+          ],
+          "query": [
+            {
+              "key": "workspaceId",
+              "value": "<workspaceId>",
+              "disabled": true,
+              "description": "Workspace scope for authenticated streams. Required for every topic of a session and must match the token/API-key workspace or an active membership."
             }
           ]
         }
