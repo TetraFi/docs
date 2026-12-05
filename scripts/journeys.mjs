@@ -37,6 +37,7 @@ const JOURNEYS = [
 
 const STANDALONE = [
   'GET /api/v1/me', 'POST /api/v1/oauth/token', 'POST /api/v1/orders/{orderId}/cancel', 'POST /api/v1/orders/{orderId}/adjust', 'POST /api/v1/orders:cancel', 'POST /api/v1/batch',
+  'GET /api/v1/orders/{orderId}/fills', 'POST /api/v1/orders/{orderId}/retry', 'GET /api/v1/ws',
   `GET ${W}/trades/{tradeId}/settlement/obligations`, `GET ${W}/settlement/plan`,
   `GET ${W}/accounts/{accountId}`, `GET ${W}/movements`, `GET ${W}/movements/{movementId}`,
   `GET ${ACCOUNT}/settlement/obligations`, `GET ${ACCOUNT}/settlement/obligations/{obligationId}`,

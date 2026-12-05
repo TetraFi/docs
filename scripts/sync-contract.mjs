@@ -171,12 +171,16 @@ function errorCodesPage() {
   const raw = sourceText('integrator/error-codes.json');
   if (raw === null) return { page: null, withheld: 'not published yet', hits: [] };
   const contract = JSON.parse(raw);
-  if (typeof contract.version !== 'string' || !contract.version || !Array.isArray(contract.codes) || !contract.codes.length || !Array.isArray(contract.sourceReasons) || !contract.sourceReasons.length) {
-    throw new Error(`${from}: expected version, nonempty codes and nonempty sourceReasons`);
+  if (typeof contract.version !== 'string' || !contract.version || !Array.isArray(contract.codes) || !contract.codes.length || !Array.isArray(contract.readValues) || !Array.isArray(contract.sourceReasons) || !contract.sourceReasons.length) {
+    throw new Error(`${from}: expected version, nonempty codes, readValues and nonempty sourceReasons`);
   }
+  // A lower-case read value (`stale`, `provider_read_failed`) is a value a 200 read carries in a field, published in
+  // readValues and never as a code (rfq AS2-71). One in codes is the export's defect: refuse rather than file it in an area.
+  const misfiled = contract.codes.filter((row) => typeof row.code === 'string' && /[a-z]/.test(row.code)).map((row) => row.code);
+  if (misfiled.length) throw new Error(`ERROR_CODE_READ_VALUE_IN_CODES ${misfiled.join(', ')}: rfq's export must list read values in readValues`);
   const rules = rulesFor(root, allowedInternalNames(path.join(source, 'integrator', 'openapi.json')));
   const hits = [];
-  for (const [kind, rows] of [['code', contract.codes], ['reason', contract.sourceReasons]]) {
+  for (const [kind, rows] of [['code', contract.codes], ['code', contract.readValues], ['reason', contract.sourceReasons]]) {
     const seen = new Set();
     for (const row of rows) {
       if (typeof row[kind] !== 'string' || !row[kind] || seen.has(row[kind]) ||
@@ -227,7 +231,8 @@ function errorCodesPage() {
       'EMAIL', 'EXPORT', 'FORBIDDEN', 'IDEMPOTENCY', 'IDEMPOTENT', 'INCLUDE', 'INSUFFICIENT_PERMISSION', 'INSUFFICIENT_SCOPE',
       'INSUFFICIENT_WORKSPACE_PERMISSION', 'INTEGRATION', 'INVALID', 'IP', 'JWT', 'KEY', 'METADATA', 'METHOD', 'MFA', 'MISSING',
       'LIMIT', 'MEMBER', 'NOT', 'RATE', 'REPLAY', 'REQUEST_BODY_TOO_LARGE', 'REQUEST_UNPROCESSABLE', 'RESOURCE', 'RETURN_URL', 'SCHEMA', 'SCOPE',
-      'SECOND_FACTOR', 'SECOND_PROOF', 'SERVICE_ACCOUNT', 'SESSION', 'SIGNED_KEY', 'STEP_UP', 'SUB', 'UNSUPPORTED', 'USER', 'VALIDATION', 'WORKSPACE']],
+      'SECOND_FACTOR', 'SECOND_PROOF', 'SERVICE_ACCOUNT', 'SESSION', 'SIGNED_KEY', 'STEP_UP', 'SUB', 'SUBSCRIPTION', 'UNSUPPORTED', 'USER', 'VALIDATION', 'WORKSPACE',
+      'WS']],
     ['Quotes, prices and assets', 'Asking venues for quotes, requoting, prices, assets, networks and routes.', [
       'AGGREGATION', 'ALL', 'AMOUNT', 'ASSET', 'ASSETS', 'BRIDGE', 'BUDGET', 'CHAIN', 'CONVERSION', 'CORRIDOR', 'COUNTERPARTY_NOT_READY', 'DELIVER',
       'DESK', 'ELIGIBILITY', 'EXACT', 'MORE', 'NETWORK', 'NO', 'PAIR', 'PRICES', 'PRODUCT', 'QUOTE', 'REFERENCE', 'REQUOTE', 'RFQ', 'ROUTING', 'SAME',
@@ -235,13 +240,13 @@ function errorCodesPage() {
     ['Orders', 'Placing, following and cancelling an order: protection, slippage, time in force, limits, caps, the source it trades from and its execution.', [
       'ABOVE', 'ACCEPT', 'ADJUST', 'ADVANCED', 'BELOW', 'BROWSER', 'CANCEL', 'CLIENT', 'DEFAULT_SLIPPAGE', 'DIRECT', 'END', 'EXECUTION', 'EXPIRE',
       'EXPIRY', 'FIRM', 'FOK', 'HELD', 'HIGH', 'IOC', 'REFUSAL', 'REPLACE', 'SYSTEM', 'WORKING',
-      'INSUFFICIENT_BALANCE', 'INSUFFICIENT_LIQUIDITY', 'INSUFFICIENT_LP_BALANCE', 'LEGACY', 'MARKET', 'MIN', 'NEAR_INTENTS', 'OPERATION', 'ORDER',
+      'INSUFFICIENT_BALANCE', 'INSUFFICIENT_LIQUIDITY', 'INSUFFICIENT_LP_BALANCE', 'LAST_LOOK', 'LEGACY', 'LEVEL', 'MARKET', 'MIN', 'NEAR_INTENTS', 'OPERATION', 'ORDER',
       'PERIOD', 'PILOT', 'POST_ONLY', 'PREFLIGHT', 'PRICE', 'PROTECTION', 'QUANTITY', 'RECORDED', 'RECOVERY', 'REFIRM', 'REPLACEMENT',
       'REPRICING', 'RESTING', 'ROUTE', 'SELF', 'SMART_ROUTING', 'SOURCE', 'SUBMIT', 'SWAP', 'TIME_IN_FORCE', 'TOO_MANY_OPEN_ORDERS', 'TRADING',
       'TRANSPORT', 'VENUE_ACCOUNT_ORDER_PLACING', 'VENUE_QUOTE', 'WORKSPACE_SLIPPAGE']],
     ['Signing and grants', 'Signing grants, wallet signatures, signed steps and owner authorizations.', [
       'EIP712', 'EXPIRED', 'FUNDER', 'GRANT', 'NATIVE', 'OWNER', 'PERMIT', 'RELEASE', 'SIGNATURE', 'SIGNED', 'SIGNER', 'SIGNING',
-      'STEP', 'TRADER']],
+      'PREPARATION', 'STEP', 'TRADER']],
     ['Venues and accounts', 'Connecting and reading venue and LP accounts, onboarding and company details.', [
       'ACCOUNT', 'ACTIVATION', 'AGENT', 'BASE', 'COMPANY', 'CONNECTION', 'COUNTERPARTY_STANDING', 'EDD', 'INVENTORY', 'KYC', 'LP', 'OBSERVATION',
       'ONBOARDED', 'PROFILE', 'TAKER', 'VENUE']],
@@ -254,10 +259,10 @@ function errorCodesPage() {
       'CREDIT', 'DEFERRED', 'LEDGER', 'RECORDS', 'RUN', 'SETTLEMENT', 'TRADE', 'VIEW_CREDIT']],
     ['Webhooks', 'Creating, testing and redelivering webhook endpoints.', ['MAX_WEBHOOKS', 'WEBHOOK']],
     ['Compliance', 'Capabilities, jurisdiction, screening and compliance policy.', [
-      'ADDRESS', 'CAPABILITIES', 'CAPABILITY', 'COMPLIANCE', 'PLATFORM_JURISDICTION', 'PLATFORM_POLICY', 'SCREENING',
+      'ADDRESS', 'CAPABILITIES', 'CAPABILITY', 'COMPLIANCE', 'PLATFORM_JURISDICTION', 'PLATFORM_POLICY', 'POLICY', 'SCREENING',
       'WORKSPACE_COMPLIANCE', 'WORKFLOW']],
     ['Availability', 'TetraFi or an upstream provider could not answer: retry as each row says.', [
-      'CLOCK', 'DATABASE', 'INTEGRITY', 'INTERNAL', 'PLATFORM_PROVIDER', 'REQUEST_TIMEOUT', 'RESPONSE', 'SERIALIZATION', 'SERVER',
+      'CLOCK', 'COHORT', 'DATABASE', 'INTEGRITY', 'INTERNAL', 'PLATFORM_PROVIDER', 'REQUEST_TIMEOUT', 'RESPONSE', 'SERIALIZATION', 'SERVER',
       'SERVICE_BUSY', 'SERVICE_UNAVAILABLE', 'STORAGE', 'SYNC', 'UPSTREAM']],
     ['Other execution', 'Route continuations, server-side source execution and escrow settlement, mostly Advanced, which is not open yet.', [
       'CONTINUATION', 'COUNTERPARTY_ROUTER', 'DELEGATED', 'DEPLOYMENT', 'PROGRAMMABLE', 'ROUTER', 'SOLANA']],
@@ -343,6 +348,17 @@ function errorCodesPage() {
       '</Accordion>',
       '',
     ]),
+    ...(contract.readValues.length ? [
+      '## Read values',
+      '',
+      'A read value is not a refusal: a successful read carries it in one of its fields (for example a copy\'s `lastAttempt.code`) to say why that part could not be read. Each entry names the field that carries it.',
+      '',
+      '<Accordion title="Every read value">',
+      '',
+      ...sorted(contract.readValues.filter(keep('code')), 'code').flatMap((row) => [entry(row.code, row, null), '']),
+      '</Accordion>',
+      '',
+    ] : []),
     '## Source reasons',
     '',
     'A source reason says why one venue did not quote; the request as a whole still succeeded. Read the remedy before retrying.',

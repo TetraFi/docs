@@ -18,7 +18,7 @@ const NAMES = {
 
 const AUTH_CODES = [{ code: 'AUTH_REQUIRED', status: [401], meaning: 'Authentication is required.', remedy: 'Send credentials.', retryable: false }];
 
-function fixture(spec, names = NAMES, codes = AUTH_CODES, { journeys = null, files = {}, env = {} } = {}) {
+function fixture(spec, names = NAMES, codes = AUTH_CODES, { journeys = null, files = {}, env = {}, readValues = [] } = {}) {
   const workspace = mkdtempSync(path.join(tmpdir(), 'contract-permissions-'));
   const site = path.join(workspace, 'docs');
   const source = path.join(workspace, 'contract');
@@ -60,6 +60,7 @@ function fixture(spec, names = NAMES, codes = AUTH_CODES, { journeys = null, fil
   writeFileSync(path.join(source, 'integrator/error-codes.json'), JSON.stringify({
     version: '1',
     codes,
+    readValues,
     sourceReasons: [{ reason: 'unavailable', meaning: 'No quote is available.', remedy: 'Try later.', retryable: true }],
   }));
   const run = (...args) => {
@@ -305,6 +306,17 @@ test('a code no area claims refuses the page', () => {
   const failed = run();
   assert.notEqual(failed.status, 0);
   assert.match(failed.output, /ERROR_CODE_AREA_UNMAPPED ZEBRA_STRIPES_MISSING/);
+});
+
+test('a lower-case read value in codes refuses the page; in readValues it gets its own section', () => {
+  const stale = { code: 'stale', status: [], meaning: 'The balance answer was out of date.', remedy: 'Read again.', retryable: true };
+  const misfiled = fixture(scopedSpec(), NAMES, [...AUTH_CODES, stale]).run();
+  assert.notEqual(misfiled.status, 0);
+  assert.match(misfiled.output, /ERROR_CODE_READ_VALUE_IN_CODES stale/);
+  const { run, site } = fixture(scopedSpec(), NAMES, AUTH_CODES, { readValues: [stale] });
+  assert.equal(run().status, 0);
+  const page = readFileSync(path.join(site, 'reference/error-codes.mdx'), 'utf8');
+  assert.match(page, /## Read values[\s\S]*<span id="stale"[\s\S]*## Source reasons/);
 });
 
 test('each endpoint page links the guide that walks through it, by the guide title', () => {
