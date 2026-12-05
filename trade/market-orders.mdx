@@ -158,6 +158,36 @@ None of these refusals holds or sends anything, and the same `Idempotency-Key` i
 
 Selling 200 USDT with `minReceive` 0.00199 BTC: if the sweep spends 150 USDT, you receive at least 0.00199 × 150 ÷ 200 = 0.0014925 BTC after fees.
 
+## Take the best venue
+
+`{kind: "market", sell, buy, sellAmount | buyAmount, routing: "best", timeInForce: "ioc" | "fok"}` sends the whole order to one venue: the one whose market quote ranks best among those you can execute now. When you send it, TetraFi asks for market quotes for your pair from the venues `filters.venues` allows (`{include, exclude}`, venue ids as on [quotes](/search/how-it-works)). It then places the order on the quote the answer names in `summary.best[].executableNow`, inside your bound (one of `minReceive`, `maxPay` or `slippageBps`, or none for the venue's own market order where it takes one). Only venues whose market orders take your `timeInForce` count: if the best price is at a venue that only takes `fok`, an `ioc` order goes to the next venue. Mainnet and testnet prices are never compared.
+
+The order records its choice: its read shows `routing: "best"`, the `marketQuoteId` it executed and the venue it went to. Sending it again with the same `Idempotency-Key` returns the same order. Every `routing: "best"` order counts against your order rate limit, including one that is refused.
+
+| You send | Answer |
+| --- | --- |
+| `routing: "best"`, `timeInForce` `ioc` or `fok` | The order executes the best quote it can execute now |
+| `routing: "best"` with `venues` | `400 INVALID_REQUEST`, `details.field` `venues`: choose among venues with `filters.venues` |
+| `routing: "best"` on a limit order | `400 INVALID_REQUEST`, `details.field` `routing` |
+| `routing: "best"` with `gtc` or `gtd` | `400`, naming `timeInForce` (or the `gtd` order's bound): send `ioc` or `fok` |
+| Both mainnet and testnet venues can execute it | `400 INVALID_REQUEST`, `details.field` `filters`: choose one network class's venues |
+| No venue can execute it now | `422 NO_ELIGIBLE_VENUE`, `details.reason` `noExecutableSource`; `details.excluded` lists each venue with its `reason` (`notExecutableNow` with the quote's first reason in `detail`, for example `noFunds` or `timeInForce`) |
+
+None of these refusals holds or sends anything.
+
+```json
+{
+  "kind": "market",
+  "sell": {"asset": "USDT"},
+  "buy": {"asset": "BTC"},
+  "sellAmount": "50",
+  "slippageBps": 50,
+  "timeInForce": "ioc",
+  "routing": "best",
+  "filters": {"venues": {"include": ["binance-orderbook", "kraken-orderbook"]}}
+}
+```
+
 ## Refusals
 
 <Accordion title="Market order refusals">
