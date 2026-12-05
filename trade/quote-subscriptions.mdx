@@ -1,12 +1,20 @@
 ---
 title: "Subscribe to quotes"
 description: "Keep a quote request open for up to two minutes and receive each venue's refreshed quote, with a new id, as its price moves. Order the latest by its id."
-keywords: ["subscribe", "subscription", "request for stream", "RFS", "pushedQuote", "pushedMarketQuote", "marketQuoteWithdrawn", "replaces", "text/event-stream"]
+keywords: ["subscribe", "subscription", "request for stream", "RFS", "ESP", "RFQ", "pushedQuote", "pushedMarketQuote", "marketQuoteWithdrawn", "replaces", "text/event-stream", "rank", "summary", "executableNow", "WebSocket", "quotes topic"]
 ---
 
 A subscription keeps your quote request open. Each time a venue refreshes its price, you receive a new quote with a new id; order the latest one, as any quote.
 
 **It costs no extra firm asks:** no desk is asked for a firm quote again while it is open.
+
+| To | Use | It shows |
+| --- | --- | --- |
+| Get one price for your size, held | **RFQ**: [request quotes](/trade/request-for-quote), `types: ["firm"]` | A firm quote per desk, until `expiresAt` |
+| Watch your size's all-in price at every venue, ranked | **RFS**: this subscription | Market quotes refreshed live, `rank`, `executable`, `summary` |
+| Watch the book's depth and dealer tiers | **ESP and depth**: [prices stream](/search/prices) | Levels marked `firm`, `marketable` or `indicative`; no size of yours |
+
+[Trading terms](/trade/glossary) defines RFQ, RFS and ESP.
 
 <View title="In the app" icon="browser">
 
@@ -50,6 +58,7 @@ The stream starts with `subscribed` and ends with `subscriptionEnded`, then clos
 | `subscribed` | `quoteRequestId`, `until` (when the subscription ends) and `minIntervalSeconds` (the shortest gap between two pushes from one venue). |
 | `quote`, `marketQuote`, `source`, `complete` | The first round, exactly as without `subscribe`. `complete` marks the first round as settled; the stream stays open. |
 | `pushedQuote`, `pushedMarketQuote` | A refreshed firm or market quote with a new id. `replaces` names the id it supersedes for the same venue account and offer; it is absent on a new card from a venue that answered after the first round. |
+| `summary` | `best[]` per network class and every held quote's `ranks`, after `complete` and after any change (below). |
 | `marketQuoteConfirmed` | `{quoteId, block, observedAt}`: a pool's market quote was checked at a newer block and moved less than a push needs, so it stands, with the same id, price and `orderableUntil`. |
 | `marketQuoteWithdrawn` | `{quoteId, reason}`: that market quote stopped refreshing. `reason` is a source reason, for example `feedEnded`, `priceUnavailable`, `refreshRefused`, or `noMarketPrice` (ask for a firm quote instead). Stop showing it as live. A later `pushedMarketQuote` that `replaces` it brings it back. |
 | `subscriptionEnded` | `{quoteRequestId, at, reason}`: `windowEnded` (it reached `until`) or `serverClosed` (subscribe again). |
@@ -57,6 +66,57 @@ The stream starts with `subscribed` and ends with `subscriptionEnded`, then clos
 
 New values may be added: treat an unknown withdrawal `reason` as the price being unavailable, and an unknown end `reason` as `serverClosed`.
 
+  </Accordion>
+  <Accordion title="Ranks and the best quote">
+    Every quote carries `rank` (1 is best in your `sort`), recomputed on each push. After `complete`, and whenever a push or withdrawal changes them, a `summary` event carries `ranks` (`[{id, rank}]`) and `best`: one entry per network class with a quote, mainnet first. Testnet and mainnet are never judged together.
+
+| `best[]` field | Names |
+| --- | --- |
+| `networkClass` | The class this entry judges |
+| `overall` | The best all-in price, executable or not |
+| `executableNow` | The best all-in price you can order now: the one to order, or `null` |
+| `byKind` | The best per venue modality (`orderBook`, `amm`, `rfq`, …) |
+| `priceGap` | How much better `overall` is than `executableNow` (`{amount, asset, bps}`), or `null` |
+
+    `sort: "netReceivedExecutableFirst"` lists executable quotes first; `filters.readiness: "readyOnly"` keeps only them.
+  </Accordion>
+  <Accordion title="Why the best price may not be executable">
+    Each quote has `executable`: `now`, `needsAction` or `no`, with `reasons[]` `{code, fix}`. For example `noFunds` (top up the venue account), `notConnected`, `belowMinimum` or `aboveMaximum` (change the amount), `firmOnly` (get a firm price first). `fix` is the step, as on a `sources` row. `executable` is advisory: the order checks again with fresh balances. `routing: "best"` orders `executableNow` without a quote id ([Choose how to execute](/trade/ways-to-execute#quote-id-or-not)).
+  </Accordion>
+  <Accordion title="Event stream or WebSocket">
+    The event stream ends after at most 120 seconds. For a longer session, open the `quotes` topic on the [WebSocket](/trade/order-status#follow-orders-live) (`GET /api/v1/ws`) and send the same body again to renew it; renewals ask market quotes only, so no desk is asked twice. The frames are the event stream's, numbered:
+
+```json
+{"type": "subscribe", "topic": "quotes", "request": {"kind": "pair", "sell": {"asset": "USDT"}, "buy": {"asset": "USDC"}, "sellAmount": "5.1", "subscribe": "PT60S"}}
+{"type": "event", "topic": "quotes", "stream": "qs_…", "seq": 7, "event": "pushedMarketQuote", "data": {"marketQuoteId": "mq_…", "replaces": "mq_…", "rank": 1}}
+```
+
+    The SDK's `subscribeQuotes` renews each window and resubscribes after a drop, on the WebSocket when you pass `webSocket`, else on the event stream.
+  </Accordion>
+  <Accordion title="Example: subscribe, then order the best executable">
+
+```bash cURL
+curl -N -X POST "$TETRAFI_API/api/v1/quotes" -H "Authorization: Bearer $TOKEN" \
+  -H "Accept: text/event-stream" -H "Content-Type: application/json" \
+  -d '{"kind":"pair","sell":{"asset":"USDT"},"buy":{"asset":"USDC"},"sellAmount":"5.1","subscribe":"PT60S"}'
+```
+
+```text Event
+event: summary
+data: {"quoteRequestId":"rq_…","best":[{"networkClass":"mainnet","overall":"mq_…A","executableNow":"mq_…B",
+       "byKind":{"orderBook":"mq_…A","rfq":"mq_…B"},"priceGap":{"amount":"0.0152","asset":"USDC","bps":"29.93"}}],
+       "ranks":[{"id":"mq_…A","rank":1},{"id":"mq_…B","rank":2}]}
+```
+
+    Order `executableNow` by its id, or let the server choose at send with `routing: "best"`:
+
+```typescript TypeScript SDK
+for await (const frame of client.subscribeQuotes(body, { signal })) {
+  if (frame.type !== 'event' || frame.event !== 'summary') continue;
+  const best = (frame.data as { best: { executableNow: string | null }[] }).best[0]?.executableNow;
+  if (best) { await client.order({ kind: 'market', marketQuoteId: best, slippageBps: 30 }); break; }
+}
+```
   </Accordion>
   <Accordion title="Which venues push">
 
@@ -118,7 +178,7 @@ Nothing is asked when a subscription is refused.
   <Card title="Request for quote" icon="magnifying-glass" href="/trade/request-for-quote">
     One quote per venue, and firm quotes from every desk.
   </Card>
-  <Card title="Three ways to execute" icon="arrows-split-up-and-left" href="/trade/ways-to-execute">
-    At market, a firm quote, or within limits.
+  <Card title="Choose how to execute" icon="arrows-split-up-and-left" href="/trade/ways-to-execute">
+    Market, firm quote, within limits, limit, sweep or route.
   </Card>
 </CardGroup>

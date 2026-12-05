@@ -5,6 +5,35 @@ description: "Every change to the TetraFi API that a client can see, newest firs
 
 Every change a client can see is listed here with what to do. The API has one current shape and every change lands in place, as the [compatibility policy](/compatibility) describes; a change that is not backward compatible is marked **Breaking**.
 
+<Update label="2026-12-05" description="Streams and execution: ranked quotes, optional slippage, what an order asked and did, routing best, held routes">
+  **Breaking**
+
+  - **Breaking: `reference` replaces `referencePrice`.** An order read carries `reference` `{kind, id?, price?, observedAt?}` (`kind`: `marketQuote`, `referenceMid` or `route`; `price` in the `averagePrice` shape) and, on a market order, `slippage` `{requestedBps?, appliedBps?, appliedFrom?, realisedBps?, against}`. **What to do:** read `reference.price.amount` and `reference.observedAt` where you read `referencePrice`.
+  - **Breaking: `residual` replaces `unspent`**, on the order and the quote card: `{amount, direction, reason?, lot?, venueMinimum?}`. `direction` is `short` or `over`; `reason` is an open set: `lotRounding`, `priceImprovement`, `notFilled`, `bandClamped`, `venuePrecision`. **What to do:** read `residual.amount` where you read `unspent.amount`.
+  - **Breaking: `executable` and `reasons` replace `readyToTrade`** on a venue quote: `now`, `needsAction` or `no`, with `reasons[]` `{code, fix}`. **What to do:** read `ready` and `preparing` as `now`, `missing` as `needsAction`.
+  - **Breaking: a price source's `executable` replaces `firmness`** on `GET /api/v1/prices` and its stream: `firm`, `marketable` (exchange depth), `withinLimit` or `indicative`. The query `executable=any|now` replaces `firmness=any|firm`.
+  - **Breaking: a protected market order is sent as TetraFi's limit at your bound** (`children[].sentAs` `protectiveLimit`), sized in the base asset, landing within one lot (`residual.reason` `lotRounding`).
+  - **Breaking: an established refusal is now `409 VENUE_BALANCE_HELD_BY_OTHER_ORDER`** where another TetraFi order on the venue account holds the funds; `VENUE_ACCOUNT_INSUFFICIENT_AVAILABLE_FUNDS` stays for the free balance itself. **What to do:** cancel or wait for that order (`details.otherOrderId`), or trade less.
+  - **Breaking: the cancel reads its body.** `POST /api/v1/orders/{orderId}/cancel` takes an optional `{heldAsset, minReceive, slippageBps}` for a held route; any other field answers `400 INVALID_REQUEST`. **What to do:** send no body, or `{}`, to cancel any other order.
+
+  **Quotes**
+
+  - **Ranks and the best quote.** Each quote carries `rank`; the answer and the stream carry `summary` with `best[]`, one entry per network class (`networkClass`, `overall`, `executableNow`, `byKind`, `priceGap`), and a subscription sends `summary` again whenever ranks or bests change. Sort `netReceivedExecutableFirst`; filters `readiness: "readyOnly"` and `exactness: "exactOnly"`.
+  - **`exactness` on quotes:** `exact`, `withinOneLot` (with `lot`) or `notExact`.
+  - **The `quotes` topic on the WebSocket** carries the subscription's events, numbered, for sessions longer than 120 seconds.
+
+  **Orders**
+
+  - **Slippage is optional.** A market order with no protection runs at the workspace maximum slippage when one is set (`slippage.appliedFrom` `workspaceMaximum`); otherwise as the venue's own market order, `ioc` by default, at whatever the book gives. `slippageBps: 0` answers `400 INVALID_REQUEST`. `GET /api/v1/pairs` `orderTypes.market.unprotected` says where an unprotected order runs.
+  - **`asked` and `done`** on every order: the side and amount it fixed, and what it spent and received.
+  - **`routing: "best"`** executes the market quote `summary.best[].executableNow` names at send, in one network class; none answers `422 NO_ELIGIBLE_VENUE` with `details.excluded`.
+  - **Limit orders by quote amount.** `quoteAmount` in place of `quantity`: a buy spends at most it, a sell receives at least it.
+  - **Two-leg routes** hold their middle asset when the second leg misses: `next.middleAssetHeld` lists `retry` (`POST /api/v1/orders/{orderId}/retry`), `sellBack` and `keep` (the cancel's `heldAsset`).
+  - **New codes:** `503 ORDER_RECORDED_READ_UNAVAILABLE` (the order was placed; read `details.readTarget`, never place it again) and `details.cause` `spreadWiderThanBand` on `422 PRICE_OUTSIDE_VENUE_BAND`.
+
+  New guides: [Choose how to execute](/trade/ways-to-execute), [Slippage and protection](/trade/slippage), [Exact amounts](/trade/exact-amounts) and [Trading terms](/trade/glossary).
+</Update>
+
 <Update label="2026-12-04" description="An order says what it spent and received">
   **Breaking**
 

@@ -27,7 +27,7 @@ Every refusal, `413` and `415` included, is one JSON shape.
 | An order refusal | Read `details.placementEffect`, not the status (a `4xx` can follow a send). `noOrder`: nothing placed by this request; recover an earlier attempt first. `uncertain`, absent or unknown: an order may exist; recover it by its quote, never resend with a new Idempotency-Key. |
 | `409` | Change the state first; retry only where the code says (`ORDER_IN_PROGRESS`). |
 | `429` | Wait `Retry-After` unless the code says otherwise ([limits](/reference/rate-limits)). |
-| `503` | Retry after `Retry-After` (else a second or two, with backoff), signing again. |
+| `503` | Retry after `Retry-After` (else 1–2 s, with backoff), signing again. |
 | `408`, `500`, `502`, `504`, timeout | Outcome unknown: read a write back first; retry with backoff when `retryable` is `true`. |
 | Any other `4xx` | Do not retry: fix the request, or act on [`next`](#what-next-tells-you). |
 
@@ -175,9 +175,27 @@ Codes can be added at any time. Handle an unknown one by its status class ([comp
 
 ## Refusals by task
 
-Each guide lists its own refusals: [quotes](/search/how-it-works#refusals), [prices](/search/prices#refusals), [requotes](/search/firmness-and-lifetime#refusals), [orders](/trade/orders#refusals), [market orders](/trade/market-orders#refusals), [subscriptions](/trade/quote-subscriptions#refusals), [sources](/trade/wallets-and-accounts#when-a-source-is-refused), [balances and fees](/trade/balances#refusals), [settlement](/trade/settlement-and-credit#refusals), [webhooks](/trade/webhooks#refusals).
+Each guide lists its refusals: [quotes](/search/how-it-works#refusals), [prices](/search/prices#refusals), [requotes](/search/firmness-and-lifetime#refusals), [orders](/trade/orders#refusals), [market orders](/trade/market-orders#refusals), [subscriptions](/trade/quote-subscriptions#refusals), [sources](/trade/wallets-and-accounts#when-a-source-is-refused), [balances and fees](/trade/balances#refusals), [settlement](/trade/settlement-and-credit#refusals), [webhooks](/trade/webhooks#refusals).
 
 A venue missing from a quote answer is not a refusal: [its `sources` line](/search/how-it-works#sources-why-a-venue-did-or-did-not-quote) says why.
+
+<Accordion title="Execution refusals">
+
+| Code or value | Means | Do |
+| --- | --- | --- |
+| `422 PRICE_OUTSIDE_VENUE_BAND` | A limit or protective price is outside the venue's band; `details.band` is the range now. With `details.cause` `spreadWiderThanBand`, the spread is wider than the band. | Price inside `details.band`; or retry when the book is tighter ([Slippage](/trade/slippage)) |
+| `409 VENUE_BALANCE_HELD_BY_OTHER_ORDER` | Another TetraFi order on the account holds these funds; `details.otherOrderId` when you may read it. Never resized. | Cancel or wait for that order, or use less |
+| `503 ORDER_RULES_UNAVAILABLE` | The venue's order rules for the market could not be read; nothing sent. | Retry shortly |
+| `venueRulesUnread` (a `sources` reason) | The venue's minimum for this pair could not be read, so it was not quoted. | Request again in a minute, or choose another venue |
+| `422 BELOW_MIN_QUANTITY`, `422 BELOW_MIN_NOTIONAL` | Below the venue's own minimum. | Send at least `details.nearestAbove` ([Exact amounts](/trade/exact-amounts)) |
+| `400 PROTECTION_REQUIRED` | The order needs a protection here: it fixes what it receives, or its venue takes no unprotected market order. `details.field` names what to send. | Add `slippageBps` or `maxPay` |
+| `422 TIME_IN_FORCE_UNSUPPORTED` | The venue does not take that `timeInForce`, for example `fok` on an unprotected order. | Send one of `details.anyOf` |
+| `422 NO_ELIGIBLE_VENUE` | `routing: "best"` or a sweep found no venue to execute now; `details.excluded` gives each one's reason. | Fix a reason (fund, connect, amount), or widen `filters` |
+| `503 ORDER_RECORDED_READ_UNAVAILABLE` | The order was placed, but reading it back failed (`details.orderId`). | Never place it again: read `details.readTarget` |
+| `waitingForRateLimit` in a halt's `ordersNotStopped[]` | That order's cancel waits for the venue's rate limit; TetraFi sends it at `retryAt`. | Nothing: it keeps sending until the venue confirms |
+| A held route (`next.middleAssetHeld`) | A two-leg route's second leg did not fill; it holds the middle asset. | Retry, sell back or keep ([Choose how to execute](/trade/ways-to-execute)) |
+
+</Accordion>
 
 <Accordion title="Example script">
   The [full script](https://github.com/TetraFi/docs/blob/main/samples/http/errors.sh) provokes three refusals and places no order.

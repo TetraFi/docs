@@ -1,0 +1,79 @@
+---
+title: "Exact amounts"
+description: "Fix what you spend or what you receive; which quotes land exactly on it; what residual says when an order lands short or over, and why; venue minimums; receive-exact payouts."
+keywords: ["exact amount", "sellAmount", "buyAmount", "spend exact", "receive exact", "quoteAmount", "exactness", "withinOneLot", "residual", "lotRounding", "priceImprovement", "notFilled", "bandClamped", "venuePrecision", "venueMinimum", "asked", "done", "payout"]
+---
+
+**You fix one side of a trade; slippage lands on the other.** The order read says what you asked (`asked`), what happened (`done`) and the difference (`residual`).
+
+| You want | Send | Slippage lands on | Protection |
+| --- | --- | --- | --- |
+| Spend exactly an amount | `sellAmount` | What you receive | `minReceive` or `slippageBps` |
+| Receive exactly an amount (a payout) | `buyAmount` | What you pay, fees on top | `maxPay` or `slippageBps`: required |
+| A limit order by base quantity | `kind: "limit"`, `quantity` | Nothing: your `limitPrice` holds | — |
+| A limit order by quote amount | `kind: "limit"`, `quoteAmount` | A buy spends at most it; a sell receives at least it | — |
+
+## Before you trade: `exactness`
+
+Each quote says how an order on it lands on your amount. Request with `filters.exactness: "exactOnly"` to keep only exact ones.
+
+| `exactness.kind` | The order lands |
+| --- | --- |
+| `exact` | On your amount, to the unit |
+| `withinOneLot` | Less than one venue lot (`exactness.lot`) away |
+| `notExact` | Further away, or by a cause no rule names |
+
+## After: `residual`
+
+`residual` is absent when the order landed exactly. Otherwise `direction` is `short` or `over`, `amount` is the difference, and `reason`, when proven:
+
+| `reason` | Why |
+| --- | --- |
+| `lotRounding` | The venue trades whole lots (`lot` is the step) |
+| `priceImprovement` | The fills beat your bound |
+| `notFilled` | The venue filled less than asked |
+| `bandClamped` | The venue's price band cut levels the order needed ([Slippage](/trade/slippage)) |
+| `venuePrecision` | The venue takes a quote amount only to its precision (`lot` is that step) |
+
+<AccordionGroup>
+  <Accordion title="Venue minimums">
+    Each venue's own minimum applies; TetraFi adds no floor. `GET /api/v1/pairs` `routes[].constraints` states `minBaseSize` and `minNotional`. Below them: `422 BELOW_MIN_QUANTITY` or `422 BELOW_MIN_NOTIONAL`, with `details.nearestAbove`. When a remainder is below every venue's minimum, it is not sent and `residual.venueMinimum` names the lowest one. A quote's `executable` reads `needsAction`, with `reasons[].code` `belowMinimum`, before you order.
+  </Accordion>
+  <Accordion title="Limit orders by quote amount">
+    `quoteAmount` replaces `quantity`; send exactly one. The base quantity is `quoteAmount ÷ limitPrice`: rounded down to the lot on a buy (it never spends more), up on a sell (it receives at least `quoteAmount`, at most one lot over, `direction` `over`). A sell that rounds above your free balance or the venue's maximum is refused, never shrunk.
+  </Accordion>
+  <Accordion title="Example: pay out exactly 1,000 USDC">
+    Fix what the recipient gets; your slippage is on what you pay.
+
+```bash cURL
+curl -X POST "$TETRAFI_API/api/v1/orders" -H "Authorization: Bearer $TOKEN" \
+  -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
+  -d '{"kind":"market","marketQuoteId":"mq_…","maxPay":"1003.5"}'
+```
+
+```typescript TypeScript SDK
+const set = await client.quote({ sell: { asset: 'USDT' }, buy: { asset: 'USDC' }, buyAmount: '1000' });
+const exact = set.marketQuotes.find((q) => q.exactness?.kind === 'exact');
+const placed = await client.order({ kind: 'market', marketQuoteId: exact!.marketQuoteId, slippageBps: 30 });
+```
+
+    The order read, shortened:
+
+```json Response
+{ "asked": { "side": "receive", "amount": { "amount": "1000", "asset": "USDC" } },
+  "done": { "spent": { "amount": "1001.87", "asset": "USDT" },
+            "received": { "amount": "1000", "asset": "USDC" } } }
+```
+  </Accordion>
+</AccordionGroup>
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Slippage and protection" icon="shield" href="/trade/slippage">
+    What protects the floating side.
+  </Card>
+  <Card title="Order status" icon="list-check" href="/trade/order-status">
+    `asked`, `done` and `residual` on every order.
+  </Card>
+</CardGroup>

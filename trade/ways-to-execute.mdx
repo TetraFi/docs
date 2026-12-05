@@ -1,16 +1,19 @@
 ---
-title: "Three ways to execute"
-description: "Execute at market, get a firm quote and then execute, or execute within limits: what each one guarantees, how long it lasts, whether the venue can decline it, and which to choose."
-keywords: ["execute at market", "firm quote", "within limits", "Request for quote", "RFQ", "market quote", "gtd", "last look", "streaming", "prices stream", "limit order"]
+title: "Choose how to execute"
+description: "Market, firm quote, within limits, limit, sweep or two-leg route: what each guarantees, when to use it, and whether you need a quote id."
+keywords: ["execute at market", "firm quote", "within limits", "Request for quote", "RFQ", "market quote", "gtd", "last look", "streaming", "prices stream", "limit order", "sweep", "routing best", "route", "quote id"]
 ---
 
-Once you have chosen a venue's price, execute it one of three ways. All three end as the same kind of order, followed the same way.
+**Every way is one `POST /api/v1/orders`; they differ in what the price promises.** All end as the same order, followed the same way.
 
-| Way | In one sentence |
-| --- | --- |
-| **Execute at market** | One try at the venue's price when your order arrives, never worse than your bound. |
-| **Get a firm quote, then execute** | The venue holds an exact price for your size; you accept it before it expires. |
-| **Execute within limits** | TetraFi keeps asking the venue until a price meets your limit, or your deadline passes. |
+| You want | Use | Body |
+| --- | --- | --- |
+| The venue's price now, within your slippage | **Market** | `{kind: "market", marketQuoteId}`, or `routing: "best"` |
+| An exact price held while you decide | **Firm quote** | `{kind: "quote", quoteId}` before `expiresAt` |
+| A price you can wait up to 24 hours for | **Within limits** | `{kind: "market", timeInForce: "gtd", expireAt, minReceive}` |
+| Your own price on an exchange book | **[Limit](/trade/limit-orders)** | `{kind: "limit", limitPrice, quantity}` |
+| A large size across several exchanges | **[Sweep](/trade/market-orders#sweep-several-venues)** | `{kind: "market", routing: "smart", timeInForce: "ioc"}` |
+| A pair no venue trades directly | **Two-leg route** | The route's `marketQuoteId` (`cq_…`) |
 
 <View title="In the app" icon="browser">
 
@@ -36,7 +39,17 @@ To trade on a venue's order book instead, use the **Order** tab beside **Quote**
 
 <View title="With the API" icon="code">
 
+## Quote id or not
+
+| Use | When |
+| --- | --- |
+| No id (`sell`, `buy`, an amount, and `venues` or `routing: "best"`) | You want the best price at send; slippage is measured from the venue's price on arrival |
+| A market quote's `marketQuoteId` | You saw a price and want slippage measured from it (within 5 seconds) and recorded ([Slippage](/trade/slippage)) |
+| A firm quote's `quoteId` | Always, for a firm price: it is the price you accept |
+
 ## Side by side
+
+<Accordion title="At market, firm quote and within limits compared">
 
 | | At market | Firm quote | Within limits |
 | --- | --- | --- | --- |
@@ -48,6 +61,8 @@ To trade on a venue's order book instead, use the **Order** tab beside **Quote**
 | Firm asks it uses at a desk | One, when the order runs | One per firm quote | One per ask, paced |
 
 Details for each: [Market orders](/trade/market-orders), [Request for quote](/trade/request-for-quote) and [Orders within limits](/trade/orders-within-limits). What `lastLook` and `executionStyle` mean: [Firm and market quotes](/search/firmness-and-lifetime#last-look-and-execution-style).
+
+</Accordion>
 
 ## Which to choose
 
@@ -62,7 +77,7 @@ Details for each: [Market orders](/trade/market-orders), [Request for quote](/tr
     The same market order, tried again until one ask fills within your limit or `expireAt` passes. The venue must list `gtd` in `GET /api/v1/pairs` `orderTypes.market.timeInForce` ([Orders within limits](/trade/orders-within-limits)).
   </Accordion>
   <Accordion title="Watch prices without using firm asks">
-    `GET /api/v1/prices/stream` streams each source's book and asks no venue ([Prices](/search/prices)). To trade a level, take a market quote for your size (`types: ["market"]` asks no desk), or place a `kind: "limit"` order where the venue takes one.
+    `GET /api/v1/prices/stream` streams each source's book and asks no venue ([Prices](/search/prices)). To trade a level, take a market quote for your size (`types: ["market"]` asks no desk), or place a `kind: "limit"` order where the venue takes one. Ordering a dealer's tier directly by a level id is coming; until then, take a market quote for your size.
   </Accordion>
   <Accordion title="What is the same for all three">
     The permission (**Submit orders** for a key), the `Idempotency-Key` rules, the order resource, its statuses and the venue's refusals. The order's `kind` reads `market` or `quote`. Follow it with [Order status](/trade/order-status).
@@ -117,8 +132,57 @@ data: {"base":{"asset":"BTC"},"quote":{"asset":"USDT"},"seq":42,"sources":[{"ven
 { "kind": "quote", "quoteId": "q_…" }
 ```
   </Accordion>
+  <Accordion title="Market without a quote id: the best venue you can execute now">
+    TetraFi ranks the market quotes at send and executes the one `summary.best[].executableNow` names, in one network class ([Take the best venue](/trade/market-orders#take-the-best-venue)):
+
+```bash cURL
+curl -X POST "$TETRAFI_API/api/v1/orders" -H "Authorization: Bearer $TOKEN" \
+  -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
+  -d '{"kind":"market","sell":{"asset":"USDT"},"buy":{"asset":"USDC"},"sellAmount":"5.1",
+       "routing":"best","slippageBps":30}'
+```
+
+```typescript TypeScript SDK
+const placed = await client.order({ kind: 'market', sell: { asset: 'USDT' }, buy: { asset: 'USDC' },
+  sellAmount: '5.1', routing: 'best', slippageBps: 30 });
+```
+
+    The order read names the `marketQuoteId` and venue it took. No venue executable now: `422 NO_ELIGIBLE_VENUE`, `details.excluded` naming each venue's reason.
+  </Accordion>
   <Accordion title="Within limits">
     A real answer, with each attempt: [Orders within limits](/trade/orders-within-limits#example).
+
+```json Request
+{ "kind": "market", "sell": { "asset": "USDT" }, "buy": { "asset": "USDC" }, "sellAmount": "500",
+  "venues": ["acct_…"], "timeInForce": "gtd", "expireAt": "2026-12-05T18:00:00Z", "minReceive": "499.5" }
+```
+  </Accordion>
+  <Accordion title="Limit, by quantity or by quote amount">
+
+```json Request
+{ "kind": "limit", "side": "buy", "base": "BTC", "quote": "USDT", "venues": ["acct_…"],
+  "limitPrice": "90000", "quoteAmount": "50", "timeInForce": "gtc" }
+```
+
+    `quoteAmount` in place of `quantity`: a buy spends at most 50 USDT, a sell receives at least 50 ([Exact amounts](/trade/exact-amounts)). Fields: [Limit orders](/trade/limit-orders).
+  </Accordion>
+  <Accordion title="Sweep several exchanges">
+
+```json Request
+{ "kind": "market", "sell": { "asset": "USDT" }, "buy": { "asset": "BTC" }, "sellAmount": "20000",
+  "routing": "smart", "timeInForce": "ioc", "slippageBps": 25 }
+```
+
+    One read of every connected book splits it into at most eight `ioc` children. `fok` is refused (`400 FOK_MULTI_VENUE_UNSUPPORTED`).
+  </Accordion>
+  <Accordion title="Two-leg route: if the second leg misses">
+    When the second leg misses, the route order stays `working`, holding the middle asset, and `next.middleAssetHeld` lists your choices:
+
+| Choice | Call |
+| --- | --- |
+| Complete the route | `POST /api/v1/orders/{orderId}/retry`, optionally `{minReceive}` or `{slippageBps}` |
+| Sell it back | `POST /api/v1/orders/{orderId}/cancel` `{heldAsset: "sellBack"}`, with an `Idempotency-Key` |
+| Keep it | `POST /api/v1/orders/{orderId}/cancel` (`heldAsset` `keep` is the default) |
   </Accordion>
 </AccordionGroup>
 
