@@ -131,7 +131,8 @@ async function main() {
       unreachable: pairs.unreachable ?? [], hint: pairs.hint }));
   }
   console.error(json({ pair: pair.id,
-    venues: (pair.routes ?? []).map((route) => route.venueId) }));
+    // A route of several legs has no venue; its legs name theirs.
+    venues: (pair.routes ?? []).map((route) => route.venue?.id ?? 'composite') }));
   // #endregion
 
   // #region quickstart-quote

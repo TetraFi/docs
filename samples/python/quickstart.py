@@ -167,7 +167,9 @@ def main():
                  "unreachable": pairs.get("unreachable") or [],
                  "hint": pairs.get("hint")}
         raise ValueError(compact(error))
-    venues = [route["venueId"] for route in pair.get("routes") or []]
+    # A route of several legs has no venue; its legs name theirs.
+    venues = [(route.get("venue") or {}).get("id", "composite")
+              for route in pair.get("routes") or []]
     print(compact({"pair": pair["id"], "venues": venues}), file=sys.stderr)
     # endregion
 
