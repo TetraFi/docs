@@ -57,6 +57,27 @@ tetrafi() {
   fi
 }
 
+# quote_request BODY
+# POST /api/v1/quotes through tetrafi. You may send one live quote request every 3 seconds, so
+# the first ask can still fall inside the window of your previous call: a faster one answers 429
+# RATE_LIMITED with the wait in details.retryAfter (for example PT1S). This waits that long and
+# tries once more.
+quote_request() {
+  local response wait
+  if response=$(tetrafi POST /api/v1/quotes "$1" 2>/dev/null); then
+    printf '%s\n' "$response"
+    return 0
+  fi
+  wait=$(jq -r 'select(.error == "RATE_LIMITED") | .details.retryAfter
+    | capture("^PT(?<s>[0-9]+)S$").s' <<<"$response" 2>/dev/null || true)
+  if [[ -z $wait ]]; then
+    printf '%s\n' "$response" >&2
+    return 1
+  fi
+  sleep "$wait"
+  tetrafi POST /api/v1/quotes "$1"
+}
+
 sell=${TETRAFI_SELL:-USDC}
 buy=${TETRAFI_BUY:-USDT}
 amounts=${TETRAFI_AMOUNTS:-1 5 10 25}
@@ -68,7 +89,7 @@ amounts=${TETRAFI_AMOUNTS:-1 5 10 25}
 # or amountBelowMinimum. Venues change their limits, so read them again before you test.
 results='{}'
 for amount in $amounts; do
-  answer=$(tetrafi POST /api/v1/quotes "$(jq -cn --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" \
+  answer=$(quote_request "$(jq -cn --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" \
     '{kind: "pair", sell: {asset: $sell}, buy: {asset: $buy}, sellAmount: $amount}')")
   results=$(jq -cn --arg amount "$amount" --argjson answer "$answer" --argjson seen "$results" 'reduce ($answer.sources[]
     | select(.status != "filteredOut")) as $s ($seen;

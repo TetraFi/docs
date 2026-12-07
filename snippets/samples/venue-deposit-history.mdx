@@ -9,11 +9,18 @@
 # asset only). An empty items is a read that found none only for pairs absent from unreachable; a pair
 # that was not read has an unreachable entry whose id is the pair and whose reason says why.
 # include=observation returns each pair's own window and status, keyed by the same pair id.
-history=$(tetrafi GET "/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/venue-accounts/$account/deposit-history?include=observation")
+# An account linked by a wallet only (no venue API connection) has no venue deposit history:
+# 404 VENUE_CONNECTION_NOT_FOUND names it.
+if ! history=$(tetrafi GET "/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/venue-accounts/$venue/deposit-history?include=observation" 2>/dev/null); then
+  [[ $(jq -r '.error // empty' <<<"$history") == VENUE_CONNECTION_NOT_FOUND ]] || { printf '%s\n' "$history" >&2; exit 1; }
+  jq -c '{depositHistory: .error, message}' <<<"$history" >&2
+  history='{"items":[],"unreachable":[{"id":"depositHistory","reason":"VENUE_CONNECTION_NOT_FOUND"}]}'
+else
 jq -c '{deposits: (.items | length),
   pairs: [.included.observation | to_entries[] | {pair: .key, status: .value.value.status,
     since: .value.value.since}],
   unreachable: [.unreachable[] | {id, reason}]}' <<<"$history" >&2
+fi
 ```
 
 </CodeGroup>
