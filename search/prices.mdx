@@ -5,6 +5,7 @@ keywords: ["price stream", "market data", "order book", "bid", "ask", "reference
 ---
 
 import SearchPrices from '/snippets/samples/search-prices.mdx';
+import PriceStreamFollow from '/snippets/samples/price-stream-follow.mdx';
 
 Read one market's two-sided books, one per source your workspace can use, from prices TetraFi already holds, without asking any venue.
 
@@ -192,7 +193,8 @@ To price a size on one source, walk its asks to buy or its bids to sell. A `dept
   <Accordion title="Caching, streaming and limits" id="caching-streaming-and-limits">
 
 - Each response carries an `ETag`: send it back in `If-None-Match` to get `304 Not Modified` when nothing changed.
-- `GET /api/v1/prices/stream` watches up to 25 markets. A `snapshot` is the whole read for one market with its `seq`, sent when it changed and at most every `throttleMs`. A missed frame needs only the next. The server ends a stream after 10 minutes: connect again. Each caller may hold 4 streams at once.
+- `GET /api/v1/prices/stream` watches up to 25 markets. Each market's first frame is a `snapshot`, its whole read with its `seq`. Each later frame is a `delta`: a JSON Patch (`add`, `remove`, `replace`) to apply in order to your copy, which then equals the snapshot the server would have sent. A market's `seq` rises by 1 per frame. Frames come when a market changed, at most every `throttleMs`. Send `updates=snapshots` to get every frame whole; each is 80 to 170 KB, so a slow link falls behind. The server ends a stream after 10 minutes: connect again. Each caller may hold 4 streams at once.
+- Reconnect when a frame arrives more than a few seconds after its `computedAt`, or a market's `seq` skips. Your link is then slower than the stream, and frames wait in proxies on the way. The new stream starts with a whole `snapshot` per market, so nothing old is kept. The example below follows the stream this way.
 - Price reads have their own limit: `429 RATE_LIMITED` with `details.limit` `prices`, or `priceStreams` for a fifth stream, both with `Retry-After`.
 - A stream that ends early sends one `error` event, then closes. Its data is an error body: `error` (a code from [error codes](/reference/error-codes)), `message`, `retryable`. The stream re-checks your access about every 15 seconds:
   - your key was revoked, expired or deleted: `AUTH_REQUIRED` with `details.reason` `invalidApiKey`, the answer your next request gets. Use an active key; reconnecting with the same key is refused.
@@ -203,11 +205,17 @@ curl -N "$TETRAFI_BASE_URL/api/v1/prices/stream?pairs=BTC:USDT,ETH:USDC&depth=1&
   -H "X-API-Key: $TETRAFI_API_KEY"
 ```
 
-```text Event
+```text Events
 id: 1
 event: snapshot
-data: {"base":{"asset":"BTC"},"quote":{"asset":"USDT"},"seq":1,"networkClasses":["mainnet","testnet"],"sources":[…],"aggregated":{…},"sweep":[…]}
+data: {"base":{"asset":"BTC"},"quote":{"asset":"USDT"},"seq":1,"computedAt":"2026-12-08T15:20:01.104Z","networkClasses":["mainnet","testnet"],"sources":[…],"aggregated":{…},"sweep":[…]}
+
+id: 2
+event: delta
+data: {"base":{"asset":"BTC"},"quote":{"asset":"USDT"},"seq":2,"patch":[{"op":"replace","path":"/computedAt","value":"2026-12-08T15:20:01.305Z"},{"op":"replace","path":"/sources/0/asks/0/size","value":"0.41"}]}
 ```
+
+<PriceStreamFollow />
 
 ```text Error event
 event: error
