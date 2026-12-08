@@ -55,6 +55,7 @@ const NAMES = {
   'GET /api/v1/workspaces/{workspaceId}/accounts/{accountId}': 'Get account',
   'GET /api/v1/workspaces/{workspaceId}/movements': 'List movements',
   'GET /api/v1/workspaces/{workspaceId}/movements/{movementId}': 'Get movement',
+  'GET /api/v1/workspaces/{workspaceId}/credit': 'Get workspace credit',
   'GET /api/v1/workspaces/{workspaceId}/venue-account-credit': 'List account credit',
   'GET /api/v1/workspaces/{workspaceId}/venue-accounts/{venueAccountId}/credit': 'Get account credit',
   'GET /api/v1/workspaces/{workspaceId}/venue-accounts/{venueAccountId}/deposit-history': 'List account deposits',

@@ -572,7 +572,7 @@ const ENDPOINT_GROUPS = [
   { group: 'Quotes', tags: ['quotes'], guide: '/search/how-it-works', purpose: 'Ask every venue your workspace can use for a quote in one request, and read a request back.' },
   { group: 'Orders', tags: ['orders'], guide: '/trade/orders', purpose: 'Order a quote by its id, follow the order, recover it by quote and cancel it.' },
   { group: 'Trades and settlement', tags: ['trades', 'settlements'], guide: '/trade/settlement-and-credit', purpose: 'Read your trades, how each settles, and the settlement plan, windows and movements per venue account.' },
-  { group: 'Balances and accounts', tags: ['treasury', 'venue-accounts', 'venue-connections', 'workspaces'], guide: '/trade/balances', purpose: 'Read balances, venue accounts and their connections, credit, deposits and ledger, your fee schedule and what your workspace can do.' },
+  { group: 'Balances and accounts', tags: ['treasury', 'venue-accounts', 'venue-connections', 'credit', 'workspaces'], guide: '/trade/balances', purpose: 'Read balances, venue accounts and their connections, credit, deposits and ledger, your fee schedule and what your workspace can do.' },
   { group: 'Wallets', tags: ['wallets'], guide: '/trade/create-wallet', purpose: 'Create an organisation wallet, or a member\'s own personal wallet, with the owners who approve it, follow its creation and withdraw it.' },
   { group: 'Webhooks', tags: ['webhooks'], guide: '/trade/webhooks', purpose: 'Receive order and settlement updates by webhook, and manage endpoints, deliveries and secrets.' },
   { group: 'Batch', tags: ['batch'], guide: '/reference/conventions#read-several-resources-at-once', purpose: 'Run up to 20 reads in one request.' },

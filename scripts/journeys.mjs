@@ -44,7 +44,7 @@ const STANDALONE = [
   `GET ${ACCOUNT}/settlement/schedule-selection`, `GET ${ACCOUNT}/settlement/schedules`,
   `GET ${ACCOUNT}/settlement/windows`, `GET ${ACCOUNT}/settlement/windows/{windowId}`,
   `GET ${ACCOUNT}/settlement/windows/{windowId}/matches`,
-  `GET ${W}/venue-account-credit`, `GET ${ACCOUNT}/credit`, `GET ${ACCOUNT}/ledger`, `GET ${W}/fee-schedule`,
+  `GET ${W}/credit`, `GET ${W}/venue-account-credit`, `GET ${ACCOUNT}/credit`, `GET ${ACCOUNT}/ledger`, `GET ${W}/fee-schedule`,
   `GET ${W}/wallets`, `POST ${W}/wallets`, `GET ${W}/wallets/{walletId}`, `POST ${W}/wallets/{walletId}/cancel`,
   `GET ${W}/webhooks`, `GET ${W}/webhooks/{webhookId}`, `PATCH ${W}/webhooks/{webhookId}`, `DELETE ${W}/webhooks/{webhookId}`,
   `POST ${W}/webhooks/{webhookId}/rotate`,

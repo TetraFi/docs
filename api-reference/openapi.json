@@ -1787,7 +1787,7 @@
             "description": "deltas (the default): each pair's first frame is a snapshot, and each later one a delta event, the changes since the pair's previous frame as JSON Patch (RFC 6902) operations, or a snapshot again where that is smaller. snapshots: every frame is a snapshot event, the pair's whole answer (about 80-170 KB a frame); a reader whose link drains less than that falls behind by whatever the proxies in the path hold. Either way, compare each frame's computedAt with the time it arrived, and reconnect when it is more than a few seconds behind: the new stream starts with a full snapshot per pair. A delta of a deep book is still a fifth or so of a snapshot (BTC:USDT 11-16 KB, about 45 KB/s at the default throttleMs): on a link slower than that, raise throttleMs as well (at 1000, a 30 KB/s reader stayed within 2.4 s)",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/StreamUpdates"
             }
           },
           {
@@ -4467,7 +4467,7 @@
           {
             "name": "kind",
             "in": "query",
-            "description": "The product: `quote`, `market` or `limit`. A comma list matches any of them\n(`kind=limit,market`), in one list newest first; an unknown value is refused. Without `kind`\nthe list holds every product, limit orders included. `limit` alone also takes `base`, `quote`\nand `venueAccountId`.",
+            "description": "The product: `quote`, `market` or `limit`. A comma list matches any of them\n(`kind=limit,market`), in one list newest first; an unknown value is refused. Without `kind`\nthe list holds every product, limit orders included. `limit` alone also takes `base` and\n`quote`.",
             "required": false,
             "schema": {
               "type": "array",
@@ -4614,7 +4614,7 @@
           {
             "name": "accountId",
             "in": "query",
-            "description": "Limit and external orders only: the venue account the order works at, by its account id\n(`acct_…`, as `GET /workspaces/{workspaceId}/accounts` names it and `POST /orders` `venues`\ntakes it); a comma list matches any of them. An id that names no venue account of the\nworkspace matches no order.",
+            "description": "The venue account the order was placed through, by its account id (`acct_…`, as\n`GET /workspaces/{workspaceId}/accounts` names it and `POST /orders` `venues` takes it); a\ncomma list matches any of them. Every kind is kept by it: a quote or market order by the\naccount it ran at, an order worked at venues' books by any account it ran at, a market order\ntried again within its limit by the accounts it may try. Advanced orders run at no venue\naccount, so the filter leaves them out, and with `mode=advanced` alone it is refused. An id\nthat names no venue account of the workspace matches no order; a value that is not an account\nid is refused.",
             "required": false,
             "schema": {
               "type": "string"
@@ -12790,7 +12790,7 @@
             }
           },
           "400": {
-            "description": "",
+            "description": "INVALID_PATH_PARAMETER: a path parameter is not in the form this read takes; details.field names it (venueAccountId takes the venue account's UUID).",
             "content": {
               "application/json": {
                 "schema": {
@@ -13211,7 +13211,7 @@
             }
           },
           "400": {
-            "description": "The request could not be read or failed validation; `error` names the cause.",
+            "description": "INVALID_PATH_PARAMETER: a path parameter is not in the form this read takes; details.field names it (venueAccountId takes the venue account's UUID).",
             "content": {
               "application/json": {
                 "schema": {
@@ -25771,6 +25771,333 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspaceId}/credit": {
+      "get": {
+        "tags": [
+          "credit"
+        ],
+        "summary": "Read the workspace's credit terms and headroom",
+        "description": "The workspace's credit terms with today's utilization: `intradayLimitUsd`, `utilizedTodayUsd` and `availableUsd` (the headroom to size orders against), `settlementCapUsd`, the networks and bridge it settles through, and when the intraday figure resets. Needs view_credit; an API key also needs `treasury_read`. `null` when the workspace has no credit terms yet. Changing the terms is for a signed-in member.",
+        "operationId": "get_credit_terms",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "description": "Workspace ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Credit terms snapshot, or null if the workspace has no credit terms configured yet",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The terms `revision`, quoted (absent with no terms): send it as If-Match on PUT"
+              },
+              "x-request-id": {
+                "description": "The request's id: the caller's valid `X-Request-Id`, or a generated UUID v4. Quote it when asking for support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit-Policy": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.5: quota and window in seconds, for example `100;w=60`. Sent on every status when a finite limiter counted the request. A token-bucket limiter (the API key's, and per route such as `GET /prices`) reports its burst as the quota and the time to refill that burst at its sustained rate as the window, so `remaining` always counts against this quota: `GET /prices` (240 a minute, at most 40 at once) reads `40;w=10`, the same 4 a second. The applicable policy closest to exhaustion is reported (section 3.2): lowest remaining, then longest reset. On a limiter's 429 this is exactly the policy that refused; if a venue discloses no quota, the headers are absent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.1 structured dictionary, for example `limit=100, remaining=41, reset=19`. Remaining is the admitted decision's headroom; reset is whole seconds until quota next becomes available, not an epoch or a promise of a full burst refill. On a limiter's 429 remaining is 0 and reset equals Retry-After. Accepted key, route and per-address policies are compared by lowest remaining, then longest reset. A venue refusal without a known quota makes no rate-limit header claim.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CreditTermsSnapshot"
+                    }
+                  ],
+                  "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request could not be read or failed validation; `error` names the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "headers": {
+              "x-request-id": {
+                "description": "The request's id: the caller's valid `X-Request-Id`, or a generated UUID v4. Quote it when asking for support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit-Policy": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.5: quota and window in seconds, for example `100;w=60`. Sent on every status when a finite limiter counted the request. A token-bucket limiter (the API key's, and per route such as `GET /prices`) reports its burst as the quota and the time to refill that burst at its sustained rate as the window, so `remaining` always counts against this quota: `GET /prices` (240 a minute, at most 40 at once) reads `40;w=10`, the same 4 a second. The applicable policy closest to exhaustion is reported (section 3.2): lowest remaining, then longest reset. On a limiter's 429 this is exactly the policy that refused; if a venue discloses no quota, the headers are absent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.1 structured dictionary, for example `limit=100, remaining=41, reset=19`. Remaining is the admitted decision's headroom; reset is whole seconds until quota next becomes available, not an epoch or a promise of a full burst refill. On a limiter's 429 remaining is 0 and reset equals Retry-After. Accepted key, route and per-address policies are compared by lowest remaining, then longest reset. A venue refusal without a known quota makes no rate-limit header claim.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is missing or invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Always sent on 401: `api_key, Bearer`, naming the `api_key` security scheme (X-API-Key and its HMAC request-signing contract) and the `bearer_auth` security scheme's HTTP scheme (Bearer). A presented bearer token adds `error=\"invalid_token\"` to the Bearer challenge (RFC 6750 section 3).",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "x-request-id": {
+                "description": "The request's id: the caller's valid `X-Request-Id`, or a generated UUID v4. Quote it when asking for support.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "INSUFFICIENT_PERMISSION without view_credit; for an API key, INSUFFICIENT_SCOPE without `treasury_read`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "headers": {
+              "x-request-id": {
+                "description": "The request's id: the caller's valid `X-Request-Id`, or a generated UUID v4. Quote it when asking for support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit-Policy": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.5: quota and window in seconds, for example `100;w=60`. Sent on every status when a finite limiter counted the request. A token-bucket limiter (the API key's, and per route such as `GET /prices`) reports its burst as the quota and the time to refill that burst at its sustained rate as the window, so `remaining` always counts against this quota: `GET /prices` (240 a minute, at most 40 at once) reads `40;w=10`, the same 4 a second. The applicable policy closest to exhaustion is reported (section 3.2): lowest remaining, then longest reset. On a limiter's 429 this is exactly the policy that refused; if a venue discloses no quota, the headers are absent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.1 structured dictionary, for example `limit=100, remaining=41, reset=19`. Remaining is the admitted decision's headroom; reset is whole seconds until quota next becomes available, not an epoch or a promise of a full burst refill. On a limiter's 429 remaining is 0 and reset equals Retry-After. Accepted key, route and per-address policies are compared by lowest remaining, then longest reset. A venue refusal without a known quota makes no rate-limit header claim.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "WORKSPACE_NOT_FOUND: the path names a workspace other than the caller's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "headers": {
+              "x-request-id": {
+                "description": "The request's id: the caller's valid `X-Request-Id`, or a generated UUID v4. Quote it when asking for support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit-Policy": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.5: quota and window in seconds, for example `100;w=60`. Sent on every status when a finite limiter counted the request. A token-bucket limiter (the API key's, and per route such as `GET /prices`) reports its burst as the quota and the time to refill that burst at its sustained rate as the window, so `remaining` always counts against this quota: `GET /prices` (240 a minute, at most 40 at once) reads `40;w=10`, the same 4 a second. The applicable policy closest to exhaustion is reported (section 3.2): lowest remaining, then longest reset. On a limiter's 429 this is exactly the policy that refused; if a venue discloses no quota, the headers are absent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.1 structured dictionary, for example `limit=100, remaining=41, reset=19`. Remaining is the admitted decision's headroom; reset is whole seconds until quota next becomes available, not an epoch or a promise of a full burst refill. On a limiter's 429 remaining is 0 and reset equals Retry-After. Accepted key, route and per-address policies are compared by lowest remaining, then longest reset. A venue refusal without a known quota makes no rate-limit header claim.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request timed out before a response was ready.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "headers": {
+              "x-request-id": {
+                "description": "The request's id: the caller's valid `X-Request-Id`, or a generated UUID v4. Quote it when asking for support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit-Policy": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.5: quota and window in seconds, for example `100;w=60`. Sent on every status when a finite limiter counted the request. A token-bucket limiter (the API key's, and per route such as `GET /prices`) reports its burst as the quota and the time to refill that burst at its sustained rate as the window, so `remaining` always counts against this quota: `GET /prices` (240 a minute, at most 40 at once) reads `40;w=10`, the same 4 a second. The applicable policy closest to exhaustion is reported (section 3.2): lowest remaining, then longest reset. On a limiter's 429 this is exactly the policy that refused; if a venue discloses no quota, the headers are absent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.1 structured dictionary, for example `limit=100, remaining=41, reset=19`. Remaining is the admitted decision's headroom; reset is whole seconds until quota next becomes available, not an epoch or a promise of a full burst refill. On a limiter's 429 remaining is 0 and reset equals Retry-After. Accepted key, route and per-address policies are compared by lowest remaining, then longest reset. A venue refusal without a known quota makes no rate-limit header claim.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests. Wait the number of seconds in `Retry-After` before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds to wait before retrying. Always sent on 429; sent on 503 when the wait is known. `details.retryAfter` carries the same wait as an ISO 8601 duration.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "x-request-id": {
+                "description": "The request's id: the caller's valid `X-Request-Id`, or a generated UUID v4. Quote it when asking for support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit-Policy": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.5: quota and window in seconds, for example `100;w=60`. Sent on every status when a finite limiter counted the request. A token-bucket limiter (the API key's, and per route such as `GET /prices`) reports its burst as the quota and the time to refill that burst at its sustained rate as the window, so `remaining` always counts against this quota: `GET /prices` (240 a minute, at most 40 at once) reads `40;w=10`, the same 4 a second. The applicable policy closest to exhaustion is reported (section 3.2): lowest remaining, then longest reset. On a limiter's 429 this is exactly the policy that refused; if a venue discloses no quota, the headers are absent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.1 structured dictionary, for example `limit=100, remaining=41, reset=19`. Remaining is the admitted decision's headroom; reset is whole seconds until quota next becomes available, not an epoch or a promise of a full burst refill. On a limiter's 429 remaining is 0 and reset equals Retry-After. Accepted key, route and per-address policies are compared by lowest remaining, then longest reset. A venue refusal without a known quota makes no rate-limit header claim.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Something went wrong on our side.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "headers": {
+              "x-request-id": {
+                "description": "The request's id: the caller's valid `X-Request-Id`, or a generated UUID v4. Quote it when asking for support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit-Policy": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.5: quota and window in seconds, for example `100;w=60`. Sent on every status when a finite limiter counted the request. A token-bucket limiter (the API key's, and per route such as `GET /prices`) reports its burst as the quota and the time to refill that burst at its sustained rate as the window, so `remaining` always counts against this quota: `GET /prices` (240 a minute, at most 40 at once) reads `40;w=10`, the same 4 a second. The applicable policy closest to exhaustion is reported (section 3.2): lowest remaining, then longest reset. On a limiter's 429 this is exactly the policy that refused; if a venue discloses no quota, the headers are absent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.1 structured dictionary, for example `limit=100, remaining=41, reset=19`. Remaining is the admitted decision's headroom; reset is whole seconds until quota next becomes available, not an epoch or a promise of a full burst refill. On a limiter's 429 remaining is 0 and reset equals Retry-After. Accepted key, route and per-address policies are compared by lowest remaining, then longest reset. A venue refusal without a known quota makes no rate-limit header claim.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The caller's current authority could not be read; retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds to wait before retrying. Always sent on 429; sent on 503 when the wait is known. `details.retryAfter` carries the same wait as an ISO 8601 duration.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "x-request-id": {
+                "description": "The request's id: the caller's valid `X-Request-Id`, or a generated UUID v4. Quote it when asking for support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit-Policy": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.5: quota and window in seconds, for example `100;w=60`. Sent on every status when a finite limiter counted the request. A token-bucket limiter (the API key's, and per route such as `GET /prices`) reports its burst as the quota and the time to refill that burst at its sustained rate as the window, so `remaining` always counts against this quota: `GET /prices` (240 a minute, at most 40 at once) reads `40;w=10`, the same 4 a second. The applicable policy closest to exhaustion is reported (section 3.2): lowest remaining, then longest reset. On a limiter's 429 this is exactly the policy that refused; if a venue discloses no quota, the headers are absent.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.1 structured dictionary, for example `limit=100, remaining=41, reset=19`. Remaining is the admitted decision's headroom; reset is whole seconds until quota next becomes available, not an epoch or a promise of a full burst refill. On a limiter's 429 remaining is 0 and reset equals Retry-After. Accepted key, route and per-address policies are compared by lowest remaining, then longest reset. A venue refusal without a known quota makes no rate-limit header claim.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": [
+              "treasury_read"
+            ]
+          },
+          {
+            "api_key": [
+              "treasury_read"
+            ]
+          }
+        ]
+      }
+    },
     "/api/v1/oauth/token": {
       "post": {
         "tags": [
@@ -30000,6 +30327,65 @@
             "type": "string"
           }
         ]
+      },
+      "CreditTermsSnapshot": {
+        "type": "object",
+        "description": "A workspace's credit terms and today's use of them, as `GET …/credit` answers.",
+        "required": [
+          "workspaceId",
+          "intradayLimitUsd",
+          "settlementCapUsd",
+          "lpFeeTier",
+          "settlementChains",
+          "bridgeProvider",
+          "utilizedTodayUsd",
+          "availableUsd",
+          "resetsAt",
+          "updatedAt",
+          "revision"
+        ],
+        "properties": {
+          "availableUsd": {
+            "type": "string"
+          },
+          "bridgeProvider": {
+            "type": "string"
+          },
+          "intradayLimitUsd": {
+            "type": "string"
+          },
+          "lpFeeTier": {
+            "type": "string"
+          },
+          "resetsAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The terms' edit revision: it advances when a limit, tier, network or bridge changes,\nnever with utilization. Also the ETag; send it as If-Match on `PUT …/credit`."
+          },
+          "settlementCapUsd": {
+            "type": "string"
+          },
+          "settlementChains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "utilizedTodayUsd": {
+            "type": "string"
+          },
+          "workspaceId": {
+            "type": "string"
+          }
+        }
       },
       "CreditTermsStatus": {
         "x-extensible-enum": true,
@@ -39563,7 +39949,7 @@
           },
           "updates": {
             "$ref": "#/components/schemas/StreamUpdates",
-            "description": "How a subscription sends each later market quote push: snapshots (the default) sends every\npush whole, as pushedMarketQuote; deltas sends a push whose only changes from the card it\nreplaces are price figures as pushedMarketQuoteDelta, the JSON Patch from that card. A card's\nfirst frame, a push that changes anything else, and every push after a new connection still\ncome whole. Only with subscribe (otherwise 400 INVALID_REQUEST naming updates)."
+            "description": "How a subscription sends each later market quote push: snapshots (the default) sends every\npush whole, as pushedMarketQuote; deltas sends a push whose only changes from the card it\nreplaces are price figures as pushedMarketQuoteDelta, the JSON Patch from that card. A card's\nfirst frame, a push that changes anything else, and every push after a new connection still\ncome whole. With deltas a summary is also sent only when it tells more than the pushes: each\npush renames the card it replaces in the last summary sent, and a summary equal to that is\nnot sent. Only with subscribe (otherwise 400 INVALID_REQUEST naming updates)."
           },
           "sell": {
             "$ref": "#/components/schemas/QuoteSideRequest",
@@ -41327,18 +41713,6 @@
             ],
             "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator."
           },
-          "mark": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/PriceSourceMark",
-                "description": "A display mark, `mainnetRealFunds` on a deployment that also runs testnet sites."
-              }
-            ],
-            "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator."
-          },
           "nextReadBy": {
             "type": "string",
             "format": "date-time",
@@ -42524,21 +42898,6 @@
               "amm",
               "solver",
               "bridge"
-            ]
-          },
-          {
-            "type": "string"
-          }
-        ]
-      },
-      "PriceSourceMark": {
-        "x-extensible-enum": true,
-        "description": "A display mark on a source: `mainnetRealFunds` on a deployment that also runs testnet\nsites, for a source whose site moves real funds.\n\nNew values may be added; treat unknown values as other.",
-        "anyOf": [
-          {
-            "type": "string",
-            "enum": [
-              "mainnetRealFunds"
             ]
           },
           {
@@ -45837,7 +46196,7 @@
           },
           "updates": {
             "$ref": "#/components/schemas/QuoteRequestEchoStreamUpdates",
-            "description": "How a subscription sends each later market quote push: snapshots (the default) sends every\npush whole, as pushedMarketQuote; deltas sends a push whose only changes from the card it\nreplaces are price figures as pushedMarketQuoteDelta, the JSON Patch from that card. A card's\nfirst frame, a push that changes anything else, and every push after a new connection still\ncome whole. Only with subscribe (otherwise 400 INVALID_REQUEST naming updates)."
+            "description": "How a subscription sends each later market quote push: snapshots (the default) sends every\npush whole, as pushedMarketQuote; deltas sends a push whose only changes from the card it\nreplaces are price figures as pushedMarketQuoteDelta, the JSON Patch from that card. A card's\nfirst frame, a push that changes anything else, and every push after a new connection still\ncome whole. With deltas a summary is also sent only when it tells more than the pushes: each\npush renames the card it replaces in the last summary sent, and a summary equal to that is\nnot sent. Only with subscribe (otherwise 400 INVALID_REQUEST naming updates)."
           },
           "sell": {
             "$ref": "#/components/schemas/QuoteRequestEchoQuoteSideRequest",
@@ -47214,7 +47573,7 @@
             }
           }
         ],
-        "description": "The stream's `summary` event: the best quotes of each network class and every quote's rank of\nthe subscription opened by `quoteRequestId`, right after `complete` and again whenever a push or\na withdrawal changes them. This example is a deployment with both classes (a developer stack):\nmainnet's entry first, and the testnet quote ranked after every mainnet one.",
+        "description": "The stream's `summary` event: the best quotes of each network class and every quote's rank of\nthe subscription opened by `quoteRequestId`, right after `complete` and again whenever a push or\na withdrawal changes them. A subscription with updates deltas sends it only when it differs\nfrom the last one sent with each later push's replaced id renamed to the push's own. This\nexample is a deployment with both classes (a developer stack):\nmainnet's entry first, and the testnet quote ranked after every mainnet one.",
         "example": {
           "quoteRequestId": "rq_01M5Z6TX3X834KT79RBP6X6FQB",
           "best": [
@@ -72558,6 +72917,10 @@
     {
       "name": "treasury",
       "description": "The workspace's accounts, their balances, and the money movements across its wallets and venue accounts."
+    },
+    {
+      "name": "credit",
+      "description": "The workspace's credit terms and today's headroom: how much it can still trade before settling, to size orders against."
     },
     {
       "name": "wallets",
