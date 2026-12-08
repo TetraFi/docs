@@ -230,7 +230,7 @@ function errorCodesPage() {
       'CREDENTIAL', 'CSV', 'CURSOR',
       'EMAIL', 'EXPORT', 'FORBIDDEN', 'IDEMPOTENCY', 'IDEMPOTENT', 'INCLUDE', 'INSUFFICIENT_PERMISSION', 'INSUFFICIENT_SCOPE',
       'INSUFFICIENT_WORKSPACE_PERMISSION', 'INTEGRATION', 'INVALID', 'IP', 'JWT', 'KEY', 'METADATA', 'METHOD', 'MFA', 'MISSING',
-      'LIMIT', 'MEMBER', 'NOT', 'RATE', 'READ_REFRESH', 'REPLAY', 'REQUEST_BODY_TOO_LARGE', 'REQUEST_UNPROCESSABLE', 'RESOURCE', 'RETURN_URL', 'SCHEMA', 'SCOPE',
+      'LIMIT', 'MEMBER', 'NOT', 'PROGRAMMATIC', 'RATE', 'READ_REFRESH', 'REPLAY', 'REQUEST_BODY_TOO_LARGE', 'REQUEST_UNPROCESSABLE', 'RESOURCE', 'RETURN_URL', 'SCHEMA', 'SCOPE',
       'SECOND_FACTOR', 'SECOND_PROOF', 'SERVICE_ACCOUNT', 'SESSION', 'SIGNED_KEY', 'STEP_UP', 'SUB', 'SUBSCRIPTION', 'TOKEN', 'UNSUPPORTED', 'USER', 'VALIDATION', 'WORKSPACE',
       'WS']],
     ['Quotes, prices and assets', 'Asking venues for quotes, requoting, prices, assets, networks and routes.', [
@@ -568,7 +568,7 @@ const permissions = permissionsPage();
 // spec tag. Every tag must belong to a group, so a new tag fails the sync instead of vanishing.
 const ENDPOINT_GROUPS = [
   { group: 'Authentication', tags: ['auth'], guide: '/authentication', purpose: 'Check the credential you call with, or exchange service-account credentials for a token.' },
-  { group: 'Assets and prices', tags: ['trading'], guide: '/search/prices', purpose: 'Discover what you can trade and read indicative prices before you ask for a quote.' },
+  { group: 'Assets and prices', tags: ['trading', 'venues'], guide: '/search/prices', purpose: 'Discover the assets and venues you can trade and read indicative prices before you ask for a quote.' },
   { group: 'Quotes', tags: ['quotes'], guide: '/search/how-it-works', purpose: 'Ask every venue your workspace can use for a quote in one request, and read a request back.' },
   { group: 'Orders', tags: ['orders'], guide: '/trade/orders', purpose: 'Order a quote by its id, follow the order, recover it by quote and cancel it.' },
   { group: 'Trades and settlement', tags: ['trades', 'settlements'], guide: '/trade/settlement-and-credit', purpose: 'Read your trades, how each settles, and the settlement plan, windows and movements per venue account.' },
@@ -581,6 +581,8 @@ const ENDPOINT_GROUPS = [
 const ENDPOINT_GUIDES = {
   'GET /api/v1/assets': '/search/how-it-works',
   'GET /api/v1/pairs': '/search/how-it-works',
+  'GET /api/v1/venues': '/search/how-it-works#filters-and-sort',
+  'GET /api/v1/venues/{venueId}': '/search/how-it-works#filters-and-sort',
   'GET /api/v1/quotes/requests/{quoteRequestId}': '/search/how-it-works',
   'GET /api/v1/orders': '/trade/order-status',
   'GET /api/v1/orders/{orderId}': '/trade/order-status',

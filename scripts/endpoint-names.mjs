@@ -15,6 +15,8 @@ const NAMES = {
 
   'GET /api/v1/assets': 'List assets',
   'GET /api/v1/pairs': 'List pairs',
+  'GET /api/v1/venues': 'List venues',
+  'GET /api/v1/venues/{venueId}': 'Get venue',
   'GET /api/v1/prices': 'Get prices',
   'GET /api/v1/prices/stream': 'Stream prices',
   'GET /api/v1/prices/corridors': 'Get corridor estimates',
@@ -58,6 +60,7 @@ const NAMES = {
   'GET /api/v1/workspaces/{workspaceId}/venue-accounts/{venueAccountId}/deposit-history': 'List account deposits',
   'GET /api/v1/workspaces/{workspaceId}/venue-accounts/{venueAccountId}/deposit-instructions': 'Get deposit instructions',
   'GET /api/v1/workspaces/{workspaceId}/venue-accounts/{venueAccountId}/ledger': 'Get account ledger',
+  'GET /api/v1/workspaces/{workspaceId}/venue-connections/{connectionId}': 'Get venue connection',
   'GET /api/v1/workspaces/{workspaceId}/capabilities': 'Get capabilities',
   'GET /api/v1/workspaces/{workspaceId}/fee-schedule': 'Get fee schedule',
 
