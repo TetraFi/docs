@@ -4577,6 +4577,23 @@
             }
           },
           {
+            "name": "quoteRequestId",
+            "in": "query",
+            "description": "The quote request the order was placed from (`rq_…`, as the order read's `quoteRequestId` and\n`POST /quotes` name it); a comma list of up to 100 matches any of them. Only orders placed from\na quote carry one, so any value leaves out every other order. An id this workspace never asked\nmatches no order; a value that is not a quote request id is refused.",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "style": "form",
+            "explode": false,
+            "example": [
+              "rq_01M9AXHBSV6CR0YD7P2WCEFF2N"
+            ]
+          },
+          {
             "name": "base",
             "in": "query",
             "description": "Limit and external orders only: the base asset id of the pair, for example BTC.",
@@ -25119,6 +25136,11 @@
             "bearer_auth": [
               "treasury_read"
             ]
+          },
+          {
+            "api_key": [
+              "treasury_read"
+            ]
           }
         ]
       }
@@ -26303,6 +26325,16 @@
         "type": "object",
         "description": "The code's detail. Keys are per code and may grow: each field is present only on the codes\nnamed beside it, and any code may carry further fields, named in camelCase, which a client\nmust tolerate and may ignore.",
         "properties": {
+          "anyOf": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The same refusals when several permissions would each do: those the caller can ask for,\nnarrowest first. Ask for the first; the message names it too."
+          },
           "capabilityBlockers": {
             "type": [
               "array",
@@ -26444,6 +26476,25 @@
             ],
             "description": "The network the refusal is about, as a CAIP-2 id (for example `eip155:8453`): the wallet\nnetwork refusals of a quote or order (`WALLET_NETWORK_OFF` and its siblings)."
           },
+          "notRequestable": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NotRequestable",
+                "description": "With `requestable` false, why nothing can be asked for and what to do instead:\n`blocked` (an administrator blocked the permission for this caller; ask a workspace owner to\nreview the block), `approvalRequired` (an administrator grants it only through an access\nchange; ask one to start it) or `notApplicable` (it cannot be held in this workspace, by\nthis key, or by a service account; nothing to ask for). An open set: treat an unknown value\nas `notApplicable`."
+              }
+            ],
+            "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator."
+          },
+          "permission": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`INSUFFICIENT_PERMISSION`, and a `CAPABILITY_BLOCKED` whose first blocker is a missing role\npermission: the workspace permission the caller needs, when the caller can ask for it. Ask a\nworkspace admin for it (the TetraFi app's Request access)."
+          },
           "placementEffect": {
             "oneOf": [
               {
@@ -26488,6 +26539,13 @@
               "null"
             ],
             "description": "What to do next, in words: the error catalogue's remedy for this response's error code,\npresent on every catalogued integrator refusal. For people and logs, not for matching:\nmatch on the error code and on remediation instead."
+          },
+          "requestable": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "The same refusals: false when no permission that would do can be asked for, so there is\nnothing to request; the not-requestable cause then says why. Absent otherwise."
           },
           "requiredSlippageBps": {
             "type": [
@@ -27732,7 +27790,7 @@
       },
       "CatalogueVenueKind": {
         "x-extensible-enum": true,
-        "description": "A Venue's kind: where its money sits. Each Venue declares its kind in the\nvenue-desk catalogue (`catalogue::Venue.kind`), which re-exports this type.\nPublished as `CatalogueVenueKind`: the `VenueKind` component is the solver\nclassifier (`solvers::VenueKind`, solver-operated or direct venue).\n\nNew values may be added; treat unknown values as other.",
+        "description": "A venue's kind: where your money sits when you trade there. `accountBased`: in your account at\nthe venue (an exchange or desk), so it has balances, deposits and withdrawals. `walletBased`: in\nyour own wallet, which the venue trades from directly. A new kind may be added.\n\nNew values may be added; treat unknown values as other.",
         "anyOf": [
           {
             "type": "string",
@@ -28581,6 +28639,13 @@
           "statedExecutionPrice": {
             "$ref": "#/components/schemas/VenueTradeStatedPrice",
             "description": "QuoteCurrencyPriority market convention, with explicit base/quote and fallback basis."
+          },
+          "stepReviews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrderStepReview"
+            },
+            "description": "The review item of each of the trade's wallet steps that has one, in step order, as the order\nread's `operation.steps[].review`: a step whose own transaction mined after the trade ended not\nsent (`lapsedButMined`), mined at another nonce or through a draft, whose receipt changed, or\nwhose release is held. A trade with such a step never reads as nothing spent. Absent when no\nstep has a review."
           },
           "submittedByYou": {
             "type": "boolean",
@@ -30474,7 +30539,7 @@
       },
       "ExcludedSourceDetail": {
         "x-extensible-enum": true,
-        "description": "What an excluded source's reason concerns. With sourceUnreadable, what could not be read:\nnetworkClass, book, bookWarming (the book is still loading), identity, fee or precision. With\nnotCombinable: orderKind, the venue cannot place this kind of order. With notExecutableNow:\ntimeInForce (the venue does not take the order's time in force), notJudged (the quote's\neligibility was not judged), else the quote's first eligibility reason, or the venue's source\nstatus when it gave no market quote. With outsideBound, which case: bookOutsideLimit (the\nvenue's book held nothing within the bound) or venueQuantityNeedsBound (its best price was\nwithin the bound, but the venue order the exact amount needs, grossed for its fee and rounded\nup to its lot, costs more than the bound allows; priceCheck names venueQuantity and\nneededBound). An open set.\n\nNew values may be added; treat unknown values as other.",
+        "description": "What an excluded source's reason concerns. With sourceUnreadable, what could not be read:\nnetworkClass, book, bookWarming (the book is still loading), identity, fee, precision or\nusdPrice (no US dollar price for the asset it pays, so its dollar limits could not apply). With\nnotCombinable: orderKind, the venue cannot place this kind of order. With notExecutableNow:\ntimeInForce (the venue does not take the order's time in force), notJudged (the quote's\neligibility was not judged), else the quote's first eligibility reason, or the venue's source\nstatus when it gave no market quote. With outsideBound, which case: bookOutsideLimit (the\nvenue's book held nothing within the bound) or venueQuantityNeedsBound (its best price was\nwithin the bound, but the venue order the exact amount needs, grossed for its fee and rounded\nup to its lot, costs more than the bound allows; priceCheck names venueQuantity and\nneededBound). An open set.\n\nNew values may be added; treat unknown values as other.",
         "anyOf": [
           {
             "type": "string",
@@ -30485,6 +30550,7 @@
               "identity",
               "fee",
               "precision",
+              "usdPrice",
               "orderKind",
               "timeInForce",
               "notJudged",
@@ -33487,7 +33553,7 @@
       },
       "LpEntityId": {
         "x-extensible-enum": true,
-        "description": "The LP a workspace onboards with once. Each compiled venue spec declares it; it is never derived from a\ndisplay name, an id prefix, the registry `workspaceName` or the CCXT engine\nid. Sent as the lowercase id the registry's optional `lpEntityId`\ncarries. A new LP adds a value: read an unknown one as another LP.\n\nNew values may be added; treat unknown values as other.",
+        "description": "The liquidity provider a venue belongs to, as a stable lowercase id (`b2c2`, `binance`). Several\nvenues can share one provider. A new provider adds a value: read an unknown one as another provider.\n\nNew values may be added; treat unknown values as other.",
         "anyOf": [
           {
             "type": "string",
@@ -35378,6 +35444,23 @@
           }
         ]
       },
+      "NotRequestable": {
+        "x-extensible-enum": true,
+        "description": "Why a member cannot ask for a workspace permission. One rule for the permission-request flow and\nfor an either-of refusal's `details.anyOf`, so every permission a refusal offers can be requested.\nA refusal that offers nothing names it in `details.notRequestable`: an open set, so a client\ntreats a value it does not know as nothing to ask for.\n\nNew values may be added; treat unknown values as other.",
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "notApplicable",
+              "blocked",
+              "approvalRequired"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
       "NudgeDelivery": {
         "x-extensible-enum": true,
         "description": "How a nudge reached the LP.\n\nNew values may be added; treat unknown values as other.",
@@ -37122,6 +37205,10 @@
           "venue": {
             "$ref": "#/components/schemas/VenueRef",
             "description": "Venue that executed this fill, the same reference its order and child carry. A multi-venue\norder names each fill's own venue here. Absent only when the record names a site or network\nwhose class cannot be read (never a guessed class)."
+          },
+          "venueOrderId": {
+            "type": "string",
+            "description": "The venue's own id of the venue order this fill executed on. A venue order an adjust replaced\nkeeps its own id, so a fill names the one it really happened on, which can differ from its\nchild's current venueOrderId. Absent where the fill was recorded without one (fills of a\nworking order recorded before 2026-12-08) or the order has no venue order."
           }
         }
       },
@@ -39474,12 +39561,9 @@
               "example": "eip155:8453"
             }
           },
-          "types": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/QuoteType"
-            },
-            "description": "The products to quote: `firm` (in `quotes`), `market` (in `marketQuotes`), or both, the\ndefault. The default (unset, or both) gives one quote per venue: its market quote when it\nhas a market price, otherwise its firm quote, asked once on a fresh request from a person\nor API key; a venue appears in at most one of `quotes` and `marketQuotes`. `[\"firm\"]`\nrequests a firm quote from every eligible firm-quoting venue; `[\"market\"]` requests only\nmarket quotes and sends no desk RFQ. The venue's firm-quote limits still apply. An automatic\nrefresh or price tick never sends a desk RFQ. To ask just one venue within an earlier\nrequest, send `kind: venue` with `types: [\"firm\"]`. Non-empty, without duplicates\n(400 `INVALID_REQUEST`, `details.field` `types`)."
+          "updates": {
+            "$ref": "#/components/schemas/StreamUpdates",
+            "description": "How a subscription sends each later market quote push: snapshots (the default) sends every\npush whole, as pushedMarketQuote; deltas sends a push whose only changes from the card it\nreplaces are price figures as pushedMarketQuoteDelta, the JSON Patch from that card. A card's\nfirst frame, a push that changes anything else, and every push after a new connection still\ncome whole. Only with subscribe (otherwise 400 INVALID_REQUEST naming updates)."
           },
           "sell": {
             "$ref": "#/components/schemas/QuoteSideRequest",
@@ -39514,6 +39598,13 @@
           "trigger": {
             "$ref": "#/components/schemas/RequoteTrigger",
             "description": "Who started this request. Leave it out, or send person, when a person or your own logic\nasks. Send auto when your client asks again by itself, for example when it re-opens a\nsubscription whose window ended. An automatic request asks for market quotes only, so it\nasks no venue for a firm quote, desks and named venues included: each market quote asks the\nvenue at the order instead. Leaving types out then means market quotes, and types that\ninclude firm quotes are refused (400). It may also use at most half of a venue's price-read\nallowance; past that it is refused with 429 and a time to try again."
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuoteType"
+            },
+            "description": "The products to quote: `firm` (in `quotes`), `market` (in `marketQuotes`), or both, the\ndefault. The default (unset, or both) gives one quote per venue: its market quote when it\nhas a market price, otherwise its firm quote, asked once on a fresh request from a person\nor API key; a venue appears in at most one of `quotes` and `marketQuotes`. `[\"firm\"]`\nrequests a firm quote from every eligible firm-quoting venue; `[\"market\"]` requests only\nmarket quotes and sends no desk RFQ. The venue's firm-quote limits still apply. An automatic\nrefresh or price tick never sends a desk RFQ. To ask just one venue within an earlier\nrequest, send `kind: venue` with `types: [\"firm\"]`. Non-empty, without duplicates\n(400 `INVALID_REQUEST`, `details.field` `types`)."
           }
         },
         "additionalProperties": false
@@ -43841,6 +43932,38 @@
         ],
         "description": "A `pushedMarketQuote` event, sent during a subscription: the market quote exactly as the first\nround sends it, plus `replaces` when it supersedes an earlier item and `pushedAt`, when it was sent."
       },
+      "PushedMarketQuoteDelta": {
+        "type": "object",
+        "description": "A pushedMarketQuoteDelta event, sent during a subscription opened with updates deltas in place of a\npushedMarketQuote whose only changes from the card it replaces are its price figures (amounts,\nfees, the price gap to mid, readiness amounts, rank, block, observedAt, orderableUntil). Apply\nthe patch, in order, to the card named by replaces (without its replaces and pushedAt), then set\nmarketQuoteId, replaces and pushedAt from this event: the result is exactly the pushedMarketQuote\nthe server would have sent. A delta names only a card this connection already sent whole or\nmerged; every other push, and every push after a new connection, comes whole. Firm quotes are\nalways sent whole.",
+        "required": [
+          "marketQuoteId",
+          "replaces",
+          "pushedAt",
+          "patch"
+        ],
+        "properties": {
+          "marketQuoteId": {
+            "type": "string",
+            "description": "The new card's id, as a whole push would carry it."
+          },
+          "patch": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StreamPatch"
+            },
+            "description": "The changes from the replaced card, as JSON Patch (RFC 6902) replace operations."
+          },
+          "pushedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the server sent this push, as on a whole push."
+          },
+          "replaces": {
+            "type": "string",
+            "description": "The card this one supersedes, and the base the patch applies to."
+          }
+        }
+      },
       "QuoteAcceptance": {
         "x-extensible-enum": true,
         "description": "How the venue's firm quote is accepted. Decided by the venue's declared quote life against the\nleast life a firm quote must still have when it is shown, never by the venue's name.\n\nNew values may be added; treat unknown values as other.",
@@ -45712,12 +45835,9 @@
               "example": "eip155:8453"
             }
           },
-          "types": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/QuoteRequestEchoQuoteType"
-            },
-            "description": "The products to quote: `firm` (in `quotes`), `market` (in `marketQuotes`), or both, the\ndefault. The default (unset, or both) gives one quote per venue: its market quote when it\nhas a market price, otherwise its firm quote, asked once on a fresh request from a person\nor API key; a venue appears in at most one of `quotes` and `marketQuotes`. `[\"firm\"]`\nrequests a firm quote from every eligible firm-quoting venue; `[\"market\"]` requests only\nmarket quotes and sends no desk RFQ. The venue's firm-quote limits still apply. An automatic\nrefresh or price tick never sends a desk RFQ. To ask just one venue within an earlier\nrequest, send `kind: venue` with `types: [\"firm\"]`. Non-empty, without duplicates\n(400 `INVALID_REQUEST`, `details.field` `types`)."
+          "updates": {
+            "$ref": "#/components/schemas/QuoteRequestEchoStreamUpdates",
+            "description": "How a subscription sends each later market quote push: snapshots (the default) sends every\npush whole, as pushedMarketQuote; deltas sends a push whose only changes from the card it\nreplaces are price figures as pushedMarketQuoteDelta, the JSON Patch from that card. A card's\nfirst frame, a push that changes anything else, and every push after a new connection still\ncome whole. Only with subscribe (otherwise 400 INVALID_REQUEST naming updates)."
           },
           "sell": {
             "$ref": "#/components/schemas/QuoteRequestEchoQuoteSideRequest",
@@ -45752,6 +45872,13 @@
           "trigger": {
             "$ref": "#/components/schemas/QuoteRequestEchoRequoteTrigger",
             "description": "Who started this request. Leave it out, or send person, when a person or your own logic\nasks. Send auto when your client asks again by itself, for example when it re-opens a\nsubscription whose window ended. An automatic request asks for market quotes only, so it\nasks no venue for a firm quote, desks and named venues included: each market quote asks the\nvenue at the order instead. Leaving types out then means market quotes, and types that\ninclude firm quotes are refused (400). It may also use at most half of a venue's price-read\nallowance; past that it is refused with 429 and a time to try again."
+          },
+          "types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuoteRequestEchoQuoteType"
+            },
+            "description": "The products to quote: `firm` (in `quotes`), `market` (in `marketQuotes`), or both, the\ndefault. The default (unset, or both) gives one quote per venue: its market quote when it\nhas a market price, otherwise its firm quote, asked once on a fresh request from a person\nor API key; a venue appears in at most one of `quotes` and `marketQuotes`. `[\"firm\"]`\nrequests a firm quote from every eligible firm-quoting venue; `[\"market\"]` requests only\nmarket quotes and sends no desk RFQ. The venue's firm-quote limits still apply. An automatic\nrefresh or price tick never sends a desk RFQ. To ask just one venue within an earlier\nrequest, send `kind: venue` with `types: [\"firm\"]`. Non-empty, without duplicates\n(400 `INVALID_REQUEST`, `details.field` `types`)."
           }
         }
       },
@@ -46053,6 +46180,22 @@
             "enum": [
               "you",
               "tetrafi"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "QuoteRequestEchoStreamUpdates": {
+        "x-extensible-enum": true,
+        "description": "What each later frame of a stream carries. snapshots: every frame is whole. deltas: each item's\nfirst frame is whole, and each later one carries only what changed since the frame sent before it\non the same connection; a new connection starts again from whole frames.\n\nNew values may be added; treat unknown values as other.",
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "snapshots",
+              "deltas"
             ]
           },
           {
@@ -46925,7 +47068,7 @@
       },
       "QuoteStreamEvents": {
         "type": "object",
-        "description": "The events of `POST /quotes` with `Accept: text/event-stream`. Each property names one event\nand the schema of its `data`; a stream never sends this object itself. `quote`, `marketQuote`,\n`source` and `complete` (the first round settled) or `error` (terminal) are sent on every\nstream. With `subscribe`, `subscribed` comes first, each push is a `pushedQuote` or a\n`pushedMarketQuote` event, a refreshed market quote whose price stops is withdrawn\n(`marketQuoteWithdrawn`), one checked again at a newer block that moved too little to push is\nconfirmed (`marketQuoteConfirmed`), `summary` follows `complete` with the best quotes, and\n`subscriptionEnded` comes last. Clients must ignore an\nevent they do not know.",
+        "description": "The events of `POST /quotes` with `Accept: text/event-stream`. Each property names one event\nand the schema of its `data`; a stream never sends this object itself. `quote`, `marketQuote`,\n`source` and `complete` (the first round settled) or `error` (terminal) are sent on every\nstream. With `subscribe`, `subscribed` comes first, each push is a `pushedQuote` or a\n`pushedMarketQuote` event, a refreshed market quote whose price stops is withdrawn\n(`marketQuoteWithdrawn`), one checked again at a newer block that moved too little to push is\nconfirmed (`marketQuoteConfirmed`), `summary` follows `complete` with the best quotes, and\n`subscriptionEnded` comes last. With `updates` deltas, a market quote push whose only changes are\nprice figures is a `pushedMarketQuoteDelta` instead. Clients must ignore an\nevent they do not know.",
         "properties": {
           "complete": {
             "$ref": "#/components/schemas/PairQuoteSet",
@@ -46950,6 +47093,10 @@
           "pushedMarketQuote": {
             "$ref": "#/components/schemas/PushedMarketQuote",
             "description": "`pushedMarketQuote`: a market quote pushed during a subscription."
+          },
+          "pushedMarketQuoteDelta": {
+            "$ref": "#/components/schemas/PushedMarketQuoteDelta",
+            "description": "`pushedMarketQuoteDelta`: with updates deltas, a market quote push carrying only its changed\nprice figures."
           },
           "pushedQuote": {
             "$ref": "#/components/schemas/PushedFirmQuote",
@@ -52049,6 +52196,43 @@
           }
         ]
       },
+      "StreamPatch": {
+        "type": "object",
+        "description": "One change of a delta frame: an RFC 6902 operation on the item's previous frame, applied in order.",
+        "required": [
+          "op",
+          "path"
+        ],
+        "properties": {
+          "op": {
+            "$ref": "#/components/schemas/StreamPatchOp"
+          },
+          "path": {
+            "type": "string",
+            "description": "A JSON Pointer (RFC 6901) into the previous frame; a slash in a member name is written ~1 and a\ntilde ~0."
+          },
+          "value": {
+            "description": "The new value; absent on a remove."
+          }
+        }
+      },
+      "StreamPatchOp": {
+        "x-extensible-enum": true,
+        "description": "One JSON Patch operation: add (insert at an array index, or set a new member), remove (delete\nat the path) or replace (set the value at the path).\n\nNew values may be added; treat unknown values as other.",
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "add",
+              "remove",
+              "replace"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
       "StreamState": {
         "x-extensible-enum": true,
         "description": "How the provider stream covering a copy is doing. An open set: clients treat a value they do\nnot know as `down`.\n\nNew values may be added; treat unknown values as other.",
@@ -52064,6 +52248,14 @@
           {
             "type": "string"
           }
+        ]
+      },
+      "StreamUpdates": {
+        "type": "string",
+        "description": "What each later frame of a stream carries. snapshots: every frame is whole. deltas: each item's\nfirst frame is whole, and each later one carries only what changed since the frame sent before it\non the same connection; a new connection starts again from whole frames.",
+        "enum": [
+          "snapshots",
+          "deltas"
         ]
       },
       "SubscriptionEndReason": {
@@ -55260,6 +55452,18 @@
             },
             "description": "`[\"firm\"]` asks the venue for its firm quote (a row that answered `priceOnRequest`: its \"Get\nfirm quote\"); absent keeps the request's own `types`. Non-empty, without duplicates."
           },
+          "updates": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/StreamUpdates",
+                "description": "How the subscription sends each later market quote push, as on a pair request (updates there):\nsnapshots (the default) or deltas. Only with subscribe."
+              }
+            ],
+            "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator."
+          },
           "venue": {
             "type": "string",
             "description": "The venue to ask, as in `filters.venues.include`."
@@ -57648,7 +57852,7 @@
       },
       "VenueTradeOutcomeRecordedBy": {
         "type": "object",
-        "description": "Who recorded a trade's outcome by hand: a person's decision on a trade held for review, read from\nthe decision record itself and present only while the trade still shows the outcome that decision\nrecorded. Absent when the venue's own answers decided the outcome.",
+        "description": "Who recorded a trade's outcome by hand: a person's decision on a trade held for review, or TetraFi\noperations' decision that an order with an unknown outcome was never placed, read from the decision\nrecord itself and present only while the trade still shows the outcome that decision recorded and no\nvenue answer came after it. Absent when the venue's own answers decided the outcome.",
         "required": [
           "resolver",
           "recordedAt"
