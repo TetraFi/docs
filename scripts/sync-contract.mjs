@@ -231,7 +231,7 @@ function errorCodesPage() {
       'EMAIL', 'EXPORT', 'FORBIDDEN', 'IDEMPOTENCY', 'IDEMPOTENT', 'INCLUDE', 'INSUFFICIENT_PERMISSION', 'INSUFFICIENT_SCOPE',
       'INSUFFICIENT_WORKSPACE_PERMISSION', 'INTEGRATION', 'INVALID', 'IP', 'JWT', 'KEY', 'METADATA', 'METHOD', 'MFA', 'MISSING',
       'LIMIT', 'MEMBER', 'NOT', 'RATE', 'READ_REFRESH', 'REPLAY', 'REQUEST_BODY_TOO_LARGE', 'REQUEST_UNPROCESSABLE', 'RESOURCE', 'RETURN_URL', 'SCHEMA', 'SCOPE',
-      'SECOND_FACTOR', 'SECOND_PROOF', 'SERVICE_ACCOUNT', 'SESSION', 'SIGNED_KEY', 'STEP_UP', 'SUB', 'SUBSCRIPTION', 'UNSUPPORTED', 'USER', 'VALIDATION', 'WORKSPACE',
+      'SECOND_FACTOR', 'SECOND_PROOF', 'SERVICE_ACCOUNT', 'SESSION', 'SIGNED_KEY', 'STEP_UP', 'SUB', 'SUBSCRIPTION', 'TOKEN', 'UNSUPPORTED', 'USER', 'VALIDATION', 'WORKSPACE',
       'WS']],
     ['Quotes, prices and assets', 'Asking venues for quotes, requoting, prices, assets, networks and routes.', [
       'AGGREGATION', 'ALL', 'ALLOWANCE', 'AMOUNT', 'ASSET', 'ASSETS', 'BRIDGE', 'BUDGET', 'CHAIN', 'CONVERSION', 'CORRIDOR', 'COUNTERPARTY_NOT_READY', 'DELIVER',
@@ -254,7 +254,7 @@ function errorCodesPage() {
       'API_KEY_ORGANISATION_WALLET', 'API_KEY_WALLET', 'AUTO', 'CUSTODY', 'DELEGATION', 'DESTINATION', 'ONCHAIN', 'PERSONAL', 'TARGET',
       'WALLET']],
     ['Funding, balances and treasury', 'Funding shortfalls, pay-ins, deposits, withdrawals, bank and fiat legs, and fees.', [
-      'BALANCE', 'BANK', 'DEPOSIT', 'FEE', 'FIAT', 'FUNDING', 'MOVEMENT', 'MOVEMENTS', 'PAY', 'TREASURY', 'WHITELIST', 'WITHDRAWAL']],
+      'BALANCE', 'BANK', 'DEPOSIT', 'FEE', 'FIAT', 'FUNDING', 'MOVEMENT', 'MOVEMENTS', 'PAY', 'PAYOUT', 'TESTNET', 'TREASURY', 'WHITELIST', 'WITHDRAWAL']],
     ['Settlement, credit and trades', 'Settlement windows and obligations, credit, the ledger and trade records.', [
       'CREDIT', 'DEFERRED', 'LEDGER', 'RECORDS', 'RUN', 'SETTLEMENT', 'TRADE', 'VIEW_CREDIT']],
     ['Webhooks', 'Creating, testing and redelivering webhook endpoints.', ['MAX_WEBHOOKS', 'WEBHOOK']],
