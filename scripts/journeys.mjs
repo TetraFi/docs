@@ -24,7 +24,7 @@ const JOURNEYS = [
     { label: 'Status', ops: ['GET /api/v1/orders/{orderId}'] },
   ] },
   { id: 'venue-setup', title: 'Venue setup', guide: '/before-you-trade', steps: [
-    { label: 'Accounts', ops: [`GET ${W}/accounts`, `GET ${W}/capabilities`] },
+    { label: 'Accounts', ops: [`GET ${W}/accounts`, `GET ${W}/venue-connections/{connectionId}`, `GET ${W}/capabilities`] },
     { label: 'Balances', ops: [`GET ${W}/balances`] },
     { label: 'Deposit', ops: [`GET ${ACCOUNT}/deposit-instructions`, `GET ${ACCOUNT}/deposit-history`] },
   ] },
