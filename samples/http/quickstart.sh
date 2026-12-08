@@ -240,7 +240,7 @@ if [[ ! -e $order_record && ! -L $order_record ]]; then
     # the market quote's own minReceive (maxPay on a buyAmount request). It never fills past it.
     order_body=$(jq -c --arg bps "${TETRAFI_SLIPPAGE_BPS:-}" '{kind: "market", marketQuoteId}
       + if $bps != "" then {slippageBps: ($bps | tonumber)}
-        elif .minReceive then {minReceive: .minReceive.amount}
+        elif .minReceive then {minReceive: .minReceive}
         else {maxPay: .maxPay.amount} end' <<<"$market")
   fi
   save_order_record "$quote_id" "$(openssl rand -hex 16)" "$order_body"

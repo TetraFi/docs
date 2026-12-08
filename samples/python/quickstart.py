@@ -72,7 +72,7 @@ def order_body(quote, slippage_bps=None):
             raise ValueError("Slippage is 0-9999 bps.")
         body["slippageBps"] = int(slippage_bps)
     elif quote.get("minReceive"):
-        body["minReceive"] = quote["minReceive"]["amount"]
+        body["minReceive"] = quote["minReceive"]
     elif quote.get("maxPay"):
         body["maxPay"] = quote["maxPay"]["amount"]
     else:
@@ -256,21 +256,21 @@ def main():
 
 def self_test():
     secret = bytes(range(32)).hex()
-    body = b'{"kind":"market","marketQuoteId":"mq_example","minReceive":"9.95"}'
+    body = b'{"kind":"market","marketQuoteId":"mq_example","minReceive":{"asset":"USDT","amount":"9.95"}}'
     path = "/api/v1/orders"
     nonce = "Ex4mpleNonce_0123456789"
     write = sign_request(secret, "POST", path, body, 1795000000, nonce)
     read = sign_request(secret, "GET", path + "?limit=5", b"", 1795000000)
     changed = sign_request(secret, "POST", path, body.replace(b"9.95", b"9.96"),
                            1795000000, nonce)
-    assert write["X-Signature"] == "1cdffbc1b6c2bb054485fab5f355879fa8beeeb4c6d24cb4f971ce30e12d50ae"
+    assert write["X-Signature"] == "e4312b6ec4b1f791423d2d528ae37364e252d8afd9873401cfddeaace7ed72c0"
     assert write["X-Nonce"] == nonce
     assert read["X-Signature"] == "29c51b5c2e63a4c97526add948df624234cc531952995ebb761bd1c50be47e54"
     assert "X-Nonce" not in read
     assert changed["X-Signature"] != write["X-Signature"]
     assert order_body({"quoteId": "q_1", "expiresAt": "x"}, "50") == '{"kind":"quote","quoteId":"q_1"}'
     market = {"marketQuoteId": "mq_1", "minReceive": {"asset": "ETH", "amount": "0.0031"}}
-    assert order_body(market, "") == '{"kind":"market","marketQuoteId":"mq_1","minReceive":"0.0031"}'
+    assert order_body(market, "") == '{"kind":"market","marketQuoteId":"mq_1","minReceive":{"asset":"ETH","amount":"0.0031"}}'
     assert order_body(market, "30") == '{"kind":"market","marketQuoteId":"mq_1","slippageBps":30}'
     try:
         order_body({"marketQuoteId": "mq_1"}, "")

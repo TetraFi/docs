@@ -43,7 +43,7 @@ def sign_request(signing_secret, method, path, body=b"",
 
 # The test vectors on the Authentication page. The secret is an example, never a real one.
 secret = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
-body = b'{"kind":"market","marketQuoteId":"mq_example","minReceive":"9.95"}'
+body = b'{"kind":"market","marketQuoteId":"mq_example","minReceive":{"asset":"USDT","amount":"9.95"}}'
 write = sign_request(secret, "POST", "/api/v1/orders", body, 1795000000, "Ex4mpleNonce_0123456789")
 read = sign_request(secret, "GET", "/api/v1/orders?limit=5", b"", 1795000000)
 changed = sign_request(secret, "POST", "/api/v1/orders", body.replace(b"9.95", b"9.96"), 1795000000, "Ex4mpleNonce_0123456789")
@@ -54,7 +54,7 @@ def fail(error):
     sys.exit(1)
 
 
-if write["X-Signature"] != "1cdffbc1b6c2bb054485fab5f355879fa8beeeb4c6d24cb4f971ce30e12d50ae":
+if write["X-Signature"] != "e4312b6ec4b1f791423d2d528ae37364e252d8afd9873401cfddeaace7ed72c0":
     fail("WRITE_VECTOR_MISMATCH")
 if read["X-Signature"] != "29c51b5c2e63a4c97526add948df624234cc531952995ebb761bd1c50be47e54" or "X-Nonce" in read:
     fail("READ_VECTOR_MISMATCH")
