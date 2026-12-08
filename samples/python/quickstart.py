@@ -74,7 +74,7 @@ def order_body(quote, slippage_bps=None):
     elif quote.get("minReceive"):
         body["minReceive"] = quote["minReceive"]
     elif quote.get("maxPay"):
-        body["maxPay"] = quote["maxPay"]["amount"]
+        body["maxPay"] = quote["maxPay"]
     else:
         raise ValueError("This market quote states no bound; pass TETRAFI_SLIPPAGE_BPS.")
     return compact(body)

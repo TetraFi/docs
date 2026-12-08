@@ -38,7 +38,7 @@ function orderBody(quote, slippageBps = process.env.TETRAFI_SLIPPAGE_BPS) {
     if (!/^(0|[1-9][0-9]{0,3})$/.test(slippageBps)) throw new Error('Slippage is 0-9999 bps.');
     body.slippageBps = Number(slippageBps);
   } else if (quote.minReceive) body.minReceive = quote.minReceive;
-  else if (quote.maxPay) body.maxPay = quote.maxPay.amount;
+  else if (quote.maxPay) body.maxPay = quote.maxPay;
   else throw new Error('This market quote states no bound; pass TETRAFI_SLIPPAGE_BPS.');
   return json(body);
 }
