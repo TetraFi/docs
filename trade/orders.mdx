@@ -74,7 +74,7 @@ A trade that shows **Unknown** has not failed: wait for its final state before y
       <ParamField body="kind" type="string" required>`quote` for a firm quote, `market` for a market quote ([Market orders](/trade/market-orders)), `limit` for a limit order at your price where the venue takes one ([Limit orders](/trade/limit-orders)). Missing: `400 INVALID_REQUEST` naming `kind`.</ParamField>
       <ParamField body="routing" type="string">On a market order without a quote and on a limit order: `venues` (the default) works at the account `venues` names, so send `venues`; `smart` with `timeInForce: "ioc"` sweeps the venues `filters.venues` allows ([market](/trade/market-orders#sweep-several-venues), [limit](/trade/limit-orders#sweep-several-venues)), `smart` with `fok` (or no `timeInForce` on a market order) answers `400 FOK_MULTI_VENUE_UNSUPPORTED`, and with `gtc` or `gtd` `422 SMART_ROUTING_UNAVAILABLE`, both naming `timeInForce`. A quote order, or a market order by `marketQuoteId`, takes no `routing` (`400 INVALID_REQUEST` naming `routing`): a quote names its venue.</ParamField>
       <ParamField body="quoteId" type="string">With `kind: "quote"`: the firm quote's id (`q_…`). It takes no bound: `minReceive`, `maxPay`, `slippageBps` or `acknowledgeHighSlippage` answers `400 PROTECTION_NOT_ACCEPTED`.</ParamField>
-      <ParamField body="marketQuoteId" type="string">With `kind: "market"`: the market quote's id (`mq_…`), with at most one of `slippageBps` (measured from the quote, or from the mid with `slippageReference: "mid"`), `minReceive` or `maxPay` ([Your bound](/trade/market-orders#your-bound)); with none only where the route takes an unprotected market order (`GET /api/v1/pairs` `orderTypes.market.unprotected`).</ParamField>
+      <ParamField body="marketQuoteId" type="string">With `kind: "market"`: the market quote's id (`mq_…`), with at most one of `slippageBps` (measured from the quote, or from the mid with `slippageReference: "mid"`), `minReceive` (such as `"4.99"`) or `maxPay` ([Your bound](/trade/market-orders#your-bound)); with none only where the route takes an unprotected market order (`GET /api/v1/pairs` `orderTypes.market.unprotected`).</ParamField>
       <ParamField body="timeInForce" type="string">A market order takes `fok` or `ioc` only: it never rests, so `gtd` answers `422 TIME_IN_FORCE_UNSUPPORTED`. A limit order takes `gtc`, `ioc` or `fok`; it is the order that waits for a price.</ParamField>
       <ParamField body="onBehalfOf" type="string">For a broker (coming): the client you trade for, a user or client workspace id. It must be the `onBehalfOf` the quote was requested with, or the order is refused with `403 DIRECT_USER_MISMATCH`.</ParamField>
       <ParamField body="acknowledgeHighSlippage" type="boolean">On a market order, `true` to confirm a bound more than 10% from the estimate. Send `"acknowledgeHighSlippage": true` only when a person has accepted it.</ParamField>
@@ -111,47 +111,43 @@ A trade that shows **Unknown** has not failed: wait for its final state before y
   </Step>
 </Steps>
 
-## Three ways to order
+<Accordion title="Three ways to order, with cURL">
+Each is this call with a quote from [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) and a new `Idempotency-Key`. A market order never rests: to wait for a price, place a [limit order](/trade/limit-orders).
 
-The same call, three bodies. Each needs a quote from [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) and a new `Idempotency-Key`. By default the answer waits for the outcome; add `Prefer: respond-async` to get `202` with the order `working` at once, then follow `statusUrl`.
-
-<Tabs>
-  <Tab title="Firm price">
-    Take a firm quote (`q_…`) before its `expiresAt`, at exactly its price. It takes no protection.
+**Firm price: exactly the quoted amounts.** Take a firm quote (`q_…`) before its `expiresAt`. It takes no protection.
 
 ```bash
-curl -sS -X POST "$TETRAFI_API/api/v1/orders" \
-  -H "Authorization: Bearer $TETRAFI_API_KEY" \
-  -H "Idempotency-Key: $(openssl rand -hex 16)" \
-  -H "Content-Type: application/json" \
-  -d '{"kind": "quote", "quoteId": "'"$QUOTE_ID"'"}'
+curl -X POST "$TETRAFI_BASE_URL/api/v1/orders" -H "X-API-Key: $TETRAFI_API_KEY" \
+  -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
+  -d '{"kind":"quote","quoteId":"'"$QUOTE_ID"'"}'
 ```
-  </Tab>
-  <Tab title="Market">
-    Take the venue's latest price with no limit, where the route takes an unprotected market order (`orderTypes.market.unprotected` on `GET /api/v1/pairs`); elsewhere `400 PROTECTION_REQUIRED`.
+
+**Market: the venue's latest price, no limit.** Where the route takes an unprotected market order (`orderTypes.market.unprotected` on `GET /api/v1/pairs`); elsewhere `400 PROTECTION_REQUIRED`.
 
 ```bash
-curl -sS -X POST "$TETRAFI_API/api/v1/orders" \
-  -H "Authorization: Bearer $TETRAFI_API_KEY" \
-  -H "Idempotency-Key: $(openssl rand -hex 16)" \
-  -H "Content-Type: application/json" \
-  -d '{"kind": "market", "marketQuoteId": "'"$MARKET_QUOTE_ID"'"}'
+curl -X POST "$TETRAFI_BASE_URL/api/v1/orders" -H "X-API-Key: $TETRAFI_API_KEY" \
+  -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
+  -d '{"kind":"market","marketQuoteId":"'"$MARKET_QUOTE_ID"'"}'
 ```
-  </Tab>
-  <Tab title="Market within limits">
-    Fill only at or better than your limit: `minReceive` (copy the quote's own, or lower it), `maxPay`, or `slippageBps` from the quote. At a desk the order asks up to 3 times, back to back, and lists each ask in `attempts`.
+
+**Market within limits: never past your limit.** One protection: `minReceive` (the quote's own, copied as is, or lower), `maxPay`, or `slippageBps` measured from the quote (`slippageReference: "quote"`, the default) or from the mid (`"mid"`, where the venue measures from it). At a desk the order asks up to 3 times, back to back, and lists each ask in `attempts`.
 
 ```bash
-curl -sS -X POST "$TETRAFI_API/api/v1/orders" \
-  -H "Authorization: Bearer $TETRAFI_API_KEY" \
-  -H "Idempotency-Key: $(openssl rand -hex 16)" \
-  -H "Content-Type: application/json" \
-  -d '{"kind": "market", "marketQuoteId": "'"$MARKET_QUOTE_ID"'", "slippageBps": 30, "slippageReference": "quote"}'
+MIN_RECEIVE=$(echo "$QUOTE" | jq -c '.minReceive')   # {"asset": …, "amount": …}
+curl -X POST "$TETRAFI_BASE_URL/api/v1/orders" -H "X-API-Key: $TETRAFI_API_KEY" \
+  -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
+  -d '{"kind":"market","marketQuoteId":"'"$MARKET_QUOTE_ID"'","minReceive":'"$MIN_RECEIVE"'}'
 ```
-  </Tab>
-</Tabs>
 
-A market order never rests: it answers filled or not filled. To wait for a price, place a [limit order](/trade/limit-orders).
+```bash
+curl -X POST "$TETRAFI_BASE_URL/api/v1/orders" -H "X-API-Key: $TETRAFI_API_KEY" \
+  -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
+  -d '{"kind":"market","marketQuoteId":"'"$MARKET_QUOTE_ID"'","slippageBps":30,"slippageReference":"quote"}'
+```
+
+**Answer at once: Prefer: respond-async.** By default the answer waits for the outcome. Add `-H "Prefer: respond-async"` to any of these to get `202` with the order `working` at once, then follow `statusUrl` until it is final.
+
+</Accordion>
 
 ## Retries and recovery
 
