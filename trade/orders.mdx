@@ -74,8 +74,8 @@ A trade that shows **Unknown** has not failed: wait for its final state before y
       <ParamField body="kind" type="string" required>`quote` for a firm quote, `market` for a market quote ([Market orders](/trade/market-orders)), `limit` for a limit order at your price where the venue takes one ([Limit orders](/trade/limit-orders)). Missing: `400 INVALID_REQUEST` naming `kind`.</ParamField>
       <ParamField body="routing" type="string">On a market order without a quote and on a limit order: `venues` (the default) works at the account `venues` names, so send `venues`; `smart` with `timeInForce: "ioc"` sweeps the venues `filters.venues` allows ([market](/trade/market-orders#sweep-several-venues), [limit](/trade/limit-orders#sweep-several-venues)), `smart` with `fok` (or no `timeInForce` on a market order) answers `400 FOK_MULTI_VENUE_UNSUPPORTED`, and with `gtc` or `gtd` `422 SMART_ROUTING_UNAVAILABLE`, both naming `timeInForce`. A quote order, or a market order by `marketQuoteId`, takes no `routing` (`400 INVALID_REQUEST` naming `routing`): a quote names its venue.</ParamField>
       <ParamField body="quoteId" type="string">With `kind: "quote"`: the firm quote's id (`q_…`). It takes no bound: `minReceive`, `maxPay`, `slippageBps` or `acknowledgeHighSlippage` answers `400 PROTECTION_NOT_ACCEPTED`.</ParamField>
-      <ParamField body="marketQuoteId" type="string">With `kind: "market"`: the market quote's id (`mq_…`), with exactly one of `slippageBps`, `minReceive` (such as `"4.99"`) or `maxPay` ([Your bound](/trade/market-orders#your-bound)).</ParamField>
-      <ParamField body="timeInForce, expireAt" type="string">On a market order, `gtd` with `expireAt` keeps asking until a price meets your limit ([Orders within limits](/trade/orders-within-limits)). A limit order takes `gtc`, `ioc` or `fok`.</ParamField>
+      <ParamField body="marketQuoteId" type="string">With `kind: "market"`: the market quote's id (`mq_…`), with at most one of `slippageBps` (measured from the quote, or from the mid with `slippageReference: "mid"`), `minReceive` or `maxPay` ([Your bound](/trade/market-orders#your-bound)); with none only where the route takes an unprotected market order (`GET /api/v1/pairs` `orderTypes.market.unprotected`).</ParamField>
+      <ParamField body="timeInForce" type="string">A market order takes `fok` or `ioc` only: it never rests, so `gtd` answers `422 TIME_IN_FORCE_UNSUPPORTED`. A limit order takes `gtc`, `ioc` or `fok`; it is the order that waits for a price.</ParamField>
       <ParamField body="onBehalfOf" type="string">For a broker (coming): the client you trade for, a user or client workspace id. It must be the `onBehalfOf` the quote was requested with, or the order is refused with `403 DIRECT_USER_MISMATCH`.</ParamField>
       <ParamField body="acknowledgeHighSlippage" type="boolean">On a market order, `true` to confirm a bound more than 10% from the estimate. Send `"acknowledgeHighSlippage": true` only when a person has accepted it.</ParamField>
     </Accordion>
@@ -111,6 +111,48 @@ A trade that shows **Unknown** has not failed: wait for its final state before y
   </Step>
 </Steps>
 
+## Three ways to order
+
+The same call, three bodies. Each needs a quote from [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) and a new `Idempotency-Key`. By default the answer waits for the outcome; add `Prefer: respond-async` to get `202` with the order `working` at once, then follow `statusUrl`.
+
+<Tabs>
+  <Tab title="Firm price">
+    Take a firm quote (`q_…`) before its `expiresAt`, at exactly its price. It takes no protection.
+
+```bash
+curl -sS -X POST "$TETRAFI_API/api/v1/orders" \
+  -H "Authorization: Bearer $TETRAFI_API_KEY" \
+  -H "Idempotency-Key: $(openssl rand -hex 16)" \
+  -H "Content-Type: application/json" \
+  -d '{"kind": "quote", "quoteId": "'"$QUOTE_ID"'"}'
+```
+  </Tab>
+  <Tab title="Market">
+    Take the venue's latest price with no limit, where the route takes an unprotected market order (`orderTypes.market.unprotected` on `GET /api/v1/pairs`); elsewhere `400 PROTECTION_REQUIRED`.
+
+```bash
+curl -sS -X POST "$TETRAFI_API/api/v1/orders" \
+  -H "Authorization: Bearer $TETRAFI_API_KEY" \
+  -H "Idempotency-Key: $(openssl rand -hex 16)" \
+  -H "Content-Type: application/json" \
+  -d '{"kind": "market", "marketQuoteId": "'"$MARKET_QUOTE_ID"'"}'
+```
+  </Tab>
+  <Tab title="Market within limits">
+    Fill only at or better than your limit: `minReceive` (copy the quote's own, or lower it), `maxPay`, or `slippageBps` from the quote. At a desk the order asks up to 3 times, back to back, and lists each ask in `attempts`.
+
+```bash
+curl -sS -X POST "$TETRAFI_API/api/v1/orders" \
+  -H "Authorization: Bearer $TETRAFI_API_KEY" \
+  -H "Idempotency-Key: $(openssl rand -hex 16)" \
+  -H "Content-Type: application/json" \
+  -d '{"kind": "market", "marketQuoteId": "'"$MARKET_QUOTE_ID"'", "slippageBps": 30, "slippageReference": "quote"}'
+```
+  </Tab>
+</Tabs>
+
+A market order never rests: it answers filled or not filled. To wait for a price, place a [limit order](/trade/limit-orders).
+
 ## Retries and recovery
 
 **Retry only with the same key and the same body:** a new key can trade twice. A timeout, a dropped connection, a `5xx` or `status: "outcomeUnknown"` is not a failure: read the order, never order again.
@@ -123,10 +165,10 @@ A trade that shows **Unknown** has not failed: wait for its final state before y
     - Where the key is optional, an empty value counts as no key.
     - **Store the key and exact body** with your record before you send, so a retry after a crash reuses both.
     - **Scope:** a key belongs to your workspace, the endpoint and the sending credential. The same key from another API key or a signed-in session is a separate request. A cancel takes its own key.
-    - **One key, one order**, whatever its kind: reusing it with a different body (an order within limits or any other) answers `409 IDEMPOTENCY_CONFLICT`.
+    - **One key, one order**, whatever its kind: reusing it with a different body answers `409 IDEMPOTENCY_CONFLICT`.
     - **The key is read only after your credential's gates pass**: the API key itself, its IP allowlist, its scopes, request signing and the rate limits. A refusal by one of those answers for this request alone, binds nothing to the key and says `details.idempotencyKeyUse: notRead` (what the request did with its key; it never holds the key itself). An earlier request under the same key is unaffected: after a timeout it may have placed an order, so recover it before you use a new key (see the table below). The `409 IDEMPOTENCY_OUTCOME_UNKNOWN` of a key whose first request may have placed comes only after those gates.
     - **A definite refusal of the order itself binds the key.** Once the key was read, a refusal of the order with `details.placementEffect` `noOrder` (and no `details.idempotencyKeyUse`) placed nothing: the same body with the same key is tried again afresh, but a different body with that key answers `409 IDEMPOTENCY_CONFLICT` for 24 hours. To change the order after such a refusal, use a new key. A refusal of the body's shape (it answers the key's stored result first) and a temporary refusal (a rate limit, a busy or capacity refusal) bind nothing. Two different bodies sent at once with one key end with one answered and the other `409 IDEMPOTENCY_CONFLICT`.
-    - **The request finishes on TetraFi** even if your connection drops; a replay gets the stored answer. An order within limits keeps it until a day after its `expireAt`.
+    - **The request finishes on TetraFi** even if your connection drops; a replay gets the stored answer.
   </Accordion>
   <Accordion title="Replay">
     The same body with the same key returns the first answer, with the header `Idempotent-Replayed: true`, and places nothing else.
@@ -154,7 +196,7 @@ A trade that shows **Unknown** has not failed: wait for its final state before y
 | `409 IDEMPOTENCY_OUTCOME_UNKNOWN` | The first request may have placed an order, and retrying the key can never tell (no `Retry-After`). Stop sending this key and [recover by quote](#recover-an-order-by-its-quote) (`details.readTarget` names the read). |
 | `503 IDEMPOTENCY_UNAVAILABLE`, `QUOTE_STORE_UNAVAILABLE` | The key or the held quote could not be read just now. Send the same body and key after a second. |
 | `403 IDEMPOTENCY_AUTHORITY_REQUIRED` | A replay, but the key no longer holds the permission the first order needed. Restore the permission, then replay. |
-| `409 QUOTE_ALREADY_ORDERED` | Another order (a different key, or a working order within limits) already holds this quote; `details.orderId` names it. Not a failure: read that order, or recover by quote. |
+| `409 QUOTE_ALREADY_ORDERED` | Another order (sent with a different key) already holds this quote; `details.orderId` names it. Not a failure: read that order, or recover by quote. |
 | `409 IDEMPOTENCY_CONFLICT` | The key was used for a different body. Fix your code, then recover by quote. |
 
   </Accordion>
@@ -215,7 +257,7 @@ Never change the key or body before then. Only `notOrdered` lets you submit agai
 
 ## Cancel an order
 
-**You can cancel** an order before it is sent, a working limit order, or the further asks of an [order within limits](/trade/orders-within-limits). Anything else answers `409 ORDER_NOT_CANCELLABLE`.
+**You can cancel** an order before it is sent, or a working limit order. Anything else answers `409 ORDER_NOT_CANCELLABLE`.
 
 <AccordionGroup>
   <Accordion title="Rules">
@@ -223,7 +265,7 @@ Never change the key or body before then. Only `notOrdered` lets you submit agai
 
     - A Basic venue trade is sent as soon as it is placed, so in practice you can cancel it only while it waits for a pay-in.
     - After it is sent, once its funding or delivery moved, or after it ended, the cancel is refused with `409 ORDER_NOT_CANCELLABLE` and the status in `details.status`.
-    - TetraFi cancels at the venue only a working limit order; `pendingAction` reads `cancel` until it ends. An ask an order within limits already sent completes. TetraFi never refunds.
+    - TetraFi cancels at the venue only a working limit order; `pendingAction` reads `cancel` until it ends. TetraFi never refunds.
     - [`POST /api/v1/orders:cancel`](/api-reference/orders/cancel-working-orders) cancels every matching working order, by venue account or pair.
   </Accordion>
   <Accordion title="If your request times out">
@@ -254,7 +296,7 @@ Never change the key or body before then. Only `notOrdered` lets you submit agai
 
 ## Refusals
 
-Refusals any order can meet, in the [error body](/trade/errors#read-a-refusal); unless a row says otherwise, nothing was sent. Per kind: [market orders](/trade/market-orders#refusals), [orders within limits](/trade/orders-within-limits#refusals). Every code: [Error codes](/reference/error-codes).
+Refusals any order can meet, in the [error body](/trade/errors#read-a-refusal); unless a row says otherwise, nothing was sent. Per kind: [market orders](/trade/market-orders#refusals), [limit orders](/trade/limit-orders). Every code: [Error codes](/reference/error-codes).
 
 <AccordionGroup>
   <Accordion title="Fix the request">

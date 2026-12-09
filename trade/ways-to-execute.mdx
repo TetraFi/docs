@@ -1,17 +1,17 @@
 ---
 title: "Choose how to execute"
-description: "Market, firm quote, within limits, limit, sweep or two-leg route: what each guarantees, when to use it, and whether you need a quote id."
-keywords: ["execute at market", "firm quote", "within limits", "Request for quote", "RFQ", "market quote", "gtd", "last look", "streaming", "prices stream", "limit order", "sweep", "routing best", "route", "quote id"]
+description: "Firm quote, market, market within your limit, limit order, sweep or two-leg route: what each guarantees, when to use it, and whether you need a quote id."
+keywords: ["execute at market", "firm quote", "within limits", "Request for quote", "RFQ", "market quote", "slippageReference", "last look", "streaming", "prices stream", "limit order", "sweep", "routing best", "route", "quote id"]
 ---
 
 **Every way is one `POST /api/v1/orders`; they differ in what the price promises.** All end as the same order, followed the same way.
 
 | You want | Use | Body |
 | --- | --- | --- |
-| The venue's price now, within your slippage | **Market** | `{kind: "market", marketQuoteId}`, or `routing: "best"` |
 | An exact price held while you decide | **Firm quote** | `{kind: "quote", quoteId}` before `expiresAt` |
-| A price you can wait up to 24 hours for | **Within limits** | `{kind: "market", timeInForce: "gtd", expireAt, minReceive}` |
-| Your own price on an exchange book | **[Limit](/trade/limit-orders)** | `{kind: "limit", limitPrice, quantity}` |
+| The venue's latest price now, with no limit | **Market** | `{kind: "market", marketQuoteId}` with no protection, where the route takes one |
+| The venue's price now, never past your limit | **Market within limits** | `{kind: "market", marketQuoteId}` with one of `minReceive`, `maxPay` or `slippageBps`, or `routing: "best"` |
+| A price you wait for | **[Limit](/trade/limit-orders)** | `{kind: "limit", limitPrice, quantity}` |
 | A large size across several exchanges | **[Sweep](/trade/market-orders#sweep-several-venues)** | `{kind: "market", routing: "smart", timeInForce: "ioc"}` |
 | A pair no venue trades directly | **Two-leg route** | The route's `marketQuoteId` (`cq_…`) |
 
@@ -23,7 +23,7 @@ In **Trade**, request quotes and select a card. Review asks **How to execute** a
 
 - **Execute at market** is the default on a **Live** card. It fills at the venue's price when your order arrives, never worse than your bound. Where the desk can decline, Review says so; if it does, nothing trades.
 - **Get a firm quote, then execute** is the default on a firm card. The venue holds a price for your exact size with a countdown; you execute exactly that price. If it expires, ask again.
-- **Execute within limits** asks you for a limit and how long to keep asking ([Orders within limits](/trade/orders-within-limits)).
+- **Execute at market** without a limit takes the venue's latest price, where the venue takes an unprotected order. With a limit (your slippage, from the quote you see or from the mid price), it fills only at or better than that limit.
 
 ## Which to choose
 
@@ -31,7 +31,7 @@ In **Trade**, request quotes and select a card. Review asks **How to execute** a
 | --- | --- |
 | Trade often or quickly, and accept a small move within your slippage | **Execute at market** |
 | Want an amount that will not move while you decide, or trade a large size | **Get a firm quote, then execute** |
-| Have a price in mind and time to wait for it | **Execute within limits** |
+| Have a price in mind and time to wait for it | A **Limit** order on the **Order** tab |
 
 To trade on a venue's order book instead, use the **Order** tab beside **Quote**: it places a **Limit** or **Market** order directly.
 
@@ -49,18 +49,18 @@ To trade on a venue's order book instead, use the **Order** tab beside **Quote**
 
 ## Side by side
 
-<Accordion title="At market, firm quote and within limits compared">
+<Accordion title="Firm quote, market and market within limits compared">
 
-| | At market | Firm quote | Within limits |
+| | Firm quote | Market | Market within limits |
 | --- | --- | --- | --- |
-| Get a price | `POST /api/v1/quotes` | `POST /api/v1/quotes` with `types: ["firm"]` | Optional: a market quote to start from |
-| Order it | `{kind: "market", marketQuoteId}` and one bound | `{kind: "quote", quoteId}` | `{kind: "market", timeInForce: "gtd", expireAt}` and one limit |
-| Price you get | The venue's, within your bound | Exactly as quoted | At or better than your limit, all costs included |
-| Order it before | `orderableUntil` | `expiresAt` | Asks until `expireAt`, at most 24 hours |
-| Can the venue decline | Only where `lastLook` is `declared` | Only where `lastLook` is `declared` | Each ask; it then asks again |
-| Firm asks it uses at a desk | One, when the order runs | One per firm quote | One per ask, paced |
+| Get a price | `POST /api/v1/quotes` with `types: ["firm"]` | `POST /api/v1/quotes` | `POST /api/v1/quotes` |
+| Order it | `{kind: "quote", quoteId}` | `{kind: "market", marketQuoteId}`, no protection | `{kind: "market", marketQuoteId}` and one protection |
+| Price you get | Exactly as quoted | The venue's latest | The venue's, at or better than your limit |
+| Order it before | `expiresAt` | `orderableUntil` | `orderableUntil` |
+| Can the venue decline | Only where `lastLook` is `declared` | Only where `lastLook` is `declared` | Only where `lastLook` is `declared` |
+| Firm asks it uses at a desk | One per firm quote | Up to 3, back to back | Up to 3, back to back |
 
-Details for each: [Market orders](/trade/market-orders), [Request for quote](/trade/request-for-quote) and [Orders within limits](/trade/orders-within-limits). What `lastLook` and `executionStyle` mean: [Firm and market quotes](/search/firmness-and-lifetime#last-look-and-execution-style).
+A market order never rests: it answers filled or not filled at once. At a desk it may ask again, at most 3 times in all, only after a refusal that proves nothing traded; `attempts` lists each ask. Details for each: [Request for quote](/trade/request-for-quote) and [Market orders](/trade/market-orders). What `lastLook` and `executionStyle` mean: [Firm and market quotes](/search/firmness-and-lifetime#last-look-and-execution-style).
 
 </Accordion>
 
@@ -73,8 +73,8 @@ Details for each: [Market orders](/trade/market-orders), [Request for quote](/tr
   <Accordion title="Firm quote: an amount that will not move">
     `types: ["firm"]` asks every venue that sells firm quotes. You accept one by its id before `expiresAt`, with no bound. Each firm quote uses one of the desk's daily [firm-quote budget](/trade/request-for-quote#firm-quote-budgets), so ask when you mean to trade. To keep receiving fresh quotes while you decide, [subscribe](/trade/quote-subscriptions).
   </Accordion>
-  <Accordion title="Within limits: a price you can wait for">
-    The same market order, tried again until one ask fills within your limit or `expireAt` passes. The venue must list `gtd` in `GET /api/v1/pairs` `orderTypes.market.timeInForce` ([Orders within limits](/trade/orders-within-limits)).
+  <Accordion title="A price you can wait for: a limit order">
+    A market order never rests. To wait for a price, place a [limit order](/trade/limit-orders) where the venue rests one (`GET /api/v1/pairs` `orderTypes.limit`).
   </Accordion>
   <Accordion title="Watch prices without using firm asks">
     `GET /api/v1/prices/stream` streams each source's book and asks no venue ([Prices](/search/prices)). To trade a level, take a market quote for your size (`types: ["market"]` asks no desk), or place a `kind: "limit"` order where the venue takes one. Ordering a dealer's tier directly by a level id is coming; until then, take a market quote for your size.
@@ -154,12 +154,11 @@ const placed = await client.order({ kind: 'market', sell: { asset: 'USDT' }, buy
 
     The order read names the `marketQuoteId` and venue it took. No venue executable now: `422 NO_ELIGIBLE_VENUE`, `details.excluded` naming each venue's reason.
   </Accordion>
-  <Accordion title="Within limits">
-    A real answer, with each attempt: [Orders within limits](/trade/orders-within-limits#example).
+  <Accordion title="Market within limits, measured from the mid">
+    `slippageReference: "mid"` measures `slippageBps` from the pair's mid price instead of the quote, where the venue's execution path measures from the mid; elsewhere it answers `400 PROTECTION_NOT_ACCEPTED` naming `slippageReference` ([Market orders](/trade/market-orders#your-bound)).
 
 ```json Request
-{ "kind": "market", "sell": { "asset": "USDT" }, "buy": { "asset": "USDC" }, "sellAmount": "500",
-  "venues": ["acct_…"], "timeInForce": "gtd", "expireAt": "2026-12-05T18:00:00Z", "minReceive": { "asset": "USDC", "amount": "499.5" } }
+{ "kind": "market", "marketQuoteId": "mq_…", "slippageBps": 30, "slippageReference": "mid" }
 ```
   </Accordion>
   <Accordion title="Limit, by quantity or by quote amount">
@@ -199,7 +198,7 @@ const placed = await client.order({ kind: 'market', sell: { asset: 'USDT' }, buy
   <Card title="Request for quote" icon="magnifying-glass" href="/trade/request-for-quote">
     Request quotes for your exact trade and order one by its id.
   </Card>
-  <Card title="Orders within limits" icon="hourglass-half" href="/trade/orders-within-limits">
-    Keep asking until a price meets your limit.
+  <Card title="Limit orders" icon="hourglass-half" href="/trade/limit-orders">
+    Wait for your price on the venue's book.
   </Card>
 </CardGroup>
