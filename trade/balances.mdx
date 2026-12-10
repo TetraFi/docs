@@ -1,7 +1,7 @@
 ---
 title: "Balances and fees"
-description: "Read every balance your workspace holds across wallets and exchange accounts, one exchange account's balances and deposits, and the fees you pay."
-keywords: ["balance", "holdings", "positions", "fees", "fee schedule"]
+description: "Read every balance your workspace holds across wallets and exchange accounts, one exchange account's balances, deposits and key permissions, and the fees you pay."
+keywords: ["balance", "balances", "holdings", "available balance", "exchange account", "venue account", "deposit address", "deposit history", "venue connection", "key permissions", "unreachable", "freshness", "fees", "fee schedule", "ratePpm"]
 ---
 
 import BalancesList from '/snippets/samples/balances-list.mdx';
@@ -12,7 +12,7 @@ import VenueBalances from '/snippets/samples/venue-balances.mdx';
 import VenueDepositHistory from '/snippets/samples/venue-deposit-history.mdx';
 import FeeScheduleRead from '/snippets/samples/fee-schedule-read.mdx';
 
-See what each wallet and exchange account holds, and the TetraFi fees you pay. Reading never moves money.
+See what each wallet and exchange account holds, and the TetraFi fees you pay. Reading a balance never moves money.
 
 <View title="In the app" icon="browser">
 
@@ -43,28 +43,29 @@ The app does not show your fee schedule yet; read it with the API.
 
 <View title="With the API" icon="code">
 
-Paths are under `/api/v1/workspaces/{workspaceId}`, with the `workspaceId` from [`GET /api/v1/me`](/api-reference/auth/get-current-credential) ([Permissions](/authentication#permissions)).
+Paths are under `/api/v1/workspaces/{workspaceId}`. Take the `workspaceId` from [`GET /api/v1/me`](/api-reference/auth/get-current-credential).
 
-| Read | Permission |
-| --- | --- |
-| [Every balance](/api-reference/treasury/list-workspace-balances), one row per account, asset and chain: `GET …/balances` | Treasury read |
-| [Your exchange accounts](/api-reference/treasury/list-accounts): [`GET …/accounts?kind=venueAccount`](/api-reference/treasury/list-accounts) | Treasury read |
-| [One account's balances](/api-reference/treasury/list-workspace-balances): `GET …/balances?accountId={venueAccountId}`, as TetraFi last read it from the venue | Treasury read |
-| [Where to deposit](/api-reference/venue-accounts/get-deposit-instructions) and [what was credited](/api-reference/venue-accounts/list-account-deposits): `…/deposit-instructions`, `…/deposit-history` | Treasury read |
-| [Credit and positions](/trade/settlement-and-credit#credit-and-the-ledger): `…/credit` and `…/ledger` | Treasury read |
-| [Fees](/api-reference/workspaces/get-fee-schedule) now and scheduled: [`GET …/fee-schedule`](/api-reference/workspaces/get-fee-schedule) | Read fee schedule |
+| Read | Call | Permission |
+| --- | --- | --- |
+| Every balance | [`GET …/balances`](/api-reference/treasury/list-workspace-balances) | Treasury read |
+| Your exchange accounts | [`GET …/accounts?kind=venueAccount`](/api-reference/treasury/list-accounts) | Treasury read |
+| One account's balances | `GET …/balances?accountId=acct_…` | Treasury read |
+| Deposits | [`…/deposit-instructions`](/api-reference/venue-accounts/get-deposit-instructions), [`…/deposit-history`](/api-reference/venue-accounts/list-account-deposits) | Treasury read |
+| Credit and positions | [`…/credit`, `…/ledger`](/trade/settlement-and-credit#credit-and-the-ledger) | Treasury read |
+| Fees | [`GET …/fee-schedule`](/api-reference/workspaces/get-fee-schedule) | Read fee schedule |
 
 ## Every balance in one list
 
-`GET …/balances` reads TetraFi's last observation; it asks no chain or venue. Filter with `asset`, `accountKind`, `accountId` and `network`. An account that cannot be stated is listed in `unreachable`, never as a zero row.
+`GET …/balances` returns one row per account, asset and chain, from TetraFi's last reading. It asks no chain or venue. An account TetraFi cannot state is listed in `unreachable`, never as a zero row.
 
 <AccordionGroup>
-  <Accordion title="Fields and paging">
-    Personal wallets are never listed; bank account balances cannot be observed.
+  <Accordion title="Fields, filters and paging">
+    Filter with `asset`, `accountKind`, `accountId` and `network`. Personal wallets are never listed; bank account balances cannot be observed.
 
 <ResponseField name="id" type="string">Opaque: never parse or build one.</ResponseField>
 <ResponseField name="accountKind" type="string">`wallet`, `venueAccount` or `bankAccount`; show an unknown kind as it is.</ResponseField>
-<ResponseField name="accountId" type="string">A wallet's `walletId`, or the exchange account's `venueAccountId`.</ResponseField>
+<ResponseField name="accountId" type="string">The account's `acct_…` id from the accounts list, for every kind: the id the `accountId` filter takes.</ResponseField>
+<ResponseField name="venueAccountId" type="string">An exchange account's own id, which the `venue-accounts/{venueAccountId}` reads take. Absent for wallets and bank accounts.</ResponseField>
 <ResponseField name="asset, network, networkRef" type="string">The asset; `network` is the CAIP-2 network, `null` off-chain (such as at an exchange) or when the source does not name exactly one; `networkRef` is the source's own network spelling.</ResponseField>
 <ResponseField name="nativeAssetId" type="string">The asset's id at its source, such as a token contract, if known.</ResponseField>
 <ResponseField name="amount" type="string">Everything held, locked included, a decimal string in whole units. Negative at an exchange account for what it owes.</ResponseField>
@@ -120,7 +121,7 @@ Page with `limit` (1 to 100) and `cursor` until `nextCursor` is `null`; if accou
 
 ## List your exchange accounts
 
-`GET …/accounts?kind=venueAccount` lists your exchange accounts. Each item's `ref.resourceId` is the `venueAccountId` the reads below take.
+`GET …/accounts?kind=venueAccount` lists your exchange accounts. Each item's `accountId` (`acct_…`) is the id balances and orders take. Its `ref.resourceId` is the `venueAccountId` the deposit reads take.
 
 <AccordionGroup>
   <Accordion title="Fields and paging">
@@ -149,7 +150,9 @@ Page with `limit` (1 to 100) and `cursor` until `nextCursor` is `null`; if accou
 
 ## Read a venue connection
 
-List your venue accounts, then read a connection. Each account's `connections[].connectionId` is the id [`GET …/venue-connections/{connectionId}`](/api-reference/venue-connections/get-venue-connection) takes (Treasury read). It answers what the venue reported about the connection's key:
+[`GET …/venue-connections/{connectionId}`](/api-reference/venue-connections/get-venue-connection) (Treasury read) shows what the venue reported about a connection's key. Take the id from an account's `connections[].connectionId`.
+
+<Accordion title="What it answers, with an example">
 
 - `capabilities`: one row per permission (read, trade, withdrawal and others), each with its `status`, `reasonCode`, `observedAt` and `expiresAt`. The key's permission row lists every grant the venue reported in `grants`.
 - `checks`: whether trading, deposits and withdrawals work now, and why not.
@@ -157,14 +160,19 @@ List your venue accounts, then read a connection. Each account's `connections[].
 
 ```bash cURL
 # Your venue accounts and each of their connections (Treasury read)
-tetrafi GET "/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/accounts?kind=venueAccount&limit=100" \
-  | jq -r '.items[] | .displayName as $account | .connections[]? | [.connectionId, .executionTypeId, $account] | @tsv'
+workspace="/api/v1/workspaces/$TETRAFI_WORKSPACE_ID"
+tetrafi GET "$workspace/accounts?kind=venueAccount&limit=100" \
+  | jq -r '.items[] | .displayName as $account | .connections[]?
+      | [.connectionId, .executionTypeId, $account] | @tsv'
 
-# One connection: each permission the venue reported for its key, and the grants on the key
-connection=a4c0b66b-4d83-4a09-a0c9-ff46a2ac19d4   # a connectionId from the list
-tetrafi GET "/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/venue-connections/$connection" \
+# One connection: each permission the venue reported for its key,
+# and the grants on the key
+connection=a4c0b66b-4d83-4a09-a0c9-ff46a2ac19d4  # from the list
+tetrafi GET "$workspace/venue-connections/$connection" \
   | jq -c '{venue: .executionTypeId, lifecycle, tradingStatus,
-      permissions: [.capabilities[] | select(.capability | endswith("permission")) | {capability, status, reasonCode}],
+      permissions: [.capabilities[]
+        | select(.capability | endswith("permission"))
+        | {capability, status, reasonCode}],
       grants: [.capabilities[] | (.grants // [])[] | (.words // .value)]}'
 ```
 
@@ -179,13 +187,18 @@ f82f1a8d-5b32-49e3-9aa4-a6ee02f54288	kraken-orderbook	Kraken Exchange account
 
 The answer never holds a key, secret, passphrase or FIX credential. A key reads no key fingerprint or revision, and a funding link to an account it doesn't read is named in `unreachable` (`PROGRAMMATIC_READ_WITHHELD`). Another workspace's connection, or an unknown id, is `404 VENUE_CONNECTION_NOT_FOUND`. Connecting, replacing or removing a connection is done by a person in the app: a key is refused `403 JWT_REQUIRED`.
 
+</Accordion>
+
 ## One exchange account
 
-`GET …/balances?accountId={venueAccountId}` answers what the venue last reported, one row per asset, with the [fields above](#every-balance-in-one-list); `accounts[].freshness` says when. `Cache-Control` changes nothing.
-
-**Reading the venue now** (`read=live`) is a signed-in member's withdrawal step: a key sending it is refused `403 VENUE_PAYMENT_ACTION_MEMBER_SESSION_REQUIRED` before any venue read.
+`GET …/balances?accountId=acct_…` returns what the venue last reported, one row per asset, with the [fields above](#every-balance-in-one-list). Take the `acct_…` id from the [account list](#list-your-exchange-accounts).
 
 <AccordionGroup>
+  <Accordion title="Freshness and reading the venue now">
+    Each row's `freshness` and `observedAt` say how old it is. `Cache-Control` changes nothing.
+
+    **Reading the venue now** (`read=live`) is a signed-in member's withdrawal step. A key sending it is refused `403 VENUE_PAYMENT_ACTION_MEMBER_SESSION_REQUIRED` before any venue read.
+  </Accordion>
   <Accordion title="Request and output">
 
 <VenueBalances />
@@ -283,12 +296,13 @@ Each rate has `ratePpm` and `effectiveFrom`:
 
 | Code | When | What to do |
 | --- | --- | --- |
-| `400 BALANCE_LIST_QUERY_INVALID` | An unknown query parameter. | Use only `cursor`, `limit`, `asset`, `accountKind` (`wallet`, `venueAccount` or `bankAccount`) and `accountId`. |
+| `400 BALANCE_LIST_QUERY_INVALID` | An unknown or malformed query parameter, or an `accountKind` other than `wallet`, `venueAccount` or `bankAccount`. | Fix the parameter `details.field` names; `message` lists the parameters the list takes. |
+| `404 ACCOUNT_NOT_FOUND` | The balances `accountId` names no account you can read, a venue account's own id included. | Send its `acct_…` id from the [account list](#list-your-exchange-accounts). |
 | `400 LIMIT_INVALID`, `400 CURSOR_INVALID` | A bad `limit` or cursor. | Send a valid `limit`, or start again without a cursor. |
 | `403 OBSERVATION_AUTHORITY_REQUIRED`, `403 VENUE_READ_AUTHORITY_REFUSED` | The key has no current authority to read the account, or lost it mid-read. | Restore its Treasury read access. |
 | `403 WALLET_ACCESS_CHANGED` | The key's access changed mid-read. | Read again. |
 | `403 WORKSPACE_ACCESS_REQUIRED` | The key's owner left the workspace. | Use a current member's key. |
-| `404 VENUE_ACCOUNT_NOT_FOUND` | No exchange account with that id in the workspace. | Take the id from the [account list](#list-your-exchange-accounts). |
+| `404 VENUE_ACCOUNT_NOT_FOUND` | A `venue-accounts/{venueAccountId}` read names no exchange account in the workspace. | Take the id from the [account list](#list-your-exchange-accounts). |
 | `409 VENUE_ACCOUNT_ELIGIBILITY_CHANGED` | An account was disconnected mid-read. | Read again. |
 | `409 VENUE_ACCOUNT_REVERIFY_REQUIRED`, `409 VENUE_ACCOUNT_REVOKED` | No current venue key reads the account, or it was disconnected. | Reconnect it in the app. |
 | `409 VENUE_ACCOUNT_FUNDS_IN_WALLETS` | The money is in your own wallets. | Read those. |
