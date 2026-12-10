@@ -72,7 +72,7 @@ A trade that shows **Unknown** has not failed: wait for its final state before y
       TetraFi kept the quote's terms: send only what you alone can supply. Leave out `signature`: a Basic quote refuses it.
 
       <ParamField body="kind" type="string" required>`quote` for a firm quote, `market` for a market quote ([Market orders](/trade/market-orders)), `limit` for a limit order at your price where the venue takes one ([Limit orders](/trade/limit-orders)). Missing: `400 INVALID_REQUEST` naming `kind`.</ParamField>
-      <ParamField body="routing" type="string">On a market order without a quote and on a limit order: `venues` (the default) works at the account `venues` names, so send `venues`; `smart` with `timeInForce: "ioc"` sweeps the venues `filters.venues` allows ([market](/trade/market-orders#sweep-several-venues), [limit](/trade/limit-orders#sweep-several-venues)), `smart` with `fok` (or no `timeInForce` on a market order) answers `400 FOK_MULTI_VENUE_UNSUPPORTED`, and with `gtc` or `gtd` `422 SMART_ROUTING_UNAVAILABLE`, both naming `timeInForce`. A quote order, or a market order by `marketQuoteId`, takes no `routing` (`400 INVALID_REQUEST` naming `routing`): a quote names its venue.</ParamField>
+      <ParamField body="routing" type="string">On a market order without a quote and on a limit order: `venues` (the default) works at the account `venues` names, so send `venues`; `smart` with `timeInForce: "ioc"` sweeps the venues `filters.venues` allows ([market](/trade/market-orders#sweep-several-venues), [limit](/trade/limit-orders#sweep-several-venues)), `smart` with `fok` (or no `timeInForce` on a market order) answers `400 FOK_MULTI_VENUE_UNSUPPORTED`, and a smart limit order with `gtc` (its default) `422 SMART_ROUTING_UNAVAILABLE`, both naming `timeInForce`. A quote order, or a market order by `marketQuoteId`, takes no `routing` (`400 INVALID_REQUEST` naming `routing`): a quote names its venue.</ParamField>
       <ParamField body="quoteId" type="string">With `kind: "quote"`: the firm quote's id (`q_…`). It takes no bound: `minReceive`, `maxPay`, `slippageBps` or `acknowledgeHighSlippage` answers `400 PROTECTION_NOT_ACCEPTED`.</ParamField>
       <ParamField body="marketQuoteId" type="string">With `kind: "market"`: the market quote's id (`mq_…`), with at most one of `slippageBps` (measured from the quote, or from the mid with `slippageReference: "mid"`), `minReceive` (such as `"4.99"`) or `maxPay` ([Your bound](/trade/market-orders#your-bound)); with none only where the route takes an unprotected market order (`GET /api/v1/pairs` `orderTypes.market.unprotected`).</ParamField>
       <ParamField body="timeInForce" type="string">A market order takes `fok` or `ioc` only: it never rests, so `gtd` answers `422 TIME_IN_FORCE_UNSUPPORTED`. A limit order takes `gtc`, `ioc` or `fok`; it is the order that waits for a price.</ParamField>
@@ -272,7 +272,15 @@ Never change the key or body before then. Only `notOrdered` lets you submit agai
     3. To stop it, `POST /api/v1/orders:cancel` with `{"clientOrderId": "<ref>"}` alone and a new key. The order is cancelled as its own cancel would cancel it: it is listed in `orderIds`, or in `refused` with that cancel's code and words. A reference no order holds answers empty lists; one a placement still holds answers `409 ORDER_IN_PROGRESS` (cancel again after `Retry-After`).
   </Accordion>
   <Accordion title="Held routes">
-    A two-leg route whose second leg did not fill holds its middle asset (`next.middleAssetHeld`). Complete it with [`POST /api/v1/orders/{orderId}/retry`](/api-reference/orders/retry-held-route) (SDK `retryOrder(orderId, bound?)`), which sends the second leg again for what is held, or sell it back with a cancel whose body is `{"heldAsset": "sellBack"}` (SDK `unwindOrder(orderId, bound?)`); a plain cancel keeps it. Each takes at most one of `minReceive` and `slippageBps`, and answers the order, working. On any other order both answer `409 ROUTE_NOT_HELD`:
+    A two-leg route whose second leg did not fill stays `working`, holding its middle asset. `next.middleAssetHeld` lists your choices:
+
+| Choice | Call | SDK |
+| --- | --- | --- |
+| Complete the route | [`POST /api/v1/orders/{orderId}/retry`](/api-reference/orders/retry-held-route), optionally `{minReceive}` or `{slippageBps}` | `retryOrder(orderId, bound?)` |
+| Sell it back | `POST /api/v1/orders/{orderId}/cancel` with `{"heldAsset": "sellBack"}` and an `Idempotency-Key` | `unwindOrder(orderId, bound?)` |
+| Keep it | `POST /api/v1/orders/{orderId}/cancel` (`heldAsset` `keep` is the default) | `cancelOrder(orderId)` |
+
+    Each answers the order, working. On any other order, retry and sell-back answer `409 ROUTE_NOT_HELD`:
 
     <OrderHeldRoute />
   </Accordion>
