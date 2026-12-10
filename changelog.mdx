@@ -1,22 +1,32 @@
 ---
 title: "Changelog"
 description: "Every change to the TetraFi API that a client can see, newest first, with what to do about it."
+keywords: ["changelog", "breaking changes", "API changes", "release notes", "what's new", "migration"]
 ---
 
-Every change a client can see is listed here with what to do. The API has one current shape and every change lands in place, as the [compatibility policy](/compatibility) describes; a change that is not backward compatible is marked **Breaking**.
+Find what changed in the API and what to do about it, newest first. Each entry lists its **Breaking** changes first, one line each with the action; open a section for the detail. The API has one current shape and every change lands in place, as the [compatibility policy](/compatibility) describes.
 
-<Update label="2026-12-10" description="NEAR Intents keys checked by shape; key setup pages; company USD history by hour and its coverage moves; funding models on venue accounts">
+<Update label="2026-12-10" description="NEAR Intents keys checked by shape; company USD value by hour; key setup pages; funding models on venue accounts">
   **Breaking**
+
+  - **Each NEAR Intents venue accepts only its own key shape;** any other answers `409 NEAR_INTENTS_KEY_UNRECOGNISED`. Paste the whole key from the venue's portal.
+  - **The company's hourly USD value leaves out credit drawn** and values only the counted environment. Read the counted environment's buckets.
+
+  <Accordion title="Breaking changes in detail (2)">
 
   - **Breaking: each NEAR Intents venue accepts only the key shape its API issues.** Under 1Click (`near-intents`), a JWT (three dot-separated parts starting `eyJ`); under Aurora Intents (`aurora-intents`), a UUID. The other venue's shape is still refused with `NEAR_INTENTS_KEY_IS_AURORA` or `NEAR_INTENTS_KEY_IS_ONECLICK`. Any other shape was sent to the venue to judge; it is now refused at save with the new `409 NEAR_INTENTS_KEY_UNRECOGNISED`, not stored, and nothing is sent. **What to do:** paste the whole key from the NEAR Intents Partner Dashboard (1Click) or Aurora's Client Portal (Aurora Intents), and treat `NEAR_INTENTS_KEY_UNRECOGNISED` as a known value.
   - **Breaking: the company's hourly USD value sums each account at its holdings.** `GET …/balances:aggregate?interval=hour&metric=sum:valueUsd&groupBy=environment` without `accountId` (new today, below) leaves out a venue account's negative (credit drawn) series, as the company total and the daily history do; it summed each account's net position, so a company with credit drawn read lower on every closed hour than on the open one. Only the counted environment (`labels.countedEnvironment`) is valued; the other environment's buckets are `null` with an empty `missing`. One account's hours (`accountId`) are unchanged and still net. **What to do:** read the counted environment's buckets.
 
-  **Balances**
+  </Accordion>
+
+  <Accordion title="Balances">
 
   - **The company's USD value per UTC hour**: `GET …/balances:aggregate?interval=hour&metric=sum:valueUsd&groupBy=environment` without `accountId` answers the last 1 to 7 days (more than 7 is `400 INTERVAL_RANGE_TOO_LONG`): each closed hour the sum of every account's hour in USD, `null` with `missing.notBuilt` and `Retry-After` while an account's hour is still being built, and the open hour the company total itself (`labels.basis` `companyTotal`). It was `400 INVALID_REQUEST`. Member sessions only.
   - **The company's daily USD history states its coverage moves**: the company-wide form (`interval=day&groupBy=environment`) answers `sum:coverageEntryUsd`, `count:coverageEntry`, `sum:coverageExitUsd` and `count:coverageExit`, which were one venue account's only. A range's price moves are closing − opening − money in + money out − entries + exits. An entering holding that cannot be valued is in `missing` with its reason (`unpriced:<asset>`); the window's first day answers `null` with `noDayBefore`, never 0.
   - **Several accounts' daily history in one request**: the per-account form (`interval=day&groupBy=environment,accountId`) takes `ids=` (1 to 100 account ids). Each listed account with a close in the window has one bucket per day (a day without its close is `null`, never 0); each without one is named in `unavailable` by its `accountId` (`BALANCE_HISTORY_NOT_RECORDED`, `BANK_HISTORY_NOT_KEPT`, its reading state, or `ACCOUNT_NOT_FOUND`). `ids` on any other form is `400 INVALID_REQUEST` naming `ids`.
   - **`fundingModels`** on `GET …/venue-accounts/{venueAccountId}` and on `GET …/accounts?include=venue`: `observed` with each active part's funding model (`prefunded`, `credit`, both, or another declared model), `notEstablished` when no part is active, or `unavailable` with the parts' code. Read it to tell a prefunded account from a credit one.
+
+  </Accordion>
 
   **Venues**
 
@@ -28,8 +38,17 @@ Every change a client can see is listed here with what to do. The API has one cu
   - **Over-cap venues are asked on a development environment's mainnet sites**: a venue asked for its price (Relay, 1Click, Aurora Intents, Across) or an OTC desk's firm ask is asked and priced like any other source when the amount is above the per-trade cap, where it was left unasked (`asked: notConsulted`). Where the cap still withholds the order, the source keeps reason `venueTradeCapExceeded`; an order above the cap is refused `VENUE_TRADE_CAP_EXCEEDED`, unchanged.
 </Update>
 
-<Update label="2026-12-09" description="A market order never rests: several attempts inside one order, slippageReference, amount precision checked before any venue; NEAR Intents splits into 1Click and Aurora Intents; the Pilot stage is retired; Binance fees per market">
+<Update label="2026-12-09" description="Market orders never rest; amount precision checked first; NEAR Intents splits in two; the Pilot stage is retired">
   **Breaking**
+
+  - **A market order never rests.** `gtd`, `expireAt` and `placedAs` are removed, and `attempts[]` lists one or more attempts. Use a limit order to wait for a price.
+  - **An over-precise `sellAmount` or `buyAmount` answers `400 AMOUNT_PRECISION_EXCEEDED`** before any venue is asked. Send the amount at the asset's places, such as `details.rounded`.
+  - **An over-precise `minReceive` or `maxPay` is rounded toward you** on a one-venue direct market order. Send the bound you show.
+  - **The Pilot stage is retired:** `execution.stage` no longer takes `pilot`. Treat `live` as Enabled and show `devMainnetCapUsd` when present.
+  - **NEAR Intents is two venues,** `near-intents` (1Click) and `aurora-intents`, and `wayIn` is removed. Connect an Aurora Intents key under `aurora-intents`.
+  - **`409 VENUE_QUOTE_OUTSIDE_BOUNDS` carries figures you can send back:** `details.currentPay` and `details.currentReceive`. Resend with one as your bound, or keep your limit.
+
+  <Accordion title="Breaking changes in detail (6)">
 
   - **Breaking: a market order never rests.** It executes now or answers why not. `timeInForce` on a market order is `fok` or `ioc` only: `gtd` answers `422 TIME_IN_FORCE_UNSUPPORTED` naming `timeInForce` (`details.anyOf` lists what the venue takes), and `expireAt` and `placedAs` are removed from the market order body (sent, they are refused as unknown fields). `GET /api/v1/pairs` `orderTypes.market.timeInForce` no longer lists `gtd`. Inside the one order, a market order at a desk may now make up to 3 attempts. It asks again at once only after an answer that proves nothing traded: the firm price expired before it could be sent, the desk answered that the quote expired or is unknown, or the price was beyond your protection. Each ask has its own venue client order id; an unprotected order takes each ask's new price and a protected one keeps the same bound. The attempts are listed in `attempts[]`, the item shape the removed `gtd` orders used; one attempt lists one item. A last-look decline and any outcome that is not proven are never asked again. When the desk's firm-quote cap stops the next ask, the order ends `429 VENUE_FIRM_QUOTE_LIMITED`; when the attempts run out, it answers the last attempt's own cause. **What to do:** an order that should wait for a price is a [limit order](/trade/limit-orders) (`kind: limit`); drop `gtd`, `expireAt` and `placedAs` from market orders, and read `attempts[]` as a list of one or more.
   - **Breaking: a market order's `sellAmount` or `buyAmount` with more decimal places than its asset takes is refused before any venue is asked** (a direct order: one venue account, a price level, `routing: best` and `routing: smart`). It answers `400 AMOUNT_PRECISION_EXCEEDED` with the field in `details.field`, the places sent in `details.decimals`, the places allowed in `details.allowed` and the amount at those places, rounded toward zero, in `details.rounded`. It answered `409 VENUE_QUOTE_NOT_PRICED` with reason `amountUnreadable` and "request quotes again", which could never clear. The exact amount is never rounded for you. Every `AMOUNT_PRECISION_EXCEEDED`, from `POST /api/v1/quotes` too, now carries `details.rounded` when the rounded amount is above zero, and its message names it. **What to do:** send the exact amount at the asset's places, for example `details.rounded`; never retry the same amount.
@@ -38,7 +57,9 @@ Every change a client can see is listed here with what to do. The API has one cu
   - **Breaking: NEAR Intents is two venues.** `near-intents` keeps its ids (site `near-intents-mainnet`, LP `nearintents`) and its NEAR Intents account (deposit, withdraw, trade from balance), is now named "1Click" and uses NEAR's 1Click API only. The new venue `aurora-intents` (site `aurora-intents-mainnet`, LP `auroraintents`, named "Aurora Intents") uses Aurora's API, settles from your wallets and has no NEAR Intents account. Each venue's key is one field, `apiKey`; the `wayIn` credential field is removed. A key of the other venue's shape is refused at save with `409 NEAR_INTENTS_KEY_IS_AURORA` (an Aurora Intents key under 1Click) or `409 NEAR_INTENTS_KEY_IS_ONECLICK` (a 1Click key under Aurora Intents), and nothing is sent. `NEAR_INTENTS_LEDGER_WAY_IN_REQUIRED` is retired; a quote paying from the NEAR Intents account on another venue is refused `LEDGER_SITE_UNSUPPORTED`. An active 1Click connection saved with the Aurora way in is retired, and its account asks for a new key. **What to do:** stop sending `wayIn`; connect an Aurora Intents key under `aurora-intents`; treat `auroraintents` and the two new codes as known values.
   - **Breaking: `409 VENUE_QUOTE_OUTSIDE_BOUNDS` states figures you can send back.** `details.currentPay` is the venue's price at the pay asset's precision, rounded up, and `details.currentReceive` the delivered amount at the receive asset's precision, rounded down; both were the venue's exact figure, so a desk pricing finer than the asset (6.006 USD) gave a remedy that was rounded back past the price and refused again. The message's "a max pay of at least" figure is the same rounded value. `details.reason` `orderMaxPayBelowPrice` and the words "Your max pay" appear only when the order sent that `maxPay` itself; a price above any other limit (a `slippageBps` bound, an unprotected order's hold, a limit order's try, a sweep child) answers with no `reason` and names the order's limit. At a desk asked for its price at execution, a limit order's try above its limit is recorded `outsideLimit` and the order keeps working, where it ended; a treasury conversion above its approved bound is refused `QUOTE_OUTSIDE_APPROVED_BOUNDS`. **What to do:** if that price works for you, resend with `details.currentPay` as your `maxPay` (or `details.currentReceive` as your `minReceive`); otherwise keep your limit and try again later. Read a missing `reason` as a price beyond the order's own limit.
 
-  **Orders**
+  </Accordion>
+
+  <Accordion title="Orders">
 
   - **`slippageReference` on a market order** names what `slippageBps` is measured from: `quote` (the market quote; the default wherever the order measures from one, that is an order by `marketQuoteId` and a direct order measured from the market quote its own request answers, `routing: best` included) or `mid` (the pair's reference mid, which carries no fees). A `routing: smart` order measures from its own read of the book, so `quote` on it answers `400 INVALID_REQUEST` naming `slippageReference`, as does `slippageReference` without `slippageBps`. `GET /api/v1/pairs` `orderTypes.market.slippageFromMid` says where a route takes `mid`; where it is false, `mid` answers `400 PROTECTION_NOT_ACCEPTED` naming `slippageReference`. Nothing is sent in any of these. See [Slippage and protection](/trade/slippage).
   - **An attempt filled after TetraFi stopped it** shows in `attempts[]` as filled with code `ARCHIVED_ATTEMPT_FILLED`: TetraFi stopped it before the venue accepted it, but the venue later shows it filled under that attempt's own id. The order's own outcome does not change and TetraFi reviews the order. This covers orders that ended from this release on.
@@ -47,11 +68,17 @@ Every change a client can see is listed here with what to do. The API has one cu
   - **`residual.refusalCode`** (on an order and a quote card) names the code a further order for what was left was refused with (a market order's remainder or top-up round), so an order that ends short of its exact amount says why. It carries only catalogued codes; any other reads `INTERNAL_ERROR`. The catalogue gains `DEV_MAINNET_CAP_UNVALUED` (409, retryable).
   - **`residual.reason` is `lotRounding` only when the arithmetic proves it** (a receive-exact sweep child by child, each on its own share and lot; otherwise the one lot every filled child shares). No reason is stated when nothing explains the difference. A market order a later round brought within one lot of its amount reads `lotRounding`, not `notFilled`, and a single-venue receive-exact buy's over-delivery now reads `lotRounding` with its lot. See [Exact amounts](/trade/exact-amounts).
 
-  **Quotes**
+  </Accordion>
+
+  <Accordion title="Quotes">
 
   - **`priceTick`** on firm and market quotes (`base`, `quote`, `tick`): the price step of the venue market the order runs on, as the venue states it (Binance USDC/USDT: `0.00001` USDT per USDC). Show the quote's price and rate at the precision this step gives. Absent on quotes with no venue market (pools, bridges) and where the venue states no step.
   - **A receive-exact market quote at an order-book venue carries `exactness` and `residual`**, as a spend-exact one does: it buys the least whole lots that net the amount after the venue's fee, so `residual` is `{direction: over, reason: lotRounding, lot}` when it receives less than one lot past the amount, and `exactness` is `withinOneLot` with that lot (`exact` when it lands on the amount). Neither is stated while a fee is unread.
   - **A source's observed size limits gain `askedFills` and `askedLot`** (in the base asset): what the amount asked fills once rounded down to the venue's lot, and that lot, sent only when that rounding put the order under the venue's minimum. A below-minimum source's `detail` names the same amount its Change amount sets, and the cause ("5.05 USDT buys 0.00009 BTC in Binance's 0.00001 BTC lots, under its 5 USDT minimum; 5.095655 USDT clears it at this price.").
+
+  </Accordion>
+
+  <Accordion title="Prices, venues and errors">
 
   **Prices**
 
@@ -64,10 +91,28 @@ Every change a client can see is listed here with what to do. The API has one cu
   **Errors**
 
   - **`RATE_PACER_LANES_STARVE_CLASS`** is catalogued. A synced copy's `freshness.lastAttempt.code` can carry it when TetraFi's own rate-limit setup for a provider leaves a kind of read no room, so nothing was sent. It is not retryable: contact support with the request id; the copy shown is the last one read.
+
+  </Accordion>
 </Update>
 
-<Update label="2026-12-08" description="Typed bounds and a price-bounded market order; plain, typed refusals (INVALID_PATH_PARAMETER, stepUpSubject on every step-up, requestable permissions); API keys read venues, connections and credit; held fee rates; /prices/stream deltas by default; two-step routes on one venue">
+<Update label="2026-12-08" description="Typed bounds, typed refusals, held fee rates and price-stream deltas by default; API keys read venues, connections and credit">
   **Breaking**
+
+  - **Refusals are typed and plain.** An unreadable request answers one catalogued code (a bad path parameter: `400 INVALID_PATH_PARAMETER`), and a re-checked key scope answers `403 INSUFFICIENT_SCOPE`. Match on `error` and `details.field`.
+  - **Permission refusals offer only what you can request.** `INSUFFICIENT_PERMISSION` and `CAPABILITY_BLOCKED` list `details.anyOf`, narrowest first, with `details.requestable` and `details.notRequestable`. Offer the first entry, or nothing when `requestable` is `false`.
+  - **Every step-up refusal carries `details.stepUpSubject`**, payouts, the platform freeze and `order_placement` included, and `STEP_UP_LOCKED` is 429. Start the step-up from that body and resend.
+  - **MFA on every trade refuses a `gtd` market order** with `403 MFA_EVERY_TRADE_BLOCKS_WITHIN_LIMIT`, or ends it `ORDER_POLICY_CHANGED` when the policy came later. Place the order again without `gtd`.
+  - **New and renamed codes:** `409 VENUE_TRADING_PAUSED`, `VENUE_REFUSED_RATE_LIMIT`, `409 ORDER_MARKET_CLOSED`, `VENUE_KEY_SITE_MISMATCH` (was `ELK_KEY_SITE_MISMATCH`) and `details.reason` `pacing` (was `rateBudget`) on `503 ORDER_RULES_UNAVAILABLE`. Match them.
+  - **Bounds are typed amounts.** `minReceive` and `maxPay` are `{asset, amount}`, a market order's `minReceive` also bounds its price, and `slippage.appliedBps` may be absent when an amount protects the order. Copy the bound from the quote.
+  - **Orders refuse earlier:** a removed venue answers `409 VENUE_ACCOUNT_KEY_NOT_CONNECTED`, a size no market move could fit answers `amountAboveMaximum` or `amountBelowMinimum`, and a pair with no declared taker rate answers `ACCOUNT_FEE_UNVERIFIED`. Reconnect the venue or request a new quote.
+  - **Adjusts refuse before they are sent:** `409 ORDER_NOT_ADJUSTABLE` (`holdConfirming`), `422 POST_ONLY_WOULD_TAKE` and `422 PRICE_OUTSIDE_VENUE_BAND`. Resend after the wait, or at the price `details` gives.
+  - **Fees are the held rate.** An order-book card's taker fee and `GET /api/v1/prices` `fee.taker` are the rate your orders are held at, per side, and `fee.reason` names an unknown basis. Read `fee.taker` as the most you pay.
+  - **Price and quote shapes:** `GET /api/v1/prices/stream` sends deltas by default (send `updates=snapshots` for whole frames), `mark` is removed (read `venue.networkClass`), route and leg networks are optional, `referenceBand.referenceDistanceBps` is a decimal string, and a delta subscription sends `summary` only when it adds something.
+  - **NEAR Intents sources use the neutral reasons**, and a throttle reads `askLimitReached` with `venueThrottled` and `retryAfter`. Match the neutral reasons.
+  - **Balances and history:** per-account reads share one admission (`BANK_HISTORY_NOT_KEPT`), history series are keyed by `seriesId`, `partKey` and `units`, a dated inventory export checks your session and wallet grants, and a payout `metric=count` without `groupBy` is the list's own count.
+  - **Venue accounts and withdrawals:** reads refuse parameters they cannot honour, `422 VENUE_SITE_FUNDING_NOT_OFFERED` and `409 VENUE_WITHDRAWAL_NOT_OFFERED` are new, a withdrawal that can never be claimed is named before Prepare, B2C2 withdrawals can be claimed again, and an unanswered whitelist read is a 503.
+
+  <Accordion title="Breaking changes in detail (44)">
 
   - **Breaking: a request the server could not read always answers one error body with a catalogued code**, the parameter or field at fault in `details.field`, and plain words, never the HTTP layer's parser text. A bad path parameter answers the new code `400 INVALID_PATH_PARAMETER` (it was `INVALID_REQUEST` with the parser's text), for example an `acct_` account id sent as `venueAccountId` where `GET /api/v1/workspaces/{workspaceId}/venue-accounts/{venueAccountId}/ledger` takes the venue account's UUID. A query parameter answers `400 INVALID_REQUEST` naming it. A body answers the codes the typed body already used: `INVALID_REQUEST` on the published API; `INVALID_JSON`, `INVALID_REQUEST_BODY`, `UNSUPPORTED_CONTENT_TYPE` and `REQUEST_BODY_TOO_LARGE` on the app's other routes, where a bare body refusal answered `INVALID_REQUEST` or `REQUEST_UNPROCESSABLE`. Statuses are unchanged. **What to do:** on `INVALID_PATH_PARAMETER`, correct the parameter `details.field` names; match on `error` and `details.field`, never on the message.
   - **Breaking: a scope a route checks again on a key is refused like any other missing scope.** `GET /api/v1/workspaces/{workspaceId}/trades:aggregate` with a key lacking `analytics_read` (and wallet ceremonies and session signers lacking theirs) is `403 INSUFFICIENT_SCOPE` (or `VENUE_TRADE_SCOPE_REQUIRED`) naming the scope, with `details.requiredScope`, `details.remedy` and, for your own key, `details.appUrl`, instead of `403 ACCOUNT_KEY_AUTHORITY_REQUIRED` with generic words. A revoked, foreign or suspended-owner key still answers `ACCOUNT_KEY_AUTHORITY_REQUIRED`.
@@ -114,7 +159,9 @@ Every change a client can see is listed here with what to do. The API has one cu
   - **Breaking: preparing a withdrawal on a product TetraFi sends none through (Selini) answers `409 VENUE_WITHDRAWAL_NOT_OFFERED`** before any venue call, and holds no funds; a submit whose venue account has no key at all answers `409 VENUE_ACCOUNT_KEY_NOT_CONNECTED` with `refusalFix` `reconnectVenue`, instead of `WORKSPACE_WITHDRAWAL_KEY_CHANGED`. Nothing is sent. **What to do:** for the first, withdraw at the venue directly; for the second, connect a key, then prepare the withdrawal.
   - **Breaking: a venue that did not answer is no longer a whitelist refusal.** When the venue's withdrawal-whitelist policy cannot be read as a withdrawal is prepared or released, the request answers `503 VENUE_UNAVAILABLE` (nothing changed) instead of `409 WITHDRAWAL_WHITELIST_REQUIRED`. A policy the venue reports off still answers 409. **What to do:** retry a 503 after a moment; keep treating the 409 as "turn on the whitelist at the venue".
 
-  **Errors**
+  </Accordion>
+
+  <Accordion title="Errors">
 
   - **A body that does not match its type says so in plain words**: the field, what you sent and what it takes (for example: `timeInForce` does not take "gtd", send one of fok, ioc; `minReceive` was sent as the text "0.1", it takes an object), instead of the parser's message. A decimal field in the wrong form names itself ("`limitPrice` must be a decimal string …"). The code and `details.field` are unchanged.
   - **A query the server cannot read says so in the same words**: an unknown value names the parameter, what was sent and the values it takes; an unknown parameter names the parameters the request takes. Every list that answered an empty `field` now names the parameter at fault.
@@ -128,12 +175,16 @@ Every change a client can see is listed here with what to do. The API has one cu
   - **`409 SIGNING_WALLET_BUSY` carries `unlocksAt`**, when the holding order frees the wallet if nothing more happens.
   - **`SIGNING_STEP_BROADCAST_REFUSED`** is catalogued: the `reason` of an order step's `TRANSACTION_PREPARATION_FAILED` when the network refused your signed transaction. While enough of the signing window is left, the step reopens at the same nonce; otherwise the order ends not sent.
 
-  **Permissions and step-up**
+  </Accordion>
+
+  <Accordion title="Permissions and step-up">
 
   - **A `CAPABILITY_BLOCKED` whose first blocker is a missing role permission names it** as every permission refusal does, in `details.permission` or `details.anyOf`, only where you can request it; otherwise `details.requestable` is `false`.
   - **More decisions name their step-up in `details.stepUpSubject`**, among them treasury settings (`approval_settings_loosen`), approval, policy, transfer and venue trade review decisions, payout release and Try again, venue key withdrawal overrides, destination approvals and venue deposit addresses. A treasury payout release whose `Idempotency-Key` is not a UUID is `400 IDEMPOTENCY_KEY_INVALID`, not `403 STEP_UP_SUBJECT_MISMATCH`.
 
-  **API keys**
+  </Accordion>
+
+  <Accordion title="API keys">
 
   - **Revoking or changing a key answers what really happened.** A key minted or changed moments earlier through another server is acted on, never `404` and left active; `404` means the key does not exist or is not yours. When the key cannot be read just now, the key routes answer `503 API_KEY_UNAVAILABLE` with `Retry-After` and change nothing. Revoking a rotated key also revokes every predecessor still in its grace period. Two revocations of the same key at the same moment revoke it once: the second answers `409 ALREADY_REVOKED` and records and notifies nothing. A revocation, signing change, rotation or service-account deletion whose audit record cannot be written fails `503` and changes nothing. **What to do:** repeat after `Retry-After`, never treat a 503 as "already gone", and treat `ALREADY_REVOKED` as success ([Rotate and revoke](/authentication#rotate-and-revoke)).
   - **A change that revokes keys on the way** (a member removal or departure, a move, a service-account deletion, an erasure request, a rotation with no grace period) answers its usual success with the header `x-tetrafi-key-revocations-pending: true` when a server has not heard the revocation within a few seconds, instead of `503 API_KEY_CHANGE_NOT_CONFIRMED`. One server may accept such a key for a few seconds more. Treat the header as information. A saved member removal, departure or invitation move answers success even when signing the person out of other sessions fails afterwards; the sign-out is retried.
@@ -142,7 +193,9 @@ Every change a client can see is listed here with what to do. The API has one cu
   - **A key reads workspace credit**: [`GET …/credit`](/api-reference/credit/get-workspace-credit) with `treasury_read` returns the credit terms and today's headroom (`intradayLimitUsd`, `utilizedTodayUsd`, `availableUsd`, …), or `null`. It answered `403 JWT_REQUIRED`.
   - **`POST /api/v1/batch` takes every GET the reference publishes for a key**, the venue, wallet and venue connection reads included, where it answered `BATCH_UNKNOWN_ROUTE`.
 
-  **Orders**
+  </Accordion>
+
+  <Accordion title="Orders">
 
   - **New `GET /api/v1/orders` filters**: `accountId` (`acct_…`, a comma list) now covers quote, market and limit orders and sweeps at the accounts they ran at (Advanced orders run at none); `quoteRequestId` (`rq_…`, up to 100) lists the orders placed from those quote requests. Both work on `orders:aggregate` too.
   - **A `status` (or `terminal`) filter applies inside the read**, so a page usually holds up to `limit` matches. Keep paging while `nextCursor` is present, whatever the page holds.
@@ -159,12 +212,16 @@ Every change a client can see is listed here with what to do. The API has one cu
   - **How a fill was proven**: a fill's `proof` (and the trade's `fillProof`) is `venueOrderReport` on a venue test site whose balances never move, where the trade's `balancesNeverMove` is `true`.
   - **`outcomeRecordedBy`** on a trade's dispatch and its history row names who recorded a trade's outcome by hand (`workspace` or `operator`, `recordedAt`, and the member's name to members only).
 
-  **Fees**
+  </Accordion>
+
+  <Accordion title="Fees">
 
   - **More fee lines carry `usd`**: the TetraFi fee as billing priced it at the fill; a network fee at its coin's price within 60 s of the receipt (`spot`), or `pending` while it can still be valued; relayer, forwarding, transfer and separately charged trading lines, and an in-price venue fee, at `par` when the fee asset is a USD stablecoin, else `notValued`; and the venue's fee on a one-shot trade. `valuation` gains `spot`; treat an unknown value as `notValued`.
   - **An order that just filled sends `order.updated` once more** (about 30 s later, next `version`) when its fee gains `usd`. Orders that ended before this release are valued without a new `version` or webhook.
 
-  **Quotes**
+  </Accordion>
+
+  <Accordion title="Quotes">
 
   - **`filters.networkClass`** (`mainnet` or `testnet`) asks only venues on that class; each venue on the other class answers `otherNetwork` with the new fix `switchNetworkClass`. A pinned network of the other class is `400 INVALID_REQUEST`. On a request pinned to one class, every account on the other class reads `otherNetwork`, no fix.
   - **`"updates": "deltas"`** on a quote subscription sends a price-only change as `pushedMarketQuoteDelta` `{marketQuoteId, replaces, pushedAt, patch}`, the `/prices/stream` patch shape ([Quote subscriptions](/trade/quote-subscriptions)). `updates` without `subscribe` is `400 INVALID_REQUEST`.
@@ -179,7 +236,9 @@ Every change a client can see is listed here with what to do. The API has one cu
   - **`slippageUnderPrecision` and its `raiseSlippage` fix** apply where the card's bound would round to its own estimate; `slippageBps` is the least slippage that protects at this amount, and `amount` the least amount the asked slippage protects.
   - **A closed market's reference mid**: `referenceMid` is the last session close with `closedSince`; every card's `vsMid` is `unavailable` with reason `marketClosed`. Show "market closed since", never a missing price.
 
-  **Prices**
+  </Accordion>
+
+  <Accordion title="Prices">
 
   - **An account's own fee reading is the rate**, below the declared rate as well as above it, where the venue says how long a reading stands (Bybit and Kraken: one hour). A stale reading gives the declared rate with `fee.reason: feeStale`; a reading below what a recent fill was charged is held at the higher rate with `feeBelowCharged`. An account whose own rate is not read yet is priced at the declared rate (`fee.basis: public`) and joins `aggregated` and `sweep`.
   - **The stream never builds a backlog**: at most one frame per pair is queued for a slow reader. A desk held over a moment's gap stays in `aggregated`, `window` and `sweep`, so each frame is one consistent book. `updates` is published as an enum (`deltas`, `snapshots`).
@@ -189,14 +248,18 @@ Every change a client can see is listed here with what to do. The API has one cu
   - **Withheld pools are shown**: a pool venue's source carries `withheldPools` (counts and causes), a venue whose every pool is withheld gets its own `unavailable` source, and `poolFloorUnread` and `poolStateUnread` replace `warming` where an input has not been read. `venues.include` and `venues.exclude` now apply to that row too.
   - **`GET /api/v1/prices/corridors` explains an empty answer** with `connectedOnOtherNetworkClass` and `corridorEstimatesConnection` when the venue is connected only on the other network class.
 
-  **Pairs and assets**
+  </Accordion>
+
+  <Accordion title="Pairs and assets">
 
   - **`GET /api/v1/pairs` lists order-book venues you have no account at** (Luno, Gate, Bybit and their testnet sites) as not connected, where they trade in this environment.
   - **A list filtered by `venueId` names in `unreachable` only the sources that list depends on**, on `/pairs` and `/assets`; another venue's outage no longer makes it partial. `GET /api/v1/assets` `venueId` takes a venue's testnet id from `GET /api/v1/venues`.
   - **`routes[].constraints.priceBand`**: `up` bounds a buy's limit price and `down` a sell's; a passive price is never refused.
   - **`GET /api/v1/market-data/resolve`** carries `session` (`usEquity`) on a pair that keeps an exchange session, and no longer sends `derivedFrom.kind` `tokenized_equity`.
 
-  **Accounts and treasury**
+  </Accordion>
+
+  <Accordion title="Accounts and treasury">
 
   - **A synced copy's `freshness` gains `previousReadAt`** while TetraFi re-reads an account after its connection changed.
   - **Portfolio records name a coverage gap** (`VENUE_TRADES_COVERAGE_GAP`, `missingUntil`) where the venue's trade list was not read for longer than it keeps it.
@@ -207,18 +270,36 @@ Every change a client can see is listed here with what to do. The API has one cu
   - **A withdrawal submit refused for an unread policy or a freeze closes that preparation**: its message says so and `remediation` is `prepareAgain`.
   - **New filters and batch reads**: payouts by `outcomeState` and `sendStoppedBecause`; trades by `ids`; discovered wallets counted by `connectionId`; provider credentials and wallet provider connections by `ids` with `include`.
   - **The billing summary's `unbilledEarlier`** lists earlier months whose fees no statement holds yet.
+
+  </Accordion>
 </Update>
 
-<Update label="2026-12-07" description="Order refusals before the claim say noOrder; plainer cursor, fields and quote-not-ready words; price stream key end and /pairs filters">
+<Update label="2026-12-07" description="Early order refusals say noOrder; plainer error words; price stream key end; /pairs filters">
   **Breaking**
+
+  - **An order refused before its `Idempotency-Key` is read says `placementEffect: noOrder`.** Recover any earlier attempt with the same key first.
+  - **A price stream whose key ends mid-stream ends with `AUTH_REQUIRED`**, not `OBSERVATION_AUTHORITY_REQUIRED`. Handle it as you handle a refused key.
+  - **`GET /api/v1/pairs` `network` takes CAIP-2 ids only.** Send `eip155:1`, not `mainnet`.
+  - **A token for a key that now signs answers `401 TOKEN_KEY_REQUIRES_SIGNING`** from the next call. Sign with the key instead, or exchange a key without signing.
+  - **A venue that cannot quote yet reads `comingSoon`**, never `notYetAvailable` or `venueNotYetAvailable`. Match `comingSoon`.
+  - **`RESTING_ORDERS_ON_CREDIT_UNSUPPORTED` is removed:** limit and order-book orders on a credit line are admitted. Handle the credit refusal codes instead.
+  - **Price routes take any fresh bridge hop,** and `noRankedCorridor` means no pair corridor. A missing bridge reads `noRouteAtSize`.
+
+  <Accordion title="Breaking changes in detail (7)">
 
   - **Breaking: every order refusal before the Idempotency-Key is read says `placementEffect: noOrder`.** A `POST /api/v1/orders` refused by the API key itself, its IP allowlist, its scopes, request signing, or the key's or the address's rate limit now says `noOrder` whether or not you sent an Idempotency-Key; with a key it used to say `uncertain`. `noOrder` speaks of that request alone: it never vouches for an earlier request under the same key. **What to do:** if an earlier attempt with the same key may have been sent (a timeout, a lost answer), recover that one first: read it by its `clientOrderId`, or send it again with the same key once the refusal is fixed. A body naming a `sourceTransaction`, or one that could not be read, is still `uncertain`. Refusals of the body's shape are unchanged: they answer the key's stored result first. The address rate limit reads an order's body only when its `Content-Length` is stated and at most 64 KiB, for at most 200 ms; an order body without a `Content-Length`, over 64 KiB or slower than that gets a `429` that says `uncertain`.
   - **New: `details.idempotencyKeyUse: notRead`** on such a refusal when the request carried an Idempotency-Key: the request was refused before its key was read, so the refusal binds nothing to the key. It is absent without a key, once the key was read, or when the key's store could not be read (then the effect is `uncertain`). It says what the request did with its key; it never holds the key itself. Only a definite refusal of the order itself binds the key to its body; a refusal of the body's shape and a temporary refusal bind nothing.
 
   - **Breaking: a price stream whose key ends mid-stream ends with `AUTH_REQUIRED`** (`details.reason` `invalidApiKey`), the answer your next request gets, instead of `OBSERVATION_AUTHORITY_REQUIRED`. See [streaming](/search/prices#prices-quotes-or-account-events).
   - **Breaking: `GET /api/v1/pairs` `network` takes CAIP-2 ids only** (`eip155:1`); a network class such as `mainnet` answered an empty list and is now `400 INVALID_REQUEST` naming `network`. `venueId` takes every spelling the other venue filters take, and an execution type such as `binance-orderbook` lists that venue's routes on every network class.
+  - **Breaking: a token issued for a key that has since come to sign every request is refused `401 TOKEN_KEY_REQUIRES_SIGNING`**, from the next call; before, it was accepted until it expired (15 minutes). This covers a service-account key whose request signing was switched on, or that holds venue trading. The token endpoint already refuses to exchange such a key (`SIGNED_KEY_NOT_EXCHANGEABLE`). **What to do:** sign each request with the key and its signing secret instead of a token, or exchange a key without request signing or venue trading.
+  - **Breaking: a venue that cannot quote yet reads `comingSoon`** in `POST /api/v1/quotes` `sources[].reason`, on every amount side: the venue does not serve the pair yet, so choose another venue. A receive-exact (`buyAmount`) request sent the uncatalogued `notYetAvailable`, and a pay-exact firm ask could send `venueNotYetAvailable`; neither is sent any more. **What to do:** match `comingSoon` and drop any match on the two old values.
+  - **Breaking: `RESTING_ORDERS_ON_CREDIT_UNSUPPORTED` is removed from `POST /api/v1/orders`.** A limit or order-book market order on a venue account that trades on a credit line is now admitted. Each child holds the cash part it spends and the credit exposure a whole fill at its limit may create, decided against the account's other commitments as a firm quote's credit is, and the hold follows the child as it fills. A refusal is the firm quote's own credit refusal (`CREDIT_LIMIT_EXCEEDED`, `CREDIT_READ_UNAVAILABLE` and the rest, with `details.creditCheck`); a credit-only venue account without credit terms is refused `noTermsOrLine`. **What to do:** stop treating `RESTING_ORDERS_ON_CREDIT_UNSUPPORTED` as a terminal answer for credit-line accounts; handle the credit refusal codes your quote flow already handles.
+  - **Breaking: a price route's bridge hop may be any fresh, net-priced corridor of a venue you may quote** (`GET /api/v1/prices` and its stream, `routes` and `routesEmpty`), not only one the venue's ranked set keeps. Only the hop that turns one asset into the other still needs a ranked corridor, so a side can gain levels. `noRankedCorridor` now means no ranked corridor turns the asset the side pays into the one it receives, and `noNetPrice` means none of those has a recent net price. A missing bridge reads `noRouteAtSize`. **What to do:** nothing for most readers; if you branch on `noRankedCorridor`, read it as "no pair corridor", not "no bridge".
 
-  **Errors**
+  </Accordion>
+
+  <Accordion title="Errors">
 
   - **`400 CURSOR_INVALID` says what to do** (send the previous page's `nextCursor`, or leave `cursor` out for the first page) and names `field` `cursor`. An empty `cursor=` is still refused.
   - **An unknown `fields=` name** answers `400 INVALID_REQUEST` listing the fields you can ask for.
@@ -228,6 +309,10 @@ Every change a client can see is listed here with what to do. The API has one cu
   - **A list filter value it doesn't take** names the values it does: `routing has no value fastest; use one of: venues, smart, best`.
   - **`POST /api/v1/orders/{orderId}/adjust` takes no precondition.** An `If-Match` sent anyway is ignored; a change the order's state forbids is `409 ORDER_NOT_ADJUSTABLE`.
   - **`404 VENUE_CONNECTION_NOT_FOUND` says why**: the venue account is linked by a wallet only, or its connection was removed, so reads through the venue's own API (deposit history) are not available for it.
+
+  </Accordion>
+
+  <Accordion title="API keys, SDK and samples">
 
   **API keys**
 
@@ -241,10 +326,19 @@ Every change a client can see is listed here with what to do. The API has one cu
   - **The one-line cURL examples** read `$TETRAFI_BASE_URL` and `$TETRAFI_API_KEY` with `X-API-Key`, as the HTTP samples do; [Send the key](/authentication#send-the-key) says a signing key adds the signing headers.
   - **The quickstart's pair listing** names each venue once, with its route count.
   - **`test-safely.sh` waits out the quote window** (`429 RATE_LIMITED`, `details.retryAfter`) before its first ask; **`venue-balances.sh` reads balances by the account's `accountId`** (`acct_…`) and deposit history by its venue account id, and names a wallet-linked account's `VENUE_CONNECTION_NOT_FOUND`.
+
+  </Accordion>
 </Update>
 
-<Update label="2026-12-05" description="Streams and execution: ranked quotes, optional slippage, what an order asked and did, routing best, held routes">
+<Update label="2026-12-05" description="Ranked quotes, optional slippage, what an order asked and did, routing best, held routes">
   **Breaking**
+
+  - **Renamed on orders, quotes and prices:** `quantityAsset` is an asset object, `reference` replaces `referencePrice`, `residual` replaces `unspent`, `executable` and `reasons` replace `readyToTrade`, and a price source's `executable` replaces `firmness`. Read the new fields.
+  - **A protected market order is sent as TetraFi's limit at your bound** (`children[].sentAs` `protectiveLimit`). Expect it to land within one lot.
+  - **Funds held by another order answer `409 VENUE_BALANCE_HELD_BY_OTHER_ORDER`.** Cancel or wait for `details.otherOrderId`, or trade less.
+  - **The cancel reads its body.** Send no body, or `{}`, unless you cancel a held route.
+
+  <Accordion title="Breaking changes in detail (8)">
 
   - **Breaking: `quantityAsset` is the order's asset object.** Every order read, `POST /api/v1/orders` answer, order frame and order webhook carries `quantityAsset` as `{asset, network?, variant?}`, the shape `sell` and `buy` use, instead of a bare Asset id; it is still null only when the order's asset could not be read. **What to do:** read `quantityAsset.asset` where you read `quantityAsset`.
   - **Breaking: `reference` replaces `referencePrice`.** An order read carries `reference` `{kind, id?, price?, observedAt?}` (`kind`: `marketQuote`, `referenceMid` or `route`; `price` in the `averagePrice` shape) and, on a market order, `slippage` `{requestedBps?, appliedBps?, appliedFrom?, realisedBps?, against}`. **What to do:** read `reference.price.amount` and `reference.observedAt` where you read `referencePrice`.
@@ -255,13 +349,17 @@ Every change a client can see is listed here with what to do. The API has one cu
   - **Breaking: an established refusal is now `409 VENUE_BALANCE_HELD_BY_OTHER_ORDER`** where another TetraFi order on the venue account holds the funds; `VENUE_ACCOUNT_INSUFFICIENT_AVAILABLE_FUNDS` stays for the free balance itself. **What to do:** cancel or wait for that order (`details.otherOrderId`), or trade less.
   - **Breaking: the cancel reads its body.** `POST /api/v1/orders/{orderId}/cancel` takes an optional `{heldAsset, minReceive, slippageBps}` for a held route; any other field answers `400 INVALID_REQUEST`. **What to do:** send no body, or `{}`, to cancel any other order.
 
-  **Quotes**
+  </Accordion>
+
+  <Accordion title="Quotes">
 
   - **Ranks and the best quote.** Each quote carries `rank`; the answer and the stream carry `summary` with `best[]`, one entry per network class (`networkClass`, `overall`, `executableNow`, `byKind`, `priceGap`), and a subscription sends `summary` again whenever ranks or bests change. Sort `netReceivedExecutableFirst`; filters `readiness: "readyOnly"` and `exactness: "exactOnly"`.
   - **`exactness` on quotes:** `exact`, `withinOneLot` (with `lot`) or `notExact`.
   - **The `quotes` topic on the WebSocket** carries the subscription's events, numbered, for sessions longer than 120 seconds.
 
-  **Orders**
+  </Accordion>
+
+  <Accordion title="Orders">
 
   - **Slippage is optional.** A market order with no protection runs at the workspace maximum slippage when one is set (`slippage.appliedFrom` `workspaceMaximum`); otherwise as the venue's own market order, `ioc` by default, at whatever the book gives. `slippageBps: 0` answers `400 INVALID_REQUEST`. `GET /api/v1/pairs` `orderTypes.market.unprotected` says where an unprotected order runs.
   - **`asked` and `done`** on every order: the side and amount it fixed, and what it spent and received.
@@ -271,6 +369,8 @@ Every change a client can see is listed here with what to do. The API has one cu
   - **New codes:** `503 ORDER_RECORDED_READ_UNAVAILABLE` (the order was placed; read `details.readTarget`, never place it again) and `details.cause` `spreadWiderThanBand` on `422 PRICE_OUTSIDE_VENUE_BAND`.
 
   New guides: [Choose how to execute](/trade/ways-to-execute), [Slippage and protection](/trade/slippage), [Exact amounts](/trade/exact-amounts) and [Trading terms](/trade/glossary).
+
+  </Accordion>
 </Update>
 
 <Update label="2026-12-04" description="An order says what it spent and received">
@@ -279,14 +379,22 @@ Every change a client can see is listed here with what to do. The API has one cu
   - **Breaking: `done` replaces `settledBuyAmount`.** Every order read now states `done`: `spent` and `received`, each `{amount, asset}` and each absent until measured (`done` itself is absent until either is). `done.received` is what `settledBuyAmount` was; `done.spent` is new (on an order worked at its venue's book, the fills' paid amount plus a venue fee taken from the paid side). Read `done.received` where you read `settledBuyAmount`, and treat an absent side as not measured yet, never as 0.
 </Update>
 
-<Update label="2026-12-02" description="Orders under review, clearer ends for orders within limits, a new starting-price reason, more specific refusal codes">
+<Update label="2026-12-02" description="Orders under review, clearer ends for orders within limits, a starting-price reason, more specific refusal codes">
   **Breaking**
+
+  - **An adjust answers `409 ORDER_UNDER_REVIEW` while the order is under review.** Adjust again once `review` is gone.
+  - **A starting order book reads `priceStreamWarming`**, not `noMarketPrice`. Treat it as retryable.
+  - **Repeated lapsed tries end an order within limits.** Place a new order if you still want to trade.
+
+  <Accordion title="Breaking changes in detail (3)">
 
   - **Breaking: an adjust waits while an order is under review.** `POST /api/v1/orders/{orderId}/adjust` answers `409 ORDER_UNDER_REVIEW` while TetraFi is checking the order with the venue (the order carries `review`, or `lastAction.status` is `unresolved`). It used to answer `202`. Nothing was sent. A cancel is never refused this way. **What to do:** wait until `review` is gone and `lastAction` is settled, then adjust again ([Adjust order](/api-reference/orders/adjust-order)).
   - **Breaking: a starting order book reads `priceStreamWarming`.** An order-book venue whose book is still starting now answers `priceStreamWarming`, where it answered `noMarketPrice`. A market nobody asked for in the last 5 minutes reads as starting for its first 20 seconds, not `marketDataUnavailable`. Both reasons mean "no market price right now". **What to do:** treat `priceStreamWarming` as you treat `noMarketPrice`; a firm-quote fallback is unchanged.
   - **Breaking: repeated lapsed tries end an order within limits.** A `gtd` market order whose tries keep lapsing before anything is sent (`410 QUOTE_EXPIRED`, `placementEffect: noOrder`) asks again at once, then waits longer after each repeat. After five in a row it ends `failed` with `refusalCode` `QUOTE_EXPIRED`. **What to do:** place a new order if you still want to trade.
 
-  **Orders**
+  </Accordion>
+
+  <Accordion title="Orders">
 
   - **Orders flagged for review.** An order, and each `children[]` entry, carries `review: {reason, since?, lastCheckedAt?}` while TetraFi has flagged it for a person. `reason` is an open set: `venueOrderMissing`, `fillUnreconciled`, `holdUnsettled` or `other`. The order keeps its status. **What to do:** show the order as being checked; don't place it again.
   - **An unresolved cancel or adjust.** `lastAction.status` gains `unresolved`: a cancel or adjust was sent and its outcome could not be read back. `code` says why (`CANCEL_NOT_OPEN_UNRESOLVED`, `CANCEL_OUTCOME_UNKNOWN`, `REPLACE_OUTCOME_UNKNOWN`), and `pendingAction` is `null`.
@@ -297,22 +405,41 @@ Every change a client can see is listed here with what to do. The API has one cu
   - **A limit order with an unconfirmed record.** `503 RESTING_RECORD_OUTCOME_UNKNOWN` now carries `placementEffect: uncertain` and `details.orderId`, where it said `noOrder`. **What to do:** read `GET /api/v1/orders/{orderId}` before placing the order again.
   - **Reference price checks.** A `gtd` market order placed without a market quote under a workspace slippage maximum is checked once against the pair's reference price. A limit looser than the maximum is refused. `409 REFERENCE_PRICE_UNAVAILABLE` (retryable) means the price could not be read just now; the new `409 REFERENCE_PRICE_UNSUPPORTED` means the pair has none. **What to do:** place it from a market quote.
 
-  **Errors**
+  </Accordion>
+
+  <Accordion title="Errors">
 
   - **`refusalDetailCode`.** An order refused before anything reached the venue carries the venue's more specific cause beside `refusalCode`, such as a credit-line decline behind `VENUE_QUOTE_NOT_PRICED`. Absent when there is none.
   - **Catalogued codes, never venue internals.** A cancel, adjust or placement refused before sending now records `VENUE_UNAVAILABLE`, `QUOTE_RECONFIRMATION_REQUIRED` or `VENUE_ACCOUNT_REFUSED_BEFORE_SEND` in `lastAction.code` and `refusalCode`.
   - **`placementEffect: noOrder` on every held-quote check.** Every refusal from the checks before a held quote is claimed or sent carries `placementEffect: noOrder`, the tries of an order within limits included.
   - **`VENUE_BALANCE_REFRESH_REQUIRED`** (409, retryable) is now in the [catalogue](/reference/error-codes): the venue balance could not be read recently enough, so nothing was asked or sent. **What to do:** request a fresh quote.
 
-  **Quotes and venues**
+  </Accordion>
+
+  <Accordion title="Quotes and venues">
 
   - **Late venues still get a card.** In a subscription, a venue with no market price when it opens, or a desk that answered `timedOut`, gets a `pushedMarketQuote` with no `replaces` once its price arrives. With `types: ["firm"]`, a `timedOut` row no longer carries `lateAnswerBy` ([Subscribe to quotes](/trade/quote-subscriptions)).
   - **`VENUE_ROUTE_UNAVAILABLE`.** TetraFi's own route to the venue refused the connection, so nothing reached the venue (`definitelyNotSent: true`, retryable). It is not a key or allowlist problem.
   - **IP allowlist only when it is the cause.** `VENUE_NO_ANSWER_IP_ALLOWLIST` now names the allowlist only when the call failed before the TLS handshake. A timeout reads `VENUE_UNAVAILABLE` or `VENUE_NO_ANSWER` (retryable).
   - **`unattendedShareHeld`.** A firm ask no person made at that moment (an order's try, an automatic ask) that the desk's limit holds back reads `firmQuoteLimited` with reason `unattendedShareHeld`, and `VENUE_FIRM_QUOTE_LIMITED` carries `details.scope` `unattended`. Your own asks are never held this way.
+
+  </Accordion>
 </Update>
 
-<Update label="2026-12-01" description="Requote by route, smart routing by venue, how a market quote executes, one order shape for accounts, fills and statuses">
+<Update label="2026-12-01" description="Requote by route, smart routing by venue, one order shape for accounts, fills and statuses">
+  **Breaking**
+
+  - **Route choice:** `ranked` is removed (a ranker's route reads `best`), and a refresh keeps its route choice. Show a card as your choice only on `pinned`.
+  - **A refresh with no market price answers `409 REQUOTE_REFUSED` with `noMarketPrice`.** Offer a firm quote.
+  - **Smart routing narrows by venue id.** Move `venues` to `filters.venues.include`.
+  - **A refund names its `network`.** Read `refund.network`.
+  - **One account id:** orders filter and cancel by `accountId`. Send the same `acct_…` value there.
+  - **One order per `clientOrderId`,** ended orders included. Give every order a new reference.
+  - **Renamed on orders and fills:** fills are named by meaning, and `quoteRequestId` replaces `requestId`. Read the new names.
+  - **An order's status says how it ended.** Stop on `terminal`, and read `settlementStatus` for the settlement.
+
+  <Accordion title="Every change in detail">
+
   - **Breaking: `ranked` is removed** from `routeChoice.sell` and `routeChoice.buy`. A route the liquidity ranker chose reads `best`. **What to do:** treat an unknown reason as other.
   - **Breaking: a refresh keeps its route choice.** A requote on the card's own route, an automatic refresh and a subscription push repeat the earlier card's reasons and `compared`, where they read `pinned`. A requote onto another of the card's routes reads `pinned`, and so does every later refresh of it. **What to do:** show the card as your choice only on `pinned`.
   - **Requote a route for a firm quote.** A requote with `route` takes `types: ["firm"]`; a route the card does not offer is `400 ROUTE_NOT_OFFERED`. `corridors[]` marks the venue account's saved route with `default: true`, and a requote's `sources` lists only the card's venues ([Requote a quote](/search/firmness-and-lifetime#requote-a-quote)).
@@ -331,9 +458,22 @@ Every change a client can see is listed here with what to do. The API has one cu
   - **Breaking: fills by meaning.** Each fill's `quantity` is in the base asset and its `quoteAmount` in the quote asset (each `{amount, asset}`), with `side` `buy` or `sell`; `amount` and `sellAmount` are removed. The base and quote are those of the fill's `price`: a fill that paid the base sold it. A fill with no price reads what you received as the base, what you paid as the quote, and `side` `buy`. The order's `filledQuote` is now `filledQuoteAmount`. **What to do:** read the new names.
   - **Breaking: `quoteRequestId`.** An order names its quote request (`rq_…`) in `quoteRequestId`, where it said `requestId`. A refusal's `requestId` is unchanged. **What to do:** read `quoteRequestId`.
   - **Breaking: an order's status says how it ended.** A quote order or a fill-or-kill market order reads `filled` and never `settled`; `settlementStatus` says how its settlement stands (`settled`, `awaitingWindow` while a credit window is open, `failed`, …). A fill on credit stays `filled` with `terminal` `false` until its window settles; a window that ends unsettled reads `failed`. A final status names why the order ended, such as `filled`, `cancelled`, `expired`, `unfilled` or `refused`; `cancelled` and `expired` can carry fills, and `partiallyFilled` is never final ([Order status](/trade/order-status#statuses)). **What to do:** stop on `terminal`, and read `settlementStatus` for the settlement.
+
+  </Accordion>
 </Update>
 
 <Update label="2026-11-30" description="One quote per venue, quote subscriptions, orders within limits, order facts">
+  **Breaking**
+
+  - **One quote per venue:** a venue with a market price answers a market quote, not a firm one. Send `types: ["firm"]` for held prices from every desk.
+  - **New source reasons:** `noMarketPrice`, `warming`, and neutral reasons for Across, Bebop and on-chain refusals. Match on the catalogue and treat an unknown reason as other.
+  - **A 60-second order window** for market quotes from an order book or a desk stream. Keep reading `orderableUntil`.
+  - **Subscription pushes are renamed** `pushedQuote` and `pushedMarketQuote`, and `replaces` is optional. Add a push without `replaces` as a new card.
+  - **One `Idempotency-Key`, one order,** of any kind. Use a new key for each order.
+  - **`503 SERVICE_BUSY` can name `memory`** for heavy reads. Wait `Retry-After` seconds.
+
+  <Accordion title="Every change in detail">
+
   **Quotes**
 
   - **Breaking: one quote per venue.** With `types` unset, a venue with a market price for your size answers that market quote (`mq_`) and is not asked for a firm quote, streaming desks (Keyrock, B2C2) included. A venue without one is asked once for a firm quote. `types: ["firm"]` asks every venue that sells firm quotes; `types: ["market"]` asks no desk. **What to do:** for held prices from every desk, send `types: ["firm"]` ([Ask for firm quotes](/search/firmness-and-lifetime#ask-for-firm-quotes)).
@@ -372,6 +512,8 @@ Every change a client can see is listed here with what to do. The API has one cu
   - **Breaking: `warming`.** On `/prices`, a book with no price yet since a restart reads `status: unavailable` with reason `warming` (retryable), not `notYetPublished` ([Prices](/search/prices)).
   - **Your orders on the book.** `/prices` and its stream list your working orders on your own order-book source, in `own`.
   - **Breaking: busy under memory pressure.** `503 SERVICE_BUSY` now also names `memory` in `details.reason`: heavy reads (Analytics, exports, reports) are refused under memory pressure, with `Retry-After` 15 seconds. Quotes and orders are never refused for memory.
+
+  </Accordion>
 </Update>
 
 <Update label="2026-11-29" description="A capped desk is told by its firm row">
