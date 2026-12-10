@@ -121,7 +121,7 @@ Answer unknown fields and event types with a `2xx` and ignore them. Bodies have 
 
 ## Manage an endpoint
 
-Each `POST` takes an `Idempotency-Key`; a `PATCH` sends `If-Match` with the `ETag` from `GET`. Details per call: the [API reference](/api-reference/intros/webhooks). In the app: Integrations → Webhooks.
+Each `POST` takes an `Idempotency-Key`; a `PATCH` sends `If-Match` with the `ETag` from `GET`. Details per call: the [API reference](/api-reference/intros/webhooks).
 
 <AccordionGroup>
   <Accordion title="What each call answers">
@@ -139,7 +139,7 @@ Each `POST` takes an `Idempotency-Key`; a `PATCH` sends `If-Match` with the `ETa
 | Rotate the secret | `200` with the new `secret`; a replay of the same key returns `secret: null`. For 24 hours, deliveries carry both secrets' signatures, so either verifies while you deploy. |
 | List deliveries | `items`, `totalCount` and `nextCursor`. Each delivery has `success`, `errorMessage` and `redeliverAvailable`; `payload` is the delivered body for a test event, and absent for order, settlement and treasury events. How many receipts are kept is the endpoint's own `deliveryRetention` (`GET …/webhooks/{webhookId}`). |
 | Redeliver | `200` with a delivery record: check its `success`. Resends the retained payload to the current URL, signed with the current secret. Your receiver gets the event again; it keeps its body `id`, so [deduplicate](#set-up-an-endpoint) as for any delivery. A retry with the same `Idempotency-Key` and body returns the first redelivery instead of sending another. |
-| Resume | Reactivates a paused endpoint. Then redeliver what it missed. |
+| Resume | `200`: reactivates a paused endpoint. Then redeliver what it missed. |
 | Update | `PATCH` with `If-Match` changes `url`, `events` or `active`, and answers the endpoint as `GET` does. |
 | Get | The endpoint, with its `deliveryRetention`. An endpoint subscribed to automation events also carries `automationAmounts`: its `status` is `included`, `withheld` (some deliveries carry `amountVisibility` instead of amounts, because the endpoint's owner may not see them) or `unavailable`, with a `reason` when not included. Read a status you do not know as `withheld`. |
 
@@ -169,12 +169,14 @@ Each `POST` takes an `Idempotency-Key`; a `PATCH` sends `If-Match` with the `ETa
 | `404 WEBHOOK_NOT_FOUND` | No endpoint with that id in this workspace. | Use an id from the webhook list. |
 | `404 WEBHOOK_DELIVERY_NOT_FOUND` | The delivery id is not in this endpoint's log. | Use an id from its delivery log. |
 | `409 WEBHOOK_EXISTS` | The workspace already has an endpoint for that URL. | Use it, or register another URL. |
+| `409 WEBHOOK_LIMIT_REACHED` | The workspace already has the most endpoints it may hold. | Delete one you no longer use, then register again. |
 | `409 WEBHOOK_CONFLICT` | The endpoint's state does not allow this action, such as a paused endpoint. | Resume it or read its state, then send again. |
 | `409 WEBHOOK_REDELIVERY_REFUSED` | Not resendable now, such as while paused or an attempt is pending. | Resume, or wait for the pending attempt. |
 | `409 WEBHOOK_REDELIVERY_NOT_AVAILABLE` | Withheld for lack of read access; never resent. | Restore access for later events. |
 | `412 WEBHOOK_VERSION_CONFLICT` | The endpoint changed since your `If-Match` version; nothing changed. | Read it again and review what changed before you update it. |
 | `428 WEBHOOK_VERSION_REQUIRED` | A `PATCH` without `If-Match`; nothing changed. | Send the `ETag` from `GET` in `If-Match`. |
 | `503 WEBHOOK_AUTOMATION_AMOUNTS_UNAVAILABLE` | Whether the credential may see automation amounts could not be read; nothing is saved. | Retry shortly. |
+| `503 WEBHOOK_SECRET_KEY_SERVICE_UNAVAILABLE` | The signing secret could not be sealed; nothing changed. | Retry the same request shortly, with backoff. |
 
 </Accordion>
 
