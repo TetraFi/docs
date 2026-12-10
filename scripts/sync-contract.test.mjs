@@ -121,6 +121,18 @@ test('scopes and app labels generate a row for every integrator operation', () =
   assert.equal(run('--check').status, 0);
 });
 
+// Catches a generated page that search cannot find: each carries a title, a description and keywords.
+test('every generated reference page has title, description and keywords frontmatter', () => {
+  const { run, site } = fixture(scopedSpec());
+  const synced = run();
+  assert.equal(synced.status, 0, synced.output);
+  for (const file of ['compatibility.mdx', 'reference/permissions.mdx', 'reference/endpoints.mdx', 'reference/error-codes.mdx']) {
+    const head = (readFileSync(path.join(site, file), 'utf8').match(/^---\n([\s\S]*?)\n---/) ?? [])[1] ?? '';
+    for (const key of ['title', 'description', 'keywords']) assert.match(head, new RegExp(`^${key}: \\S`, 'm'), `${file} lacks ${key}`);
+    assert.ok(JSON.parse(head.match(/^keywords: (.*)$/m)[1]).length > 0, `${file} has empty keywords`);
+  }
+});
+
 // Catches a fabricated no-permission matrix when the source has not exported scopes yet.
 test('no scopes anywhere generates only an unavailable placeholder and an informational line', () => {
   const { run, page } = fixture({ openapi: '3.1.0', paths: {
