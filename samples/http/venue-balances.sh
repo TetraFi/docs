@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Exchange account balances: list your exchange accounts, then read one account's balances,
-# as recorded and from the venue now, and its deposit history. Reads only.
+# as recorded and from the venue now, its deposit history and one connection's key. Reads only.
 #
 # Needs bash, curl, jq and openssl. Reads:
 #   TETRAFI_BASE_URL          https://api.tetrafi.io in production
@@ -132,6 +132,27 @@ jq -c '{deposits: (.items | length),
   pairs: [.included.observation | to_entries[]
     | {pair: .key, status: .value.value.status, since: .value.value.since}],
   unreachable: [.unreachable[] | {id, reason}]}' <<<"$history" >&2
+fi
+# endregion
+
+# region venue-connection
+# GET …/venue-connections/{connectionId} shows what the venue reported about
+# a connection's key: each permission, and the grants on the key. Take the
+# id from an account's connections[].connectionId.
+workspace="/api/v1/workspaces/$TETRAFI_WORKSPACE_ID"
+listed=$(tetrafi GET "$workspace/accounts?kind=venueAccount&limit=100")
+jq -r '.items[] | .displayName as $account | .connections[]?
+  | [.connectionId, .executionTypeId, $account] | @tsv' <<<"$listed" >&2
+connection=$(jq -r 'first(.items[].connections[]?.connectionId) // empty' \
+  <<<"$listed")
+if [[ -n $connection ]]; then
+  tetrafi GET "$workspace/venue-connections/$connection" \
+    | jq -c '{venue: .executionTypeId, lifecycle, tradingStatus,
+        permissions: [.capabilities[]
+          | select(.capability | endswith("permission"))
+          | {capability, status, reasonCode}],
+        grants: [.capabilities[] | (.grants // [])[]
+          | (.words // .value)]}' >&2
 fi
 # endregion
 
