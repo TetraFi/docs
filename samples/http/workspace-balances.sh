@@ -64,29 +64,36 @@ fail() { echo "{\"error\":\"$1\"}" >&2; exit 1; }
 # back as cursor until it is null. amount is a decimal string in whole asset
 # units, negative for a venue position owed; available and locked split it when
 # the source states them; observedAt is when the source observed it.
+balances="/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/balances"
 rows='[]' cursor='' pages=0
 for _ in 1 2 3 4 5; do
-  page=$(tetrafi GET "/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/balances?limit=50${cursor:+&cursor=$cursor}")
+  page=$(tetrafi GET "$balances?limit=50${cursor:+&cursor=$cursor}")
   pages=$((pages + 1))
   rows=$(jq -c --argjson rows "$rows" '$rows + .items' <<<"$page")
   cursor=$(jq -r '.nextCursor // empty' <<<"$page")
   [[ -z $cursor ]] && break
 done
-jq -c '.[:3][] | {accountKind, accountId, asset, network, amount, observedAt, freshness}' <<<"$rows" >&2
+jq -c '.[:3][] | {accountKind, accountId, asset, network, amount,
+  observedAt, freshness}' <<<"$rows" >&2
 # endregion
 
 # region balances-filter
-# Narrow the list with asset, accountKind (wallet, venueAccount or bankAccount) and accountId.
+# Narrow the list with asset, accountKind (wallet, venueAccount or
+# bankAccount), accountId (an acct_… id) and network.
 kind=${TETRAFI_BALANCE_KIND:-wallet}
-filtered=$(tetrafi GET "/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/balances?accountKind=$kind&limit=50")
-jq -c '.items[:3][] | {accountKind, accountId, asset, amount}' <<<"$filtered" >&2
+balances="/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/balances"
+filtered=$(tetrafi GET "$balances?accountKind=$kind&limit=50")
+jq -c '.items[:3][] | {accountKind, accountId, asset, amount}' \
+  <<<"$filtered" >&2
 # endregion
 
 # region balances-unavailable
-# An account whose balance cannot be read is listed in unreachable with its source and reason. It
-# is never shown as a zero row: show it as "unavailable". A source of accessSettings means the
-# workspace's access settings could not be read, so the list may leave accounts out.
-jq -c '.unreachable[:3][] | {source, reason, accountKind, accountId, asset}' <<<"$page" >&2
+# An account whose balance cannot be read is listed in unreachable with its
+# source and reason. It is never shown as a zero row: show it as
+# "unavailable". A source of accessSettings means the workspace's access
+# settings could not be read, so the list may leave accounts out.
+jq -c '.unreachable[:3][]
+  | {source, reason, accountKind, accountId, asset}' <<<"$page" >&2
 # endregion
 
 # The contract this script checks.
