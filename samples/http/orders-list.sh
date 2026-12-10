@@ -58,15 +58,19 @@ tetrafi() {
 fail() { echo "{\"error\":\"$1\"}" >&2; exit 1; }
 
 # region orders-list
-# GET /api/v1/orders lists your workspace's orders, newest first, in the same envelope as
-# GET /api/v1/orders/{id}. Filter by status, kind, sell, buy and a from/to time range.
-# A page can hold fewer than limit items, even none: follow nextCursor until it is null.
-since=$(date -u -v-30d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ)
+# GET /api/v1/orders lists your workspace's orders, newest first, in the
+# same envelope as GET /api/v1/orders/{id}. Filter by status, kind, sell,
+# buy and a from/to time range. A page can hold fewer than limit items,
+# even none: follow nextCursor until it is null.
+since=$(date -u -v-30d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null \
+  || date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ)
 orders=() pages=0 cursor=""
 while (( pages < 5 )); do
-  page=$(tetrafi GET "/api/v1/orders?limit=20&from=$since${cursor:+&cursor=$cursor}")
+  page=$(tetrafi GET \
+    "/api/v1/orders?limit=20&from=$since${cursor:+&cursor=$cursor}")
   pages=$((pages + 1))
-  while IFS= read -r line; do orders+=("$line"); done < <(jq -c '.items[] | {orderId, kind, status, terminal}' <<<"$page")
+  while IFS= read -r line; do orders+=("$line"); done \
+    < <(jq -c '.items[] | {orderId, kind, status, terminal}' <<<"$page")
   cursor=$(jq -r '.nextCursor // empty' <<<"$page")
   [[ -z $cursor ]] && break
 done
@@ -76,16 +80,19 @@ echo "orders: ${#orders[@]} across $pages pages" >&2
 # endregion
 
 # region order-execution
-# Every order also says what it actually did, on Basic and Advanced orders alike. done.spent and
-# done.received are each absent until measured, never the quote carried forward. A fee whose amount was not
-# reported is left out of fees and its kind listed in unrecordedFees: show it as not recorded,
-# never as 0. settlesBy is null when no deadline is recorded, for example a same-chain DEX swap.
-filled=$(tetrafi GET "/api/v1/orders?limit=1&from=$since&status=filled" | jq -r '.items[0].orderId // empty')
+# Every order also says what it actually did. done.spent and done.received
+# are each absent until measured, never the quote carried forward. A fee
+# whose amount was not reported is left out of fees and its kind listed in
+# unrecordedFees: show it as not recorded, never as 0. settlesBy is null
+# when no deadline is recorded, for example a same-chain DEX swap.
+filled=$(tetrafi GET "/api/v1/orders?limit=1&from=$since&status=filled" \
+  | jq -r '.items[0].orderId // empty')
 if [[ -n $filled ]]; then
   filled=$(tetrafi GET "/api/v1/orders/$filled")
   jq -c '{orderId, kind, settlementStatus, quotedBuyAmount, done,
     fills: [.fills[] | {side, quantity, quoteAmount, at, network}],
-    fees: [.fees[] | {kind, amount, asset, includedInPrice}], unrecordedFees, settlesBy}' <<<"$filled" >&2
+    fees: [.fees[] | {kind, amount, asset, includedInPrice}],
+    unrecordedFees, settlesBy}' <<<"$filled" >&2
 fi
 # endregion
 [[ -z $filled ]] || jq -e 'has("fills") and has("fees") and has("unrecordedFees") and has("settlesBy")
@@ -96,12 +103,13 @@ final=$( (( ${#orders[@]} == 0 )) || printf '%s\n' "${orders[@]}" | jq -sc 'map(
 cancel='{"skipped":"no final order in the last 30 days"}'
 if [[ -n $final ]]; then
   # region order-cancel
-  # POST /api/v1/orders/{id}/cancel cancels an order that has not been sent to a venue yet, or a
-  # pay-in still waiting for funds. Once it is sent, or final, it answers 409 ORDER_NOT_CANCELLABLE
-  # with the order's status in details.status, and nothing changes. A cancel needs an
-  # Idempotency-Key, like placing an order.
+  # POST /api/v1/orders/{id}/cancel cancels an order not yet sent to a
+  # venue, or a working limit order. Once it is sent, or final, it answers
+  # 409 ORDER_NOT_CANCELLABLE with the order's status in details.status,
+  # and nothing changes. A cancel takes its own Idempotency-Key.
   order_id=$(jq -r '.orderId' <<<"$final")
-  if refused=$(tetrafi POST "/api/v1/orders/$order_id/cancel" '' "Idempotency-Key: $(openssl rand -hex 16)" 2>/dev/null); then
+  if refused=$(tetrafi POST "/api/v1/orders/$order_id/cancel" '' \
+    "Idempotency-Key: $(openssl rand -hex 16)" 2>/dev/null); then
     fail EXPECTED_ORDER_NOT_CANCELLABLE
   fi
   jq -c '{error, status: .details.status}' <<<"$refused" >&2

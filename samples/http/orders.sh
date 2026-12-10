@@ -125,32 +125,40 @@ fi
 
 if [[ ${TETRAFI_PLACE_ORDER:-} == 1 || ${TETRAFI_PLACE_ORDER:-} == yes ]]; then
   # region order-place
-  # Generate one Idempotency-Key per order and store it with the order before you send it.
-  # A firm quote is ordered as it is. A market order needs exactly one protection:
-  # slippageBps (against the estimate), minReceive or maxPay. Fill or kill is the default.
+  # Generate one Idempotency-Key per order and store it with the order
+  # before you send it. A firm quote is ordered as it is. A market order
+  # takes one protection: slippageBps (against the estimate), minReceive or
+  # maxPay. Fill or kill is the default.
   idempotency_key=$(openssl rand -hex 16)
   if [[ $order_quote == mq_* ]]; then
-    order_body=$(jq -nc --arg id "$order_quote" '{kind: "market", marketQuoteId: $id, slippageBps: 50, timeInForce: "fok"}')
+    order_body=$(jq -nc --arg id "$order_quote" '{kind: "market",
+      marketQuoteId: $id, slippageBps: 50, timeInForce: "fok"}')
   else
     order_body=$(jq -nc --arg id "$order_quote" '{kind: "quote", quoteId: $id}')
   fi
-  placed=$(tetrafi POST /api/v1/orders "$order_body" "Idempotency-Key: $idempotency_key")
-  # One order shape for every kind: kind (quote, market, limit), mode (basic, advanced), status.
-  jq -c '{kind, mode, orderId, quoteId, marketQuoteId, status, terminal, filledQuantity, statusUrl}' <<<"$placed" >&2
+  placed=$(tetrafi POST /api/v1/orders "$order_body" \
+    "Idempotency-Key: $idempotency_key")
+  # One order shape for every kind: kind (quote, market, limit),
+  # mode (basic, advanced), status.
+  jq -c '{kind, mode, orderId, quoteId, marketQuoteId, status, terminal,
+    filledQuantity, statusUrl}' <<<"$placed" >&2
   # endregion
 
   # region order-idempotent-replay
-  # Same key, same body: you get the first answer back and no second order is placed.
-  # Use this to retry after a timeout or a dropped connection.
-  replayed=$(tetrafi POST /api/v1/orders "$order_body" "Idempotency-Key: $idempotency_key")
+  # Same key, same body: you get the first answer back and no second order
+  # is placed. Use this to retry after a timeout or a dropped connection.
+  replayed=$(tetrafi POST /api/v1/orders "$order_body" \
+    "Idempotency-Key: $idempotency_key")
   jq -n -c --argjson a "$placed" --argjson b "$replayed" \
     '{replayedSameOrder: ($a.orderId == $b.orderId)}' >&2
   # endregion
 
   # region order-idempotency-conflict
-  # Same key, different body: refused with 409 IDEMPOTENCY_CONFLICT. Nothing is placed.
+  # Same key, different body: refused with 409 IDEMPOTENCY_CONFLICT.
+  # Nothing is placed.
   changed=$(jq -c '. + {clientOrderId: "a-different-body"}' <<<"$order_body")
-  if conflict=$(tetrafi POST /api/v1/orders "$changed" "Idempotency-Key: $idempotency_key" 2>/dev/null); then
+  if conflict=$(tetrafi POST /api/v1/orders "$changed" \
+    "Idempotency-Key: $idempotency_key" 2>/dev/null); then
     echo '{"error":"EXPECTED_IDEMPOTENCY_CONFLICT"}' >&2
     exit 1
   fi
@@ -158,9 +166,9 @@ if [[ ${TETRAFI_PLACE_ORDER:-} == 1 || ${TETRAFI_PLACE_ORDER:-} == yes ]]; then
   # endregion
 
   # region order-recover-by-quote
-  # When you cannot tell whether an order was placed, read it by its quote id before doing
-  # anything else. ordered: read the order at statusUrl. notOrdered: nothing was placed.
-  # unknown: wait, then read again.
+  # When you cannot tell whether an order was placed, read it by its quote
+  # id before doing anything else. ordered: read the order at statusUrl.
+  # notOrdered: nothing was placed. unknown: wait, then read again.
   recovered=$(tetrafi GET "/api/v1/orders/by-quote/$order_quote")
   jq -c '{status, orderId, statusUrl}' <<<"$recovered" >&2
   unordered=$(tetrafi GET "/api/v1/orders/by-quote/$quote_id")
@@ -171,17 +179,19 @@ if [[ ${TETRAFI_PLACE_ORDER:-} == 1 || ${TETRAFI_PLACE_ORDER:-} == yes ]]; then
     conflict: $c, recovered: $r.status}}' <<<"$summary")
 
   # region order-status
-  # Read the order at the statusUrl its answer gave: the same envelope as POST /orders, even
-  # for a kind this client does not know. Poll every 10 to 15 seconds until terminal is true.
-  # While it is not, next can say what to do: wait (retryAfter) or contact support with its reference.
-  # A kind or status you do not recognise is "other": keep following terminal.
+  # Read the order at the statusUrl its answer gave: the same envelope as
+  # POST /orders, even for a kind this client does not know. Poll every 10
+  # to 15 seconds until terminal is true. While it is not, next can say what
+  # to do: wait (retryAfter) or contact support with its reference. A kind
+  # or status you do not recognise is "other": keep following terminal.
   status_url=$(jq -r '.statusUrl' <<<"$placed")
   for _ in $(seq 1 12); do
     read_order=$(tetrafi GET "$status_url")
-    jq -c '{kind, mode, status, terminal, filledQuantity, averagePrice, next}' <<<"$read_order" >&2
+    jq -c '{kind, mode, status, terminal, filledQuantity, averagePrice,
+      next}' <<<"$read_order" >&2
     [[ $(jq -r '.terminal' <<<"$read_order") == true ]] && break
-    wait=$(jq -r '.next | select(.kind == "wait") | .retryAfter | capture("^PT(?<s>[0-9]+)S$").s' \
-      <<<"$read_order" 2>/dev/null || true)
+    wait=$(jq -r '.next | select(.kind == "wait") | .retryAfter
+      | capture("^PT(?<s>[0-9]+)S$").s' <<<"$read_order" 2>/dev/null || true)
     sleep "${wait:-10}"
   done
   # endregion
