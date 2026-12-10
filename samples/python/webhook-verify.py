@@ -14,8 +14,9 @@ import time
 
 
 # region webhook-verify
-# Pass the raw request body as bytes, before any JSON parsing, and the three webhook-* headers.
-# Returns True when one signature matches and the timestamp is within 5 minutes of now.
+# Pass the raw request body as bytes, before any JSON parsing, and the three
+# webhook-* headers. Returns True when one signature matches and the
+# timestamp is within 5 minutes of now.
 def verify_webhook(secret, headers, raw_body, now=None):
     now = int(time.time()) if now is None else now
     msg_id = headers.get("webhook-id")
@@ -25,10 +26,14 @@ def verify_webhook(secret, headers, raw_body, now=None):
         return False
     if not msg_id or abs(now - timestamp) >= 300:
         return False
-    key = base64.b64decode(secret[len("whsec_"):] if secret.startswith("whsec_") else secret)
+    prefix = "whsec_"
+    encoded = secret[len(prefix):] if secret.startswith(prefix) else secret
+    key = base64.b64decode(encoded)
     signed = f"{msg_id}.{timestamp}.".encode() + raw_body
-    expected = base64.b64encode(hmac.new(key, signed, hashlib.sha256).digest()).decode()
-    # During a secret rotation the header holds two space-separated signatures: either may match.
+    digest = hmac.new(key, signed, hashlib.sha256).digest()
+    expected = base64.b64encode(digest).decode()
+    # During a secret rotation the header holds two space-separated
+    # signatures: either may match.
     for value in headers.get("webhook-signature", "").split(" "):
         version, _, signature = value.partition(",")
         if version == "v1" and hmac.compare_digest(signature, expected):

@@ -7,19 +7,34 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 // #region webhook-verify
-// Pass the raw request body, before any JSON parsing, and the three webhook-* headers.
-// Returns true when one signature matches and the timestamp is within 5 minutes of now.
-function verifyWebhook(secret, headers, rawBody, now = Math.floor(Date.now() / 1000)) {
+// Pass the raw request body, before any JSON parsing, and the three
+// webhook-* headers. Returns true when one signature matches and the
+// timestamp is within 5 minutes of now.
+function verifyWebhook(
+  secret,
+  headers,
+  rawBody,
+  now = Math.floor(Date.now() / 1000),
+) {
   const id = headers['webhook-id'];
   const timestamp = Number(headers['webhook-timestamp']);
-  if (!id || !Number.isInteger(timestamp) || Math.abs(now - timestamp) >= 300) return false;
+  if (!id || !Number.isInteger(timestamp)) return false;
+  if (Math.abs(now - timestamp) >= 300) return false;
   const key = Buffer.from(secret.replace(/^whsec_/, ''), 'base64');
-  const expected = createHmac('sha256', key).update(`${id}.${timestamp}.${rawBody}`).digest();
-  // During a secret rotation the header holds two space-separated signatures: either may match.
-  return String(headers['webhook-signature'] ?? '').split(' ').some((value) => {
+  const expected = createHmac('sha256', key)
+    .update(`${id}.${timestamp}.${rawBody}`)
+    .digest();
+  // During a secret rotation the header holds two space-separated
+  // signatures: either may match.
+  const values = String(headers['webhook-signature'] ?? '').split(' ');
+  return values.some((value) => {
     const [version, signature] = value.split(',');
     const given = Buffer.from(signature ?? '', 'base64');
-    return version === 'v1' && given.length === expected.length && timingSafeEqual(given, expected);
+    return (
+      version === 'v1' &&
+      given.length === expected.length &&
+      timingSafeEqual(given, expected)
+    );
   });
 }
 // #endregion
