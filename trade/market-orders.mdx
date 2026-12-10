@@ -1,15 +1,15 @@
 ---
 title: "Market orders"
-description: "Order a market quote by its marketQuoteId with one bound: slippage, a minimum to receive or a maximum to pay. It fills at the venue's price when it runs, within your bound, or not at all."
-keywords: ["market order", "market quote", "marketQuoteId", "mq_", "kind market", "slippageBps", "minReceive", "maxPay", "fill-or-kill", "timeInForce", "slippage", "slippageReference", "mid price", "attempts", "acknowledgeHighSlippage"]
+description: "Place a market order that fills now at the venue's price within your slippage, minimum receive or maximum pay, sweep several venues, or let TetraFi take the best venue."
+keywords: ["market order", "execute at market", "market quote", "marketQuoteId", "mq_", "kind market", "slippage", "slippageBps", "slippageReference", "mid price", "minReceive", "maxPay", "fill-or-kill", "immediate-or-cancel", "timeInForce", "sweep", "smart routing", "routing smart", "routing best", "best venue", "attempts", "acknowledgeHighSlippage", "idempotency"]
 ---
 
 import MarketOrderQuote from '/snippets/samples/market-order-quote.mdx';
 import MarketOrderPlace from '/snippets/samples/market-order-place.mdx';
+import SweepPlace from '/snippets/samples/sweep-place.mdx';
+import SweepRead from '/snippets/samples/sweep-read.mdx';
 
-**Order a market quote, bound or not.** It fills at the venue's price when it runs, within any bound you set, or answers why not. It never rests: to wait for a price, place a [limit order](/trade/limit-orders). The quote is an estimate from a book, pool, bridge or desk stream.
-
-The app calls it **Execute at market**, one of the [ways to execute](/trade/ways-to-execute).
+A market order fills now at the venue's price, within the bound you set, or tells you why it did not. It never rests: to wait for a price, place a [limit order](/trade/limit-orders). The app calls it **Execute at market**; [Choose how to execute](/trade/ways-to-execute) compares it with the other ways.
 
 <View title="In the app" icon="browser">
 
@@ -33,25 +33,19 @@ Default and maximum slippage: **Settings › Trading settings › Slippage**.
 
 <View title="With the API" icon="code">
 
-## At a glance
-
-| Step | Call |
-| --- | --- |
-| Get market quotes | [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with your `slippageBps` |
-| Order one | [`POST /api/v1/orders`](/api-reference/orders/place-order) `{kind: "market", marketQuoteId}` and one bound |
-| Follow it | `statusUrl`, as for any order ([Order status](/trade/order-status)) |
+## Place a market order
 
 Your key needs **Read quotes** and **Submit orders** ([permissions](/authentication#permissions)).
 
-## Place a market order
-
 <Steps>
   <Step title="Get market quotes">
-    Each item in `marketQuotes` has a `marketQuoteId` (`mq_…`) and a bound taken at your `slippageBps` (else your workspace default). Order it before `orderableUntil`. `types: ["market"]` returns market quotes only and asks no desk for a firm price.
+    [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with your `slippageBps`. Each item in `marketQuotes` has a `marketQuoteId` (`mq_…`); order it before `orderableUntil`.
 
     <MarketOrderQuote />
 
     <Accordion title="Market quote fields">
+      Each quote's bound is taken at your `slippageBps`, else your workspace default. `types: ["market"]` returns market quotes only and asks no desk for a firm price.
+
       <ResponseField name="minReceive" type="object">`{asset, amount}`: the least the order delivers, when you asked by `sellAmount`. `buy.amount` is the estimate.</ResponseField>
       <ResponseField name="maxPay" type="object">`{asset, amount}`: the most the order spends, when you asked by `buyAmount`. `sell.amount` is the estimate.</ResponseField>
       <ResponseField name="slippageBps" type="integer">The slippage the bound was taken at, in whole basis points.</ResponseField>
@@ -64,7 +58,7 @@ Your key needs **Read quotes** and **Submit orders** ([permissions](/authenticat
     </Accordion>
   </Step>
   <Step title="Order it">
-    Send at most one bound ([Slippage](/trade/slippage)): `slippageBps` (1 to 9999, from the estimate), `minReceive` (selling an exact amount) or `maxPay` (buying an exact amount). Keep one `Idempotency-Key` with the body ([Retries](/trade/orders#retries-and-recovery)).
+    [`POST /api/v1/orders`](/api-reference/orders/place-order) `{kind: "market", marketQuoteId}` with at most one bound: `slippageBps` (1 to 9999), `minReceive` or `maxPay`. Keep one `Idempotency-Key` per body ([Retries](/trade/orders#retries-and-recovery)).
 
     <MarketOrderPlace />
 
@@ -72,22 +66,29 @@ Your key needs **Read quotes** and **Submit orders** ([permissions](/authenticat
       <ParamField body="kind" type="string" required>`market`.</ParamField>
       <ParamField body="marketQuoteId" type="string" required>The `mq_…` id, as returned.</ParamField>
       <ParamField body="slippageBps" type="integer">How far from the estimate you accept. TetraFi rounds the bound in your favour, never looser.</ParamField>
-      <ParamField body="slippageReference" type="string">What `slippageBps` is measured from: `quote` (the market quote's estimate, the default) or `mid` (the pair's mid price). The mid carries no fees, so a bound from the mid is not all-in. `mid` is taken only where the venue's execution path measures from the mid; elsewhere it answers `400 PROTECTION_NOT_ACCEPTED` naming `slippageReference`. Send it only with `slippageBps`. New values may be added.</ParamField>
+      <ParamField body="slippageReference" type="string">What `slippageBps` is measured from: `quote` (the market quote's estimate, the default) or `mid` (the pair's mid price). With `mid`, the limit is fixed once, at placement, and every ask is judged against it. The mid carries no fees, so a bound from the mid is not all-in. `mid` is taken only where the venue's execution path measures from the mid; elsewhere it answers `400 PROTECTION_NOT_ACCEPTED` naming `slippageReference`. Send it only with `slippageBps`. New values may be added.</ParamField>
       <ParamField body="minReceive" type="string">The least you accept to receive, in the asset you buy.</ParamField>
       <ParamField body="maxPay" type="string">The most you accept to pay, in the asset you sell.</ParamField>
-      <ParamField body="timeInForce" type="string">`fok` (the default with a bound): the whole amount or nothing. An order sent as `fok` never ends partly filled. With no bound the default is `ioc`. On an order with no protection, `fok` is refused (`422 TIME_IN_FORCE_UNSUPPORTED`) where the venue's own market order is not fill-or-kill. `ioc` only where the venue takes it. A market order never rests: `gtd` answers `422 TIME_IN_FORCE_UNSUPPORTED`; place a [limit order](/trade/limit-orders) to wait for a price.</ParamField>
+      <ParamField body="timeInForce" type="string">`fok` (the default with a bound): the whole amount or nothing. An order sent as `fok` never ends partly filled. With no bound the default is `ioc`. On an order with no protection, `fok` is refused (`422 TIME_IN_FORCE_UNSUPPORTED`) where the venue's own market order is not fill-or-kill. `ioc` only where the venue takes it. A market order never rests, so it takes `fok` or `ioc` only: `gtd` answers `422 TIME_IN_FORCE_UNSUPPORTED`. To wait for a price, place a [limit order](/trade/limit-orders).</ParamField>
       <ParamField body="acknowledgeHighSlippage" type="boolean">`true` to accept a bound more than 10% from the estimate.</ParamField>
       <ParamField body="clientOrderId" type="string">Your own reference: 1 to 64 letters, digits, underscores or hyphens, unique in your workspace across every order you ever placed. A reuse answers `409 CLIENT_ORDER_ID_IN_USE`, with `details.orderId` naming the order that holds it.</ParamField>
     </Accordion>
   </Step>
   <Step title="Follow it to the end">
-    The answer is the [order](/trade/order-status), `kind: "market"`. It ends filled (`filledQuantity`, `averagePrice`), or unfilled with `operation.dispatch.noFillReason` (for example `priceMoved`). Send `Prefer: respond-async` to get `202` with the order `working` at once, then follow it ([Order status](/trade/order-status)).
+    The answer is the order. It ends filled, or unfilled with `operation.dispatch.noFillReason` (for example `priceMoved`).
+
+    <Accordion title="Answer at once, then follow">
+      The order reads `kind: "market"`, with `filledQuantity` and `averagePrice` once filled. Send `Prefer: respond-async` to get `202` with the order `working` at once, then follow its `statusUrl` ([Order status](/trade/order-status)).
+    </Accordion>
   </Step>
 </Steps>
 
 ## Your bound
 
-**Your bound protects a market order.** TetraFi checks it before sending, and sends the venue an order that cannot fill past it.
+**Your bound protects a market order.** TetraFi checks it, then sends the venue an order that cannot fill past it. Bound the side you did not fix: `minReceive` when you fix what you sell, `maxPay` when you fix what you buy.
+
+<AccordionGroup>
+  <Accordion title="When TetraFi refuses the bound">
 
 | The bound is | Then |
 | --- | --- |
@@ -97,9 +98,16 @@ Your key needs **Read quotes** and **Submit orders** ([permissions](/authenticat
 
 Nothing is sent in any of these, and the quote can still be ordered.
 
-**The venue's price never lets a whole fill pass your bound.** Your bound is on the side you did not fix: `minReceive` when you fix what you sell, `maxPay` when you fix what you buy. Buying an exact `buyAmount`, the price is your `maxPay` over the quantity bought. One case prices from the amount you asked: selling for an exact `buyAmount` of the quote asset, the price is that amount over the quantity sold, and `maxPay` caps the quantity, so you receive at least what you asked for at most `maxPay`. At an order book, an exact `sellAmount` buys whole lots, so the market quote can pay less than you asked (its `sell.amount`, with a `residual`). Your `minReceive` is then also a price against that quote's own pay: each unit costs at most `sell.amount ÷ minReceive`, all in. Asking 6 USDT of BTC, a quote of 5.659721 USDT for 0.00012 BTC at 0.5% (`minReceive` 0.0001194 BTC) is sent at about 47,354 USDT per BTC, not 6 ÷ 0.00012 = 50,000. If the book is past that price, a `fok` order fills nothing and an `ioc` order fills only within it. The order still spends up to your `sellAmount` on whole lots within that price.
+  </Accordion>
+  <Accordion title="How your bound becomes the price sent">
+    The venue's price never lets a whole fill pass your bound. Buying an exact `buyAmount`, the price is your `maxPay` over the quantity bought.
 
-<AccordionGroup>
+    One case prices from the amount you asked. Selling for an exact `buyAmount` of the quote asset, the price is that amount over the quantity sold. `maxPay` caps the quantity, so you receive at least what you asked for at most `maxPay`.
+
+    At an order book, an exact `sellAmount` buys whole lots, so the market quote can pay less than you asked (its `sell.amount`, with a `residual`). Your `minReceive` is then also a price against that quote's own pay: each unit costs at most `sell.amount ÷ minReceive`, all in.
+
+    Example: asking 6 USDT of BTC, a quote of 5.659721 USDT for 0.00012 BTC at 0.5% (`minReceive` 0.0001194 BTC) is sent at about 47,354 USDT per BTC, not 6 ÷ 0.00012 = 50,000. If the book is past that price, a `fok` order fills nothing and an `ioc` order fills only within it. The order still spends up to your `sellAmount` on whole lots within that price.
+  </Accordion>
   <Accordion title="slippageBps on the quote and on the order">
     On the quote request, `slippageBps` sets each market quote's `minReceive` or `maxPay`; without it, your workspace's default applies. On the order, it is your bound, measured from the estimate.
   </Accordion>
@@ -131,25 +139,21 @@ Nothing is sent in any of these, and the quote can still be ordered.
     - A connection id or a `venueAccountId` in `venues` answers `400 INVALID_REQUEST`, with `details.field` `venues`. An `acct_…` id that is not one of your venue accounts answers `404 VENUE_ACCOUNT_NOT_FOUND`.
     - Fill-or-kill takes one venue account: more answer `400 FOK_MULTI_VENUE_UNSUPPORTED` (`details.field` `venues`); with `ioc`, more answer `400 INVALID_REQUEST` naming `venues`.
     - When the venue has no price for your size, nothing is sent: `409 VENUE_QUOTE_NOT_PRICED`, with `details.cause` saying why.
+    - A `sellAmount` or `buyAmount` with more decimals than its asset takes is refused before any venue is asked: `400 AMOUNT_PRECISION_EXCEEDED`, with `details.rounded` the amount at the places allowed.
+    - An explicit `minReceive` or `maxPay` with more decimals than its asset takes is rounded in your favour (a minimum up, a maximum down), and the order states the rounded bound. A `maxPay` that rounds to nothing answers `400 PROTECTION_REQUIRED` naming `maxPay`. An order by `marketQuoteId` keeps the precision refusal.
     - At a desk that prices only when asked (its route's `orderTypes.market.kind` is `dealerAskThenExecute`), the order (`fok` or no `timeInForce`) answers `200` with a final order. TetraFi asks the desk for your exact size, then asks again on Execute and sends only within your `minReceive` or `maxPay`. It ends filled, or refused with nothing sent: `409 QUOTE_PRICE_MOVED` when the first answer is already beyond your bound, `409 VENUE_QUOTE_OUTSIDE_BOUNDS` when the second is, or `429 VENUE_FIRM_QUOTE_LIMITED` when the desk's firm-quote cap is spent.
   </Accordion>
 </AccordionGroup>
 
 ## Sweep several venues
 
-`{kind: "market", sell, buy, sellAmount, routing: "smart", timeInForce: "ioc", minReceive}` lets TetraFi split one order across the venues you trade, inside your bound. Send exactly one of `minReceive` (you fix what you sell), `maxPay` (you fix what you buy) or `slippageBps`. Choose venues with `filters.venues` (`{include, exclude}`, venue ids as on [quotes](/search/how-it-works)); `venues` (account ids) is refused with `routing: "smart"`. A sweep uses the network class your deployment trades: testnet on dev and developer stacks, mainnet in production.
+**A sweep splits one order across the venues you trade, inside your bound.** Send `routing: "smart"`, `timeInForce: "ioc"` and one of `minReceive`, `maxPay` or `slippageBps`. A [limit sweep](/trade/limit-orders#sweep-several-venues) follows the same rules.
 
-| You send | Answer |
-| --- | --- |
-| `routing: "smart"`, `timeInForce: "ioc"` | The order sweeps the venues `filters.venues` allows |
-| `routing: "smart"` with `fok`, or no `timeInForce` (a market order's default) | `400 FOK_MULTI_VENUE_UNSUPPORTED`, `details.field` `timeInForce`: fill-or-kill works at one venue. Send `ioc` |
-| No source can fill it now | `422 NO_ELIGIBLE_VENUE`, `details.reason` `noExecutableSource`; `details.excluded` lists each venue left out with its `reason` |
-| Sources can fill, none within your bound | `422 NO_ELIGIBLE_VENUE`, `details.reason` `nothingWithinLimit`: widen the bound or try again |
-| TetraFi's order book could not be read | `503 ORDER_BOOK_UNAVAILABLE`: retry shortly with the same `Idempotency-Key` |
+<AccordionGroup>
+  <Accordion title="Request and example">
+    `{kind: "market", sell, buy, sellAmount, routing: "smart", timeInForce: "ioc", minReceive}`. Choose venues with `filters.venues`, an object: `{"include": [...]}` keeps only those, `{"exclude": [...]}` drops them (a bare list is refused naming this shape). An entry is a venue id as [`GET /api/v1/prices`](/search/prices) names it (`venue.id`, one network class) or its `venue.executionTypeId` or `venue.venueId` (every class). `venues` (account ids) is refused with `routing: "smart"`.
 
-None of these refusals holds or sends anything, and the same `Idempotency-Key` is admitted afresh.
-
-**What a sweep promises.** A venue's minimum size and minimum notional decide whether a part is sent; a part below them is not sent and its share goes to the other venues (never rounded up). Each part is capped by the account's fresh spendable balance, the stage cap, the venue's maximum and what the order still has open. **Limit mode** (`limitPrice`): every part is an IOC at your `limitPrice` rounded to that venue's tick in your favour (buys down, sells up), size rounded down to the lot; fees are shown and are outside the price. **Market mode** (one of `minReceive`, `maxPay`, `slippageBps`): your bound is all-in, for the whole order and prorated to what fills: selling S with `minReceive` R, you receive net of fees at least R × spent ÷ S; buying B with `maxPay` M, you pay including fees at most M × received ÷ B. `slippageBps` is fixed as an absolute bound at admission. A venue whose fee rate is unknown is left out and named. The order is never filled beyond its quantity. An IOC that fills part ends `expired` with its fills; one that fills nothing ends `unfilled`. To check this yourself, read the order: its `filledQuantity`, `filledQuoteAmount` (before fees), `fees` and `fills`, each part's `limitPrice` and `boundBy`, and `excluded`, every venue that took no part and why (its `venue` block, network class included, and with `belowMinimum` the venue's `minimum`; a `GET /prices` preview row names the same rows in its `excluded`). With the SDK, `sweepOf(order)` reads the parts and `excluded`; [limit orders](/trade/limit-orders#sweep-several-venues) shows it.
+    Without filters, a sweep uses the deployment's default network class. Naming venues picks their class, and venues on both classes are refused. A smart order measures `slippageBps` from its own read of the book, so `slippageReference: "quote"` answers `400 INVALID_REQUEST`.
 
 ```json
 {
@@ -164,13 +168,54 @@ None of these refusals holds or sends anything, and the same `Idempotency-Key` i
 }
 ```
 
-Selling 200 USDT with `minReceive` 0.00199 BTC: if the sweep spends 150 USDT, you receive at least 0.00199 × 150 ÷ 200 = 0.0014925 BTC after fees.
+    Selling 200 USDT with `minReceive` 0.00199 BTC: if the sweep spends 150 USDT, you receive at least 0.00199 × 150 ÷ 200 = 0.0014925 BTC after fees.
+  </Accordion>
+  <Accordion title="Sweep refusals">
+
+| You send | Answer |
+| --- | --- |
+| `routing: "smart"`, `timeInForce: "ioc"` | The order sweeps the venues `filters.venues` allows |
+| `routing: "smart"` with `fok`, or no `timeInForce` (a market order's default) | `400 FOK_MULTI_VENUE_UNSUPPORTED`, `details.field` `timeInForce`: fill-or-kill works at one venue. Send `ioc` |
+| No source can fill it now | `422 NO_ELIGIBLE_VENUE`, `details.reason` `noExecutableSource`; `details.excluded` lists each venue left out with its `reason` |
+| Sources can fill, none within your bound | `422 NO_ELIGIBLE_VENUE`, `details.reason` `nothingWithinLimit`: widen the bound or try again |
+| TetraFi's order book could not be read | `503 ORDER_BOOK_UNAVAILABLE`: retry shortly with the same `Idempotency-Key` |
+
+None of these refusals holds or sends anything, and the same `Idempotency-Key` is admitted afresh.
+
+  </Accordion>
+  <Accordion title="What a sweep promises">
+    - **Minimums.** A venue's minimum size and minimum notional decide whether a part is sent. A part below them is not sent, and its share goes to the other venues (never rounded up).
+    - **Caps.** Each part is capped by the account's fresh spendable balance, the stage cap, the venue's maximum and what the order still has open. The order never fills beyond its quantity.
+    - **Limit mode** (`limitPrice`). Every part is an IOC at your `limitPrice`, rounded to that venue's tick in your favour (buys down, sells up), with its size rounded down to the lot. Fees are shown and are outside the price.
+    - **Market mode** (one of `minReceive`, `maxPay`, `slippageBps`). Your bound is all-in, for the whole order and prorated to what fills. Selling S with `minReceive` R, you receive net of fees at least R × spent ÷ S. Buying B with `maxPay` M, you pay including fees at most M × received ÷ B. `slippageBps` is fixed as an absolute bound at admission. A venue whose fee rate is unknown is left out and named.
+    - **How it ends.** An IOC that fills part ends `expired` with its fills; one that fills nothing ends `unfilled`.
+  </Accordion>
+  <Accordion title="Check what a sweep did">
+    Read the order: its `filledQuantity`, `filledQuoteAmount` (before fees), `fees` and `fills`, and each part's `limitPrice` and `boundBy` (what stopped it growing: `size`, `limit`, `depth`, `funds`, `stageCap` or `venueMaximum`). `excluded` lists every venue that took no part and why: its `venue` block, network class included, and with `belowMinimum` the venue's `minimum`. A venue the catalogue cannot name arrives as `unnamedVenue`. A `GET /prices` preview row names the same rows in its `excluded`. A buy fixed by `quoteAmount` records its quantity in whole lots; what they leave is its `residual`.
+
+    With the SDK, a sweep is a `SweepOrderRequest` (a limit or a market order), and `sweepOf(order)` reads its parts and every venue left out:
+
+    <SweepPlace />
+
+    <SweepRead />
+  </Accordion>
+</AccordionGroup>
 
 ## Take the best venue
 
-`{kind: "market", sell, buy, sellAmount | buyAmount, routing: "best", timeInForce: "ioc" | "fok"}` sends the whole order to one venue: the one whose market quote ranks best among those you can execute now. When you send it, TetraFi asks for market quotes for your pair from the venues `filters.venues` allows (`{include, exclude}`, venue ids as on [quotes](/search/how-it-works)). It then places the order on the quote the answer names in `summary.best[].executableNow`, inside your bound (one of `minReceive`, `maxPay` or `slippageBps`, or none for the venue's own market order where it takes one). Only venues whose market orders take your `timeInForce` count: if the best price is at a venue that only takes `fok`, an `ioc` order goes to the next venue. Mainnet and testnet prices are never compared.
+**`routing: "best"` sends the whole order to the venue whose market quote ranks best among those you can execute now.** Send `ioc` or `fok`.
 
-The order records its choice: its read shows `routing: "best"`, the `marketQuoteId` it executed and the venue it went to. Sending it again with the same `Idempotency-Key` returns the same order. Every `routing: "best"` order counts against your order rate limit, including one that is refused.
+<AccordionGroup>
+  <Accordion title="How TetraFi chooses">
+    `{kind: "market", sell, buy, sellAmount | buyAmount, routing: "best", timeInForce: "ioc" | "fok"}`. TetraFi asks for market quotes for your pair from the venues `filters.venues` allows (`{include, exclude}`, venue ids as on [quotes](/search/how-it-works)). It then places the order on the quote the answer names in `summary.best[].executableNow`, inside your bound (one of `minReceive`, `maxPay` or `slippageBps`, or none for the venue's own market order where it takes one).
+
+    - Only venues whose market orders take your `timeInForce` count. If the best price is at a venue that only takes `fok`, an `ioc` order goes to the next venue.
+    - Mainnet and testnet prices are never compared.
+    - The order records its choice: its read shows `routing: "best"`, the `marketQuoteId` it executed and the venue it went to.
+    - Sending it again with the same `Idempotency-Key` returns the same order.
+    - Every `routing: "best"` order counts against your order rate limit, including one that is refused.
+  </Accordion>
+  <Accordion title="Best-venue refusals">
 
 | You send | Answer |
 | --- | --- |
@@ -182,6 +227,9 @@ The order records its choice: its read shows `routing: "best"`, the `marketQuote
 | No venue can execute it now | `422 NO_ELIGIBLE_VENUE`, `details.reason` `noExecutableSource`; `details.excluded` lists each venue with its `reason` (`notExecutableNow` with the quote's first reason in `detail`, for example `noFunds` or `timeInForce`) |
 
 None of these refusals holds or sends anything.
+
+  </Accordion>
+  <Accordion title="Example: an order, its answer and a refusal">
 
 ```json
 {
@@ -210,8 +258,15 @@ The answer is the order, abridged here (an `ioc` spend of 12 USDT on a testnet).
   "filledQuantity": "0.00027",
   "quantityAsset": { "asset": "BTC" },
   "averagePrice": {"amount": "44046.84", "base": "BTC", "quote": "USDT"},
-  "done": {"spent": {"asset": "USDT", "amount": "11.8926468"}, "received": {"asset": "BTC", "amount": "0.00027"}},
-  "venues": [{"id": "binance-orderbook-testnet", "venueId": "binance", "name": "Binance Exchange (testnet)", "modality": "orderBook", "networkClass": "testnet"}]
+  "done": {
+    "spent": {"asset": "USDT", "amount": "11.8926468"},
+    "received": {"asset": "BTC", "amount": "0.00027"}
+  },
+  "venues": [{
+    "id": "binance-orderbook-testnet", "venueId": "binance",
+    "name": "Binance Exchange (testnet)",
+    "modality": "orderBook", "networkClass": "testnet"
+  }]
 }
 ```
 
@@ -220,14 +275,25 @@ When no venue can execute the order now, nothing is sent and `details.excluded` 
 ```json
 {
   "error": "NO_ELIGIBLE_VENUE",
-  "message": "No venue can execute this order now; details.excluded names each venue's reason. Fix one (fund it, connect it) or change the amount or filters.venues. Nothing was sent.",
+  "message": "No venue can execute this order now; details.excluded …",
   "details": {
     "reason": "noExecutableSource",
     "placementEffect": "noOrder",
-    "excluded": [{"venue": {"id": "binance-orderbook-testnet", "executionTypeId": "binance-orderbook", "venueId": "binance", "name": "Binance Exchange (testnet)", "modality": "orderBook", "networkClass": "testnet"}, "reason": "belowVenueMinimum"}]
+    "excluded": [{
+      "venue": {
+        "id": "binance-orderbook-testnet",
+        "executionTypeId": "binance-orderbook", "venueId": "binance",
+        "name": "Binance Exchange (testnet)",
+        "modality": "orderBook", "networkClass": "testnet"
+      },
+      "reason": "belowVenueMinimum"
+    }]
   }
 }
 ```
+
+  </Accordion>
+</AccordionGroup>
 
 ## Refusals
 
@@ -238,7 +304,8 @@ Nothing was sent in any of these.
 | Status and code | Why, and what to do |
 | --- | --- |
 | `400 PROTECTION_REQUIRED` | No bound where the route takes no unprotected order, two bounds, or the wrong side's bound. `details.field` names what to send. |
-| `400 INVALID_REQUEST` naming `slippageReference` | Sent without `slippageBps`, an unknown value, or `quote` on an order with no `marketQuoteId`. |
+| `400 INVALID_REQUEST` naming `slippageReference` | Sent without `slippageBps`, an unknown value, or `quote` on a `routing: "smart"` sweep, which measures from its own read of the book. |
+| `400 INVALID_REQUEST` naming a field | `expireAt` or `placedAs` sent on a market order: they are not market order fields. |
 | `400 PROTECTION_NOT_ACCEPTED` naming `slippageReference` | `mid` where the venue's execution path does not measure from the mid. Leave it out, or send `minReceive` or `maxPay`. |
 | `409 REFERENCE_PRICE_UNAVAILABLE` | The mid could not be read just now. Send again shortly. |
 | `409 REFERENCE_PRICE_UNSUPPORTED` | The pair has no mid. Measure from the quote instead. |
