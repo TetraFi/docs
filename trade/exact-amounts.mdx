@@ -9,7 +9,7 @@ keywords: ["exact amount", "sellAmount", "buyAmount", "spend exact", "receive ex
 | You want | Send | Slippage lands on | Protection |
 | --- | --- | --- | --- |
 | Spend exactly an amount | `sellAmount` | What you receive | `minReceive` or `slippageBps` |
-| Receive exactly an amount (a payout) | `buyAmount` | What you pay, fees on top | `maxPay` or `slippageBps`: required |
+| Receive exactly an amount (a payout) | `buyAmount` | What you pay, fees on top. On an order book you may receive up to one lot more. | `maxPay` or `slippageBps`: required |
 | A limit order by base quantity | `kind: "limit"`, `quantity` | Nothing: your `limitPrice` holds | — |
 | A limit order by quote amount | `kind: "limit"`, `quoteAmount` | A buy spends at most it; a sell receives at least it | — |
 
@@ -25,7 +25,7 @@ Each quote says how an order on it lands on your amount. Request with `filters.e
 
 ## After: `residual`
 
-`residual` is absent when the order landed exactly. Otherwise `direction` is `short` or `over`, `amount` is the difference, and `reason`, when proven:
+`residual` is absent when the order landed exactly. Otherwise `direction` is `short` or `over` and `amount` is the difference. `reason` says why, only when TetraFi can prove it:
 
 | `reason` | Why |
 | --- | --- |
@@ -34,6 +34,8 @@ Each quote says how an order on it lands on your amount. Request with `filters.e
 | `notFilled` | The venue filled less than asked |
 | `bandClamped` | The venue's price band cut levels the order needed ([Slippage](/trade/slippage)) |
 | `venuePrecision` | The venue takes a quote amount only to its precision (`lot` is that step) |
+
+When TetraFi tried to order what was left and the venue refused, `residual.refusalCode` names that refusal.
 
 <AccordionGroup>
   <Accordion title="Venue minimums">
@@ -46,21 +48,28 @@ Each quote says how an order on it lands on your amount. Request with `filters.e
     Fix what the recipient gets; your slippage is on what you pay.
 
 ```bash cURL
-curl -X POST "$TETRAFI_BASE_URL/api/v1/orders" -H "X-API-Key: $TETRAFI_API_KEY" \
+curl -X POST "$TETRAFI_BASE_URL/api/v1/orders" \
+  -H "X-API-Key: $TETRAFI_API_KEY" \
   -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
-  -d '{"kind":"market","marketQuoteId":"mq_…","maxPay":{"asset":"USDT","amount":"1003.5"}}'
+  -d '{"kind":"market","marketQuoteId":"mq_…",
+       "maxPay":{"asset":"USDT","amount":"1003.5"}}'
 ```
 
 ```typescript TypeScript SDK
-const set = await client.quote({ sell: { asset: 'USDT' }, buy: { asset: 'USDC' }, buyAmount: '1000' });
+const set = await client.quote({
+  sell: { asset: 'USDT' }, buy: { asset: 'USDC' }, buyAmount: '1000',
+});
 const exact = set.marketQuotes.find((q) => q.exactness?.kind === 'exact');
-const placed = await client.order({ kind: 'market', marketQuoteId: exact!.marketQuoteId, slippageBps: 30 });
+const placed = await client.order({
+  kind: 'market', marketQuoteId: exact!.marketQuoteId, slippageBps: 30,
+});
 ```
 
     The order read, shortened:
 
 ```json Response
-{ "asked": { "side": "receive", "amount": { "amount": "1000", "asset": "USDC" } },
+{ "asked": { "side": "receive",
+             "amount": { "amount": "1000", "asset": "USDC" } },
   "done": { "spent": { "amount": "1001.87", "asset": "USDT" },
             "received": { "amount": "1000", "asset": "USDC" } } }
 ```
