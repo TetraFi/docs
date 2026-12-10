@@ -187,9 +187,10 @@ if [[ -z $pair ]]; then
     unreachable: (.unreachable // []), hint}' <<<"$pairs" >&2
   exit 1
 fi
-# One route per venue and network, so a venue on several networks has several routes.
+# One route per venue and network: a venue on several networks has several.
 # A route of several legs has no venue; its legs name theirs.
-jq -c '{pair: .id, routes: (.routes | length), venues: ([.routes[] | .venue.id // "composite"] | unique)}' <<<"$pair" >&2
+jq -c '{pair: .id, routes: (.routes | length),
+  venues: ([.routes[] | .venue.id // "composite"] | unique)}' <<<"$pair" >&2
 # endregion
 
 # region quickstart-quote
