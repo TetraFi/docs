@@ -1,13 +1,13 @@
 ---
 title: "Handle errors and refusals"
-description: "Read the one error body every refusal uses and decide whether to fix, retry or recover."
-keywords: ["error codes", "4xx", "5xx", "Retry-After", "refusal", "error handling", "requestId", "retryable"]
+description: "Every TetraFi API refusal uses one JSON error body. Read its code and decide whether to fix the request, retry it or recover the order."
+keywords: ["error codes", "error body", "error handling", "refusal", "4xx", "5xx", "Retry-After", "retryable", "requestId", "placementEffect", "idempotency", "rate limit", "INSUFFICIENT_PERMISSION", "next"]
 ---
 
 import ErrorsParse from '/snippets/samples/errors-parse.mdx';
 import ErrorsWrongWorkspace from '/snippets/samples/errors-wrong-workspace.mdx';
 
-Each refusal says why, and whether to fix, retry or recover.
+Every refusal tells you why it happened. It also says whether to fix the request, retry it or recover an order that may exist.
 
 <View title="In the app" icon="browser">
 
@@ -17,23 +17,37 @@ The app shows each refusal in plain words, with what to do next. Common ones: [I
 
 <View title="With the API" icon="code">
 
-Every refusal, `413` and `415` included, is one JSON shape.
+Every refusal, `413` and `415` included, has the same JSON shape.
 
 ## Decide what to do
 
 | Answer | What to do |
 | --- | --- |
-| An order times out | It may be placed: [recover it by its quote](/trade/orders#retries-and-recovery); never resend with a new key. |
-| An order refusal | Read `details.placementEffect`, not the status (a `4xx` can follow a send). `noOrder`: nothing placed by this request; with `details.idempotencyKeyUse: notRead` it was refused before its key was read, so an earlier attempt under that key may have placed: recover it first. `uncertain`, absent or unknown: an order may exist; recover it by its quote, never resend with a new Idempotency-Key. |
-| `409` | Change the state first; retry only where the code says (`ORDER_IN_PROGRESS`). |
+| An order times out | It may be placed. [Recover it by its quote](/trade/orders#retries-and-recovery); never resend with a new key. |
+| An order refusal | Read `details.placementEffect`, not the status ([below](#did-the-order-place)). |
+| `409` | Change the state first. Retry only where the code says so (`ORDER_IN_PROGRESS`). |
 | `429` | Wait `Retry-After` unless the code says otherwise ([limits](/reference/rate-limits)). |
 | `503` | Retry after `Retry-After` (else 1–2 s, with backoff), signing again. |
-| `408`, `500`, `502`, `504`, timeout | Outcome unknown: read a write back first; retry with backoff when `retryable` is `true`. |
-| Any other `4xx` | Do not retry: fix the request, or act on [`next`](#what-next-tells-you). |
+| `408`, `500`, `502`, `504`, timeout | Outcome unknown. Read a write back first; retry with backoff when `retryable` is `true`. |
+| Any other `4xx` | Do not retry. Fix the request, or act on [`next`](#what-next-tells-you). |
+
+## Did the order place?
+
+A `4xx` can follow a send, so an order refusal states its effect in `details.placementEffect`.
+
+<Accordion title="Each placementEffect value">
+
+| `placementEffect` | What to do |
+| --- | --- |
+| `noOrder` | This request placed nothing. With `details.idempotencyKeyUse` `notRead`, it was refused before its key was read: an earlier attempt under that key may have placed, so recover it first. |
+| `placed` | An order exists: `details.orderId` names it. Read it; never place it again. |
+| `uncertain`, absent or unknown | An order may exist. Recover it by its quote; never resend with a new `Idempotency-Key`. |
+
+</Accordion>
 
 ## Read a refusal
 
-Every refusal carries `error`, `message`, `retryable`, `requestId`, `timestamp`, `docUrl` and, when there is one, `next`. **Match on `error`**; look it up in the [error-code reference](/reference/error-codes).
+**Match on `error`**, the stable code, and look it up in the [error-code reference](/reference/error-codes). Never match on `message`.
 
 <AccordionGroup>
   <Accordion title="Every field">
@@ -127,16 +141,14 @@ use values from GET /api/v1/assets: {"value":"NOT_AN_ASSET","remedy":"Use an ass
 
 | `next.kind` | What to do |
 | --- | --- |
-| `requote` | [Requote it](/search/firmness-and-lifetime#requote-a-quote) (below). `next.needs` lists what the new quote needs, such as a wallet. |
+| `requote` | [Requote it](/search/firmness-and-lifetime#requote-a-quote): [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) `{"kind":"requote","requote":"<quote id>"}`. `next.needs` lists what it needs, such as a wallet. |
 | `fund` | Fund the paying account, then get a new price. |
 | `order` | Order the quote as it is. |
 | `preflight` | Advanced, not open yet: order a Basic quote. |
 
-To requote, send [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with `{"kind":"requote","requote":"<quote id>"}`.
-
 ## Codes you do not know
 
-Codes can be added at any time. Handle an unknown one by its status class ([compatibility](/compatibility#what-your-client-should-do)), show `message`, log `requestId`.
+New codes can appear at any time. Handle one by its status class ([compatibility](/compatibility#what-your-client-should-do)), show `message` and log `requestId`.
 
 ## Refusals on any request
 
@@ -166,7 +178,7 @@ Codes can be added at any time. Handle an unknown one by its status class ([comp
 | 409 `IDEMPOTENCY_OUTCOME_UNKNOWN` | The first request with this `Idempotency-Key` may or may not have taken effect, and retrying the key can never tell. No `Retry-After`. Stop sending this key. Read the resource back (`details.readTarget` names the read), and use a new key only once that read shows nothing happened. |
 
   </Accordion>
-  <Accordion title="Example">
+  <Accordion title="Example: the wrong workspace">
 
 <ErrorsWrongWorkspace />
 
@@ -175,7 +187,7 @@ Codes can be added at any time. Handle an unknown one by its status class ([comp
 
 ### A permission nobody can request
 
-The member's view of settlements was blocked by an administrator, so there is nothing to request: ask a workspace owner to review the block.
+An administrator blocked this member's view of settlements, so there is nothing to request. Ask a workspace owner to review the block.
 
 ```json
 {
@@ -200,9 +212,15 @@ The member's view of settlements was blocked by an administrator, so there is no
 
 ## Refusals by task
 
-Each guide lists its refusals: [quotes](/search/how-it-works#refusals), [prices](/search/prices#refusals), [requotes](/search/firmness-and-lifetime#refusals), [orders](/trade/orders#refusals), [market orders](/trade/market-orders#refusals), [subscriptions](/trade/quote-subscriptions#refusals), [sources](/trade/wallets-and-accounts#when-a-source-is-refused), [balances and fees](/trade/balances#refusals), [settlement](/trade/settlement-and-credit#refusals), [webhooks](/trade/webhooks#refusals).
+Each guide lists the refusals of its own calls.
+
+<Accordion title="Where each guide lists its refusals">
+
+[Quotes](/search/how-it-works#refusals), [prices](/search/prices#refusals), [requotes](/search/firmness-and-lifetime#refusals), [orders](/trade/orders#refusals), [market orders](/trade/market-orders#refusals), [limit orders](/trade/limit-orders#refusals), [subscriptions](/trade/quote-subscriptions#refusals), [sources](/trade/wallets-and-accounts#when-a-source-is-refused), [balances and fees](/trade/balances#refusals), [settlement](/trade/settlement-and-credit#refusals) and [webhooks](/trade/webhooks#refusals).
 
 A venue missing from a quote answer is not a refusal: [its `sources` line](/search/how-it-works#sources-why-a-venue-did-or-did-not-quote) says why.
+
+</Accordion>
 
 <Accordion title="Execution refusals">
 
