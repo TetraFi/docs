@@ -1,14 +1,14 @@
 ---
 title: "Order status"
-description: "Follow an order to the end: one read for every order, what each status means, when it is final, what it did and when it settles, and how to catch up after a gap."
-keywords: ["polling", "terminal", "statusUrl", "order lifecycle", "outcomeUnknown", "fills", "websocket", "resync", "owner=me"]
+description: "Follow an order until it is final: what each status means, what the order filled and paid, when it settles, how to list orders and how to catch up after a gap."
+keywords: ["order status", "polling", "terminal", "statusUrl", "order lifecycle", "outcomeUnknown", "partiallyFilled", "fills", "fees", "settlesBy", "list orders", "clientOrderId", "quoteRequestId", "websocket", "resync", "catch up", "owner=me"]
 ---
 
 import OrderStatus from '/snippets/samples/order-status.mdx';
 import OrdersList from '/snippets/samples/orders-list.mdx';
 import OrderExecution from '/snippets/samples/order-execution.mdx';
 
-Follow an order until it is final. **An unknown outcome is not a failure:** never order again.
+Follow an order until it is final, and read what it did. **An unknown outcome is not a failure:** never order again.
 
 <View title="In the app" icon="browser">
 
@@ -44,18 +44,11 @@ Venues that settle on a schedule: [Settlement and credit](/trade/settlement-and-
 
 <View title="With the API" icon="code">
 
-**Read the order at its `statusUrl` until `terminal` is `true`**, after `next.retryAfter` or an [`order.updated` webhook](/trade/webhooks), or follow every change live on the [order WebSocket](#follow-orders-live).
+**Read the order at its `statusUrl` until `terminal` is `true`**, after `next.retryAfter` or a [webhook](/trade/webhooks), or follow it [live](#follow-orders-live).
 
-## At a glance
+## Read an order
 
-Both need Read orders and return the same envelope.
-
-| Endpoint | Result |
-| --- | --- |
-| [`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order) | One order. |
-| [`GET /api/v1/orders`](/api-reference/orders/list-orders) | Your workspace's orders, newest first. |
-
-An unknown or another workspace's order answers `404 ORDER_NOT_FOUND`. Lost it? [Recover it by its quote](/trade/orders#recover-an-order-by-its-quote).
+[`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order) reads one order; [`GET /api/v1/orders`](/api-reference/orders/list-orders) lists them. Both need Read orders. Lost an order? [Recover it by its quote](/trade/orders#recover-an-order-by-its-quote).
 
 <OrderStatus />
 
@@ -65,9 +58,11 @@ An unknown or another workspace's order answers `404 ORDER_NOT_FOUND`. Lost it? 
 
 ## The envelope
 
-**Stop on `terminal`, never on a `status`.** `terminal` means execution and settlement are both done: a filled order still settling reads `filled` with `terminal` `false`. `next` says what to do meanwhile. To list what you can still cancel or adjust, filter by `status` (`working`, `partiallyFilled`, `pending`).
+**Stop on `terminal`, never on a `status`.** `terminal` means execution and settlement are both done: a filled order still settling reads `filled` with `terminal` `false`.
 
 <Accordion title="Envelope fields">
+
+An unknown order and another workspace's order both answer `404 ORDER_NOT_FOUND`. To list what you can still cancel or adjust, filter by `status` (`working`, `partiallyFilled`, `pending`).
 
 <ResponseField name="orderId" type="string">The order's id.</ResponseField>
 <ResponseField name="kind" type="string">`quote` (a firm quote), `market` or `limit`. An open set: for an unknown kind, keep following `status` and `terminal`, and never resubmit it ([Designed to grow](/reference/conventions#designed-to-grow)).</ResponseField>
@@ -81,7 +76,7 @@ An unknown or another workspace's order answers `404 ORDER_NOT_FOUND`. Lost it? 
 <ResponseField name="endReason" type="string">Why a final order ended, with `endedAt`: for example `ORDER_FILLED`, `USER_CANCELLED`, `VENUE_CANCELLED`, `NOT_FILLED_IMMEDIATELY` (an `ioc` or `fok` order found nothing), `IOC_REMAINDER_EXPIRED`, `EXPIRE_AT_REACHED`, or a refused order's `refusalCode`. Absent while the order works, and on an order whose end is not recorded in this form. An open set: treat an unknown code as an end to read.</ResponseField>
 <ResponseField name="next" type="object">Present only while there is something to do meanwhile (below).</ResponseField>
 <ResponseField name="statusUrl" type="string">Where to read the order again.</ResponseField>
-<ResponseField name="timeInForce, quantity" type="string">`fok`, `ioc`, `gtc` (a limit order resting until filled or cancelled) or `gtd` (a market order tried again within its limit), an open set; and the amount ordered, in `quantityAsset` (the side your request fixed).</ResponseField>
+<ResponseField name="timeInForce, quantity" type="string">`fok`, `ioc` or `gtc` (a limit order resting until filled or cancelled), an open set; `gtd` reads only on an older market order that was tried again within its limit, since a market order no longer takes it; and the amount ordered, in `quantityAsset` (the side your request fixed).</ResponseField>
 <ResponseField name="quantityAsset" type="object">The asset `quantity`, `filledQuantity` and `remainingQuantity` are counted in, the same object `sell` and `buy` use: `asset`, and `network` and `variant` when the side is pinned. Null only when the order's asset could not be read.</ResponseField>
 <ResponseField name="sell, buy" type="object">On a market order: each side as it asks the venue, `{asset, network, variant}`. Quote and limit orders name `base`, `quote` and `side` instead.</ResponseField>
 <ResponseField name="attempts" type="object[]">On a market order at a desk: each ask the order made, newest last. A market order makes up to 3 asks, one after another with no pause, and asks again only after an answer that proves nothing traded (the firm price expired before it could be sent, the desk answered that the quote expired or is unknown, or the price was beyond your bound); a last-look decline is not asked again. Each item: `attemptId`, `askedAt`, `venue`, `accountId`, `outcome` and, where there is one, the firm quote's `quoteId`, `price`, `receive` or `pay` and `expiresAt`, the `code` that ended it, and the `childId` it sent. Read it as a list of one or more.</ResponseField>
@@ -112,13 +107,11 @@ flowchart LR
   W --> O[outcomeUnknown] -->|reconciled| T[its real outcome]
 ```
 
-Statuses can be skipped; `terminal` decides. Treat an unknown value as other ([Conventions](/reference/conventions#values)).
+Statuses can be skipped, and new ones can appear ([Conventions](/reference/conventions#values)): `terminal` decides.
 
 | Not final | Final |
 | --- | --- |
 | `pending`, `working`, `partiallyFilled`, `reviewRequired`, `outcomeUnknown`, credit `filled` (`awaitingWindow`) | `filled`, `unfilled`, `cancelled`, `refused`, `expired`, `failed`, `refunded` |
-
-A final `cancelled` or `expired` keeps its fills.
 
 <Accordion title="Every other transition">
 
@@ -133,7 +126,7 @@ A final `cancelled` or `expired` keeps its fills.
 </Accordion>
 
 <Warning>
-`outcomeUnknown` is not a failure: never order again, keep reading. Within limits it is final: check your venue account before you trade again.
+`outcomeUnknown` is not a failure: keep reading and never order again. If an order ends that way, check your venue account before you trade again.
 </Warning>
 
 <AccordionGroup>
@@ -152,7 +145,7 @@ A final `cancelled` or `expired` keeps its fills.
 | `failed` | Final. Failed; nothing more will happen. A `failed` order does not by itself prove nothing traded. Read the fills, the settlement detail and its failure reason (below). |
 | `refunded` | Final. Your funds were returned. Read its failure reason (below). |
 | `partiallyFilled` | Not final. Part of `quantity` filled and the rest still works: read `filledQuantity` and `remainingQuantity`. When the rest ends unfilled, the order reads `cancelled` or `expired` and keeps its fills. |
-| `expired` | Final. A resting order, or a `gtd` market order, reached its end time; what filled before stays filled. |
+| `expired` | Final. A resting order reached its end time, or an `ioc` order ended with part unfilled; what filled before stays filled. |
 
 An `unfilled` order that was never sent names the cause in `operation.dispatch.notSentCause`; for a `refused` one, `operation.complianceRefusal` says why.
 
@@ -174,7 +167,7 @@ Without `next`, read the order again when a webhook says it changed, and on your
 
 ## What the order did
 
-A `mode: "basic"` order records what it did, not what the quote said: its `fills`, `fees` and the amounts that landed.
+A Basic order records what it did, not what the quote said: its `fills`, `fees` and the amounts that landed.
 
 <AccordionGroup>
   <Accordion title="Execution fields">
@@ -204,9 +197,10 @@ A fee's `kind` is `trading`, `relayer`, `forwarding`, `transfer`, `network` (gas
 
 ## When it settles
 
-A quote's `expiresAt`, `orderableUntil` and `settles` are estimates, never proof of settlement. The order's `settlesBy` is the recorded deadline.
+The order's `settlesBy` is its recorded deadline.
 
 <Accordion title="How to read settlesBy">
+  - A quote's `expiresAt`, `orderableUntil` and `settles` are estimates, never proof of settlement.
   - For an on-chain Basic swap, it is the last wallet step's send-by time.
   - It is `null` when no deadline is recorded, as for an exchange account trade or a same-chain DEX swap whose call carries none.
   - A `null` is not immediate settlement, and a passed `settlesBy` is not proof of failure: keep reading until `terminal` is `true`.
@@ -216,7 +210,7 @@ A quote's `expiresAt`, `orderableUntil` and `settles` are estimates, never proof
 
 ## Cancel requests
 
-Each cancel of an order worked at the venue is recorded as an event.
+Each cancel you ask for is recorded as an event.
 
 <Accordion title="Read cancel requests">
   `GET /api/v1/workspaces/{workspaceId}/events?source=activity&subjectType=order&subjectId={orderId}` lists `order_cancel_requested` with `occurredAt` and who asked. Until the venue confirms, the order reads `pendingAction: "cancel"`; once it does, `status` is `cancelled` and `endedAt` says when.
@@ -232,7 +226,7 @@ Each cancel of an order worked at the venue is recorded as an event.
 <ParamField query="status" type="string">A status from the list above. A comma list matches any of them (`status=working,filled`).</ParamField>
 <ParamField query="kind" type="string">`quote`, `market` or `limit`, or a comma list of them (`kind=limit,market`). `limit` alone also takes `base` and `quote`.</ParamField>
 <ParamField query="routing" type="string">`venues`, `smart` or `best`, or a comma list: how the order chose its venue accounts, as its `routing` says. `routing=smart` lists your sweeps apart from orders placed at one named account. Only orders worked at a venue's book carry a routing, so this leaves out quote orders.</ParamField>
-<ParamField query="accountId" type="string">An `acct_…` id: the orders of every kind placed through that venue account (a quote or market order at the account it ran at, a limit order or a sweep at any account it ran at, a `gtd` market order at the accounts it may try), and with `origin=external` the orders placed there outside TetraFi. A comma list matches any of them. Advanced orders run at no venue account, so this leaves them out; with `mode=advanced` alone, or a value that is not an `acct_…` id, it answers `400 INVALID_REQUEST`. Another workspace's id returns an empty `items`.</ParamField>
+<ParamField query="accountId" type="string">An `acct_…` id: the orders of every kind placed through that venue account (a quote or market order at the account it ran at, a limit order or a sweep at any account it ran at), and with `origin=external` the orders placed there outside TetraFi. A comma list matches any of them. Advanced orders run at no venue account, so this leaves them out; with `mode=advanced` alone, or a value that is not an `acct_…` id, it answers `400 INVALID_REQUEST`. Another workspace's id returns an empty `items`.</ParamField>
 <ParamField query="mode" type="string">`basic` or `advanced`, or both as a comma list.</ParamField>
 <ParamField query="owner" type="string">`me`: only orders placed by the person behind your credential. For an API key that is the key's owner, so the list includes their orders from other keys and app sessions. To tell one bot's orders apart, read `placedBy.keyId`, or give its orders their own `clientOrderId` prefix.</ParamField>
 <ParamField query="clientOrderId" type="string">The exact reference you placed an order with. A reference belongs to one order for good, so this returns at most one order.</ParamField>
@@ -248,6 +242,8 @@ Each cancel of an order worked at the venue is recorded as an event.
 
 </Accordion>
   <Accordion title="Example: list the last 30 days">
+    The [full script](https://github.com/TetraFi/docs/blob/main/samples/http/orders-list.sh) lists, pages and reads your orders.
+
     <OrdersList />
 
     ```json Example output (shortened)
@@ -270,11 +266,9 @@ Each cancel of an order worked at the venue is recorded as an event.
   </Accordion>
 </AccordionGroup>
 
-<Card title="Run the full script" icon="terminal" href="https://github.com/TetraFi/docs/blob/main/samples/http/orders-list.sh">
-  Lists, pages and reads your orders.
-</Card>
-
 ## Catch up after a gap
+
+After a gap, list what changed since your checkpoint.
 
 <AccordionGroup>
   <Accordion title="One read">
@@ -292,7 +286,7 @@ Each cancel of an order worked at the venue is recorded as an event.
 
 ## Follow orders live
 
-`GET /api/v1/ws` opens the order WebSocket. Send your API key as `X-API-Key` on the upgrade (signed like any request when your key requires signing), then subscribe:
+`GET /api/v1/ws` opens the order WebSocket. Send `X-API-Key` on the upgrade, signed when your key signs, then subscribe:
 
 ```json
 {"type": "subscribe", "topic": "orders:*"}
@@ -300,7 +294,11 @@ Each cancel of an order worked at the venue is recorded as an event.
 {"type": "event", "topic": "orders:<orderId>", "stream": "os_8d1f…", "seq": 1, "data": {"orderId": "…", "status": "partiallyFilled", "version": 4, "…": "…"}}
 ```
 
-Each `event` carries the whole order, exactly as `GET /api/v1/orders/{orderId}` returns it, and a `seq` that rises by 1 per frame on its `stream`. Keep the last `{stream, seq}` you applied.
+Each `event` carries the whole order, exactly as `GET /api/v1/orders/{orderId}` returns it. The SDK's `streamOrders()` handles resuming and resyncing for you.
+
+<Accordion title="Resume, resync and close codes">
+
+Each `event` has a `seq` that rises by 1 per frame on its `stream`. Keep the last `{stream, seq}` you applied.
 
 - **After a drop**, subscribe again with `"resumeFrom": {"stream": "os_8d1f…", "seq": 41}`. Within 5 minutes every change you missed follows in order, once.
 - **`resync`** means re-read: run the [catch-up read](#catch-up-after-a-gap) and keep the new `stream`. It comes when a resume cannot be proven (`reason: "resumeUnavailable"`) or live frames were lost (`"missed"`). Treat a `seq` gap you see, or an unknown `reason`, the same way.
@@ -308,7 +306,9 @@ Each `event` carries the whole order, exactly as `GET /api/v1/orders/{orderId}` 
 - **Close 4009** means a newer connection resumed your stream: do not reconnect that socket. Close 1001 (server restart): reconnect and resume. Close 1008: the key no longer reads orders.
 - Skip a frame `type` or field you do not know.
 
-The SDK's `streamOrders()` does all of this for you. The frames are the `WsClientMessage` and `WsServerMessage` schemas of the API reference (Orders, "Stream order changes over a WebSocket").
+The frames are the `WsClientMessage` and `WsServerMessage` schemas of the API reference (Orders, "Stream order changes over a WebSocket").
+
+</Accordion>
 
 </View>
 
