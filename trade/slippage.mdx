@@ -1,7 +1,7 @@
 ---
 title: "Slippage and protection"
 description: "What a market order does with no slippage, with your slippage and under your workspace maximum; which price slippage is measured against; venue protections, the price band, fill-or-kill and immediate-or-cancel."
-keywords: ["slippage", "slippageBps", "minReceive", "maxPay", "protection", "workspace maximum", "protectiveLimit", "sentAs", "arrival price", "previously quoted", "reference", "against", "realisedBps", "price band", "spreadWiderThanBand", "bandClamped", "fok", "ioc"]
+keywords: ["slippage", "slippageBps", "minReceive", "maxPay", "protection", "workspace maximum", "protectiveLimit", "sentAs", "arrival price", "previously quoted", "reference", "against", "realisedBps", "price band", "spreadWiderThanBand", "bandClamped", "fok", "ioc", "slippageReference", "mid price"]
 ---
 
 **A market order fills at the venue's price when it arrives.** Slippage protection caps how far that price may be from the one you saw. Without it, the order takes whatever the book gives.
@@ -21,7 +21,7 @@ Send at most one protection. `slippageBps` is 1 to 9999; `0` answers `400 INVALI
 | Observed at most 5 seconds before TetraFi admits the order | That price | `quoted` |
 | Older, or the order names none | The venue's price on arrival | `arrival` |
 
-The order read records both: `reference` (what it was priced against) and `slippage`.
+The order read records both: `reference` (what it was priced against) and `slippage`. To measure `slippageBps` from the pair's mid price instead, send `slippageReference: "mid"` where the route's `orderTypes.market.slippageFromMid` is `true` (`GET /api/v1/pairs`); elsewhere it answers `400 PROTECTION_NOT_ACCEPTED` ([Your bound](/trade/market-orders#your-bound)).
 
 <AccordionGroup>
   <Accordion title="How each venue protects a market order">
@@ -51,31 +51,43 @@ With no protection, only the venue's own guards apply.
     Subscribe ([Subscribe to quotes](/trade/quote-subscriptions)), then order the latest pushed `marketQuoteId` with your slippage:
 
 ```bash cURL
-curl -X POST "$TETRAFI_BASE_URL/api/v1/orders" -H "X-API-Key: $TETRAFI_API_KEY" \
+curl -X POST "$TETRAFI_BASE_URL/api/v1/orders" \
+  -H "X-API-Key: $TETRAFI_API_KEY" \
   -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
   -d '{"kind":"market","marketQuoteId":"mq_…","slippageBps":30}'
 ```
 
 ```typescript TypeScript SDK
 let latest: string | undefined;
-for await (const frame of client.subscribeQuotes({ kind: 'pair', sell: { asset: 'USDT' }, buy: { asset: 'USDC' },
-  sellAmount: '5.1', subscribe: 'PT60S' }, { signal })) {
+const request = {
+  kind: 'pair', sell: { asset: 'USDT' }, buy: { asset: 'USDC' },
+  sellAmount: '5.1', subscribe: 'PT60S',
+} as const;
+for await (const frame of client.subscribeQuotes(request, { signal })) {
   if (frame.type !== 'event') continue;
   const data = frame.data as { marketQuoteId?: string };
-  if (frame.event === 'marketQuote' || frame.event === 'pushedMarketQuote') latest = data.marketQuoteId;
+  const pushed = ['marketQuote', 'pushedMarketQuote'].includes(frame.event);
+  if (pushed) latest = data.marketQuoteId;
   if (latest && readyToOrder()) break;
 }
-const placed = await client.order({ kind: 'market', marketQuoteId: latest!, slippageBps: 30 });
+const placed = await client.order({
+  kind: 'market', marketQuoteId: latest!, slippageBps: 30,
+});
 ```
 
     The order read, shortened:
 
 ```json Response
 { "kind": "market", "status": "filled", "timeInForce": "fok",
-  "reference": { "kind": "marketQuote", "id": "mq_…", "price": { "amount": "0.99886", "base": "USDT", "quote": "USDC" },
+  "reference": { "kind": "marketQuote", "id": "mq_…",
+                 "price": { "amount": "0.99886",
+                            "base": "USDT", "quote": "USDC" },
                  "observedAt": "2026-12-04T12:00:03.101Z" },
-  "slippage": { "requestedBps": 30, "appliedBps": 30, "appliedFrom": "order", "realisedBps": 1, "against": "quoted" },
-  "children": [{ "sentAs": "protectiveLimit", "timeInForce": "fok", "status": "filled" }] }
+  "slippage": { "requestedBps": 30, "appliedBps": 30,
+                "appliedFrom": "order", "realisedBps": 1,
+                "against": "quoted" },
+  "children": [{ "sentAs": "protectiveLimit", "timeInForce": "fok",
+                 "status": "filled" }] }
 ```
 
     `realisedBps` is signed: negative is better than the reference. It is absent when the order is measured against `arrival`.
