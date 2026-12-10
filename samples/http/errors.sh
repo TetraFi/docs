@@ -73,46 +73,58 @@ sell=${TETRAFI_SELL:-USDC}
 buy=${TETRAFI_BUY:-USDT}
 
 # region errors-parse
-# Every refusal is one JSON body: {error, message, requestId, timestamp, docUrl, next?, details?}.
-# Match on `error`, never on `message`. Keep `requestId` for support; docUrl links the code's entry.
-if refusal=$(tetrafi POST /api/v1/quotes \
-  '{"kind":"pair","sell":{"asset":"NOT_AN_ASSET"},"buy":{"asset":"USDT"},"sellAmount":"10"}' 2>/dev/null); then
+# Every refusal is one JSON body:
+# {error, message, requestId, timestamp, docUrl, next?, details?}.
+# Match on `error`, never on `message`. Keep `requestId` for support;
+# docUrl links the code's entry.
+unknown='{"kind":"pair","sell":{"asset":"NOT_AN_ASSET"},
+  "buy":{"asset":"USDT"},"sellAmount":"10"}'
+if refusal=$(tetrafi POST /api/v1/quotes "$unknown" 2>/dev/null); then
   echo '{"error":"EXPECTED_A_REFUSAL"}' >&2
   exit 1
 fi
 jq -c '{error, requestId, docUrl, next, details}' <<<"$refusal" >&2
 case $(jq -r '.error' <<<"$refusal") in
   ASSET_UNKNOWN | NETWORK_UNKNOWN | VENUE_UNKNOWN)
-    echo "use values from GET /api/v1/assets: $(jq -c '.details' <<<"$refusal")" >&2 ;;
+    echo "use values from GET /api/v1/assets:" \
+      "$(jq -c '.details' <<<"$refusal")" >&2 ;;
   *)
-    echo "refused: $(jq -r '.message' <<<"$refusal") (requestId $(jq -r '.requestId' <<<"$refusal"))" >&2 ;;
+    echo "refused: $(jq -r '.message' <<<"$refusal")" \
+      "(requestId $(jq -r '.requestId' <<<"$refusal"))" >&2 ;;
 esac
 # endregion
 expect ASSET_UNKNOWN "$refusal"
 parse=$(jq -c '{error, requestId, next}' <<<"$refusal")
 
 # region errors-rate-limit
-# One live quote request every 3 seconds. Send two at once: one is answered, the other
-# answers 429 RATE_LIMITED with details.limit (such as quotes), details.retryAfter (ISO 8601, such as PT3S) and the
-# same wait in whole seconds in the Retry-After header. Wait that long, then retry once.
+# One live quote request every 3 seconds. Send two at once: one is
+# answered, the other answers 429 RATE_LIMITED with details.limit (such as
+# quotes), details.retryAfter (ISO 8601, such as PT3S) and the same wait in
+# whole seconds in the Retry-After header. Wait that long, then retry once.
 # Each signature is accepted once, so the two requests differ in amount.
 quote_body() {
   jq -c -n --arg sell "$sell" --arg buy "$buy" --arg amount "$1" \
-    '{kind: "pair", sell: {asset: $sell}, buy: {asset: $buy}, sellAmount: $amount}'
+    '{kind: "pair", sell: {asset: $sell}, buy: {asset: $buy},
+      sellAmount: $amount}'
 }
-tetrafi POST /api/v1/quotes "$(quote_body 10)" >"$tmp/first" 2>/dev/null & first=$!
-tetrafi POST /api/v1/quotes "$(quote_body 11)" >"$tmp/second" 2>/dev/null & second=$!
+tetrafi POST /api/v1/quotes "$(quote_body 10)" >"$tmp/first" 2>/dev/null &
+first=$!
+tetrafi POST /api/v1/quotes "$(quote_body 11)" >"$tmp/second" 2>/dev/null &
+second=$!
 wait "$first" && first_ok=true || first_ok=false
 wait "$second" && second_ok=true || second_ok=false
 
-if [[ $first_ok == true ]]; then limited=$(<"$tmp/second") amount=11; else limited=$(<"$tmp/first") amount=10; fi
+if [[ $first_ok == true ]]; then limited=$(<"$tmp/second") amount=11
+else limited=$(<"$tmp/first") amount=10; fi
 jq -c '{error, requestId, retryAfter: .details.retryAfter}' <<<"$limited" >&2
 if [[ $(jq -r '.error' <<<"$limited") =~ ^(QUOTE_)?RATE_LIMITED$ ]]; then
   # PT3S is 3 seconds; a fraction such as PT1.5S rounds up.
-  wait_seconds=$(jq -r '.details.retryAfter | capture("^PT(?<s>[0-9.]+)S$").s | tonumber | ceil' <<<"$limited")
+  wait_seconds=$(jq -r '.details.retryAfter
+    | capture("^PT(?<s>[0-9.]+)S$").s | tonumber | ceil' <<<"$limited")
   sleep "$wait_seconds"
   retried=$(tetrafi POST /api/v1/quotes "$(quote_body "$amount")")
-  echo "retried after ${wait_seconds}s: $(jq '.quotes | length' <<<"$retried") quotes" >&2
+  echo "retried after ${wait_seconds}s:" \
+    "$(jq '.quotes | length' <<<"$retried") quotes" >&2
 fi
 # endregion
 if [[ $first_ok == "$second_ok" ]]; then
@@ -128,10 +140,13 @@ rate_limit=$(jq -c -n --arg r "$retry_after" --argjson s "$wait_seconds" --argjs
   '{error: $code, requestId: $id, retryAfter: $r, waitedSeconds: $s, retryQuotes: $q}')
 
 # region errors-wrong-workspace
-# An API key implies its workspace, so it never needs X-Workspace-Id; a workspace path names it.
-# A header it does send must name the key's own: any other workspace answers 403 WORKSPACE_SCOPE_MISMATCH.
-other_workspace=$(openssl rand -hex 16 | sed -E 's/(.{8})(.{4})(.{4})(.{4})(.{12})/\1-\2-\3-\4-\5/')
-if refusal=$(tetrafi GET /api/v1/assets "" "X-Workspace-Id: $other_workspace" 2>/dev/null); then
+# An API key implies its workspace, so it never needs X-Workspace-Id; a
+# workspace path names it. A header it does send must name the key's own:
+# any other workspace answers 403 WORKSPACE_SCOPE_MISMATCH.
+other_workspace=$(openssl rand -hex 16 \
+  | sed -E 's/(.{8})(.{4})(.{4})(.{4})(.{12})/\1-\2-\3-\4-\5/')
+if refusal=$(tetrafi GET /api/v1/assets "" \
+  "X-Workspace-Id: $other_workspace" 2>/dev/null); then
   echo '{"error":"EXPECTED_A_REFUSAL"}' >&2
   exit 1
 fi
