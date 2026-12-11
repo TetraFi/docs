@@ -85,7 +85,7 @@ amount=${TETRAFI_AMOUNT:-10}
 pairs=$(tetrafi GET "/api/v1/pairs?sellAsset=$asset&buyAsset=$asset")
 routes=$(jq -c '[.items[].routes[]? | select(.location == "crossChain")
   | select(.sellNetwork and .buyNetwork)
-  | {venue: .venueId, from: .sellNetwork, to: .buyNetwork}]
+  | {venue: .venue.id, from: .sellNetwork, to: .buyNetwork}]
   | unique' <<<"$pairs")
 echo "{\"asset\":\"$asset\",\"routes\":$routes}" >&2
 want_from=${TETRAFI_FROM_CHAIN:-} want_to=${TETRAFI_TO_CHAIN:-}
