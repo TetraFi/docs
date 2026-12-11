@@ -258,7 +258,7 @@ function errorCodesPage() {
       'ACCOUNT', 'ACTIVATION', 'AGENT', 'BASE', 'COMPANY', 'CONNECTION', 'COUNTERPARTY_STANDING', 'EDD', 'INVENTORY', 'KYC', 'LP', 'OBSERVATION',
       'ONBOARDED', 'PROFILE', 'TAKER', 'VENUE']],
     ['Wallets and custody', 'Organisation, personal and custody wallets, and which wallet a key may trade from.', [
-      'API_KEY_ORGANISATION_WALLET', 'API_KEY_WALLET', 'AUTO', 'CUSTODY', 'DELEGATION', 'DESTINATION', 'ONCHAIN', 'PERSONAL', 'TARGET',
+      'API_KEY_ORGANISATION_WALLET', 'API_KEY_WALLET', 'AUTO', 'CUSTODIAN', 'CUSTODY', 'DELEGATION', 'DESTINATION', 'ONCHAIN', 'PERSONAL', 'TARGET',
       'WALLET']],
     ['Funding, balances and treasury', 'Funding shortfalls, pay-ins, deposits, withdrawals, bank and fiat legs, and fees.', [
       'BALANCE', 'BANK', 'DEPOSIT', 'FEE', 'FIAT', 'FUNDING', 'MOVEMENT', 'MOVEMENTS', 'PAY', 'PAYOUT', 'TESTNET', 'TREASURY', 'WHITELIST', 'WITHDRAWAL']],
