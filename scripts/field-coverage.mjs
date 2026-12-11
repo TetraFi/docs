@@ -7,7 +7,8 @@
 //                                  inside the operation of the one api-reference page that imports the note
 //   - TypeScript SDK snippet tabs  property reads on results of `client.<method>(…)`, inside the
 //                                  regions samples/sdk-regions.json publishes
-// A read is rooted at its operation's response schemas (every status) when the operation is known:
+// A read is rooted at its operation's response schemas (every status; a WebSocket upgrade's 101 has
+// the frame schemas its description names) when the operation is known:
 // the request path of the call that fed the jq, the SDK method's request, or the operation the page
 // names around a block. A page block is a fragment, so it may start at any object inside that
 // operation's response, but every key of the block must fit that one object. Only when the operation
@@ -84,8 +85,15 @@ export function responseSchemas(spec) {
     for (const [method, operation] of Object.entries(item)) {
       if (!HTTP_METHODS.includes(method)) continue;
       const roots = [];
-      for (const response of Object.values(operation?.responses ?? {})) {
+      for (const [status, response] of Object.entries(operation?.responses ?? {})) {
         for (const media of Object.values(resolve(response)?.content ?? {})) if (media.schema) roots.push(media.schema);
+        // A 101 upgrade has no body: its WebSocket frames are the component schemas its description
+        // names in backticks ("the server sends `WsServerMessage`"). A named schema the spec lacks fails.
+        if (status !== '101') continue;
+        for (const match of String(resolve(response)?.description ?? '').matchAll(/`([A-Z]\w*)`/g)) {
+          if (!/^[A-Z][a-z]/.test(match[1])) continue; // `WS_TICKET_REQUIRED`-style codes are not schemas
+          roots.push(resolve({ $ref: `#/components/schemas/${match[1]}` }));
+        }
       }
       if (roots.length) byOperation.set(`${method.toUpperCase()} ${route}`, roots);
     }
@@ -198,7 +206,8 @@ export function jqEvaluate(source, { input = [[]], variables = new Map(), unboun
     let output = input;
     for (let i = 0; i < list.length; i++) {
       const token = list[i]; const value = token.value;
-      if (value === 'as' && list[i + 1]?.value.startsWith('$')) { variables.set(list[++i].value, output); continue; }
+      // `E as $v | body`: body reads the input E read, not E's result.
+      if (value === 'as' && list[i + 1]?.value.startsWith('$')) { variables.set(list[++i].value, output); output = input; continue; }
       if (['(', '[', '{'].includes(value)) {
         const close = { '(': ')', '[': ']', '{': '}' }[value]; let depth = 1; let end = i + 1;
         for (; end < list.length; end++) { if (list[end].value === value) depth++; if (list[end].value === close && --depth === 0) break; }
@@ -631,12 +640,34 @@ const ELEMENT_CALLBACKS = new Set(['find', 'findLast', 'filter', 'some', 'every'
 const KEEPS_ARRAY = new Set(['filter', 'slice', 'sort', 'toSorted', 'reverse']);
 const ELEMENT_RESULT = new Set(['find', 'findLast', 'at']);
 // Fields the SDK client adds to a response itself, which the wire never carries, so no spec documents
-// them: `unknownKind: true` marks an order whose kind this SDK does not know (sdk src/client.ts).
-const SDK_ADDED_FIELDS = new Set(['unknownKind']);
+// them (sdk src/client.ts): `unknownMode: true` marks an order whose mode this SDK does not type
+// (readOrderEnvelope); `idempotencyKey` and `replayed` are an order write's key and whether its answer
+// was replayed (orderAction, OrderActionResult).
+const SDK_ADDED_FIELDS = new Set(['unknownMode', 'idempotencyKey', 'replayed']);
+
+// Results the SDK builds from one response rather than returning it. `via` names the SDK method whose
+// response it reads; `paths(parts)` gives the wire paths a read of the result copies (any one may document
+// it), [] for a field the SDK makes itself, or null for a field the view does not have.
+// getTradeOptions() (sdk src/trade-options.ts, tradeOptionsOf/firmOption/marketOption) lists each of the
+// answer's `quotes[]` and `marketQuotes[]` as an option in `options` and `best`, renames the quote's id to
+// `id` and its `quoteRequestId` to `requestId`, keeps the answer as sent in `set` and the quote in `item`.
+const SDK_VIEWS = new Map([['getTradeOptions', { via: 'quote', paths: ([head, ...rest]) => {
+  if (head === 'set') return [rest];
+  if (head === 'sources') return [[head, ...rest]];
+  if (head === 'requestId') return [['quoteRequestId', ...rest]];
+  if (!['options', 'best'].includes(head) || rest[0] !== ARRAY) return null;
+  const [field, ...tail] = rest.slice(1);
+  const items = [['quotes', ARRAY], ['marketQuotes', ARRAY]];
+  if (field === 'kind') return [];
+  if (field === 'id') return [['quotes', ARRAY, 'quoteId'], ['marketQuotes', ARRAY, 'marketQuoteId']];
+  if (field === undefined || field === 'item') return items.map((item) => [...item, ...tail]);
+  return items.map((item) => [...item, field, ...tail]);
+} }]]);
 
 // Property reads on values the SDK returned: `const x = await client.method(…)`, destructuring of
 // such a result, and the parameters of array callbacks over them (`set.quotes.find((q) => q.id)`).
-export function tsReads(source, methodOps = new Map()) {
+// A read of an SDK view (SDK_VIEWS) carries the wire paths it copies in `paths`.
+export function tsReads(source, methodOps = new Map(), views = SDK_VIEWS) {
   const code = tsCode(source);
   const tokens = [...code.matchAll(/[A-Za-z_$][\w$]*|\?\.|=>|\.\.\.|\d[\d_]*|\S/g)].map((m) => ({ value: m[0], offset: m.index }));
   const reads = [];
@@ -647,13 +678,19 @@ export function tsReads(source, methodOps = new Map()) {
     for (let j = i; j < tokens.length; j++) { if (at(j) === open) d++; if (at(j) === close && --d === 0) return j; }
     return tokens.length - 1;
   };
-  const record = (value, parts, token) => {
-    if (!value.accessed) return;
-    reads.push({ parts, offset: token.offset, line: lineAt(source, token.offset), operation: value.operation, root: value.operation ? 'operation' : 'fallback' });
+  const push = (value, parts, token) => {
+    const read = { parts, offset: token.offset, line: lineAt(source, token.offset), operation: value.operation, root: value.operation ? 'operation' : 'fallback' };
+    const paths = value.view?.paths(parts) ?? null;
+    if (paths && !paths.length) return; // a field the SDK view makes itself
+    reads.push(paths ? { ...read, paths } : read);
   };
-  // `client.method(` at i → its operation binding.
-  const clientCall = (i) => at(i) === 'client' && (at(i + 1) === '.' || at(i + 1) === '?.') && /^\w+$/.test(at(i + 2) ?? '') && at(i + 3) === '('
-    ? { operation: methodOps.get(at(i + 2)) ?? null, prefix: [] } : null;
+  const record = (value, parts, token) => { if (value.accessed) push(value, parts, token); };
+  // `client.method(` at i → its operation binding (an SDK view: the operation of the method it reads).
+  const clientCall = (i) => {
+    if (!(at(i) === 'client' && (at(i + 1) === '.' || at(i + 1) === '?.') && /^\w+$/.test(at(i + 2) ?? '') && at(i + 3) === '(')) return null;
+    const view = views.get(at(i + 2));
+    return view ? { operation: methodOps.get(view.via) ?? null, prefix: [], view } : { operation: methodOps.get(at(i + 2)) ?? null, prefix: [] };
+  };
   // An arrow function's parameters starting at i: `x =>`, `(x) =>`, `(x: T) =>`.
   function arrowParam(i) {
     if (/^\w+$/.test(at(i) ?? '') && at(i + 1) === '=>') return { name: at(i), body: i + 2 };
@@ -670,7 +707,7 @@ export function tsReads(source, methodOps = new Map()) {
   // Follow a property chain from a bound identifier at i; returns { end, path } (path null when
   // the chain leaves the response, for example through `.map(…)` or a method on a value).
   function chain(i, base) {
-    let path = [...base.prefix]; const state = { operation: base.operation, accessed: false };
+    let path = [...base.prefix]; const state = { operation: base.operation, view: base.view, accessed: false };
     let j = i + 1;
     for (;;) {
       if (at(j) === '!' && ['.', '?.', '['].includes(at(j + 1))) { j++; continue; }
@@ -680,7 +717,7 @@ export function tsReads(source, methodOps = new Map()) {
           const close = closing(j + 2);
           if (ELEMENT_CALLBACKS.has(name) || name === 'at') {
             const param = arrowParam(j + 3);
-            if (param?.name) bindings.set(param.name, { operation: state.operation, prefix: [...path, ARRAY] });
+            if (param?.name) bindings.set(param.name, { ...base, prefix: [...path, ARRAY] });
             walk(param ? param.body : j + 3, close);
             if (ELEMENT_RESULT.has(name)) { path = [...path, ARRAY]; j = close + 1; continue; }
             if (KEEPS_ARRAY.has(name)) { j = close + 1; continue; }
@@ -716,8 +753,8 @@ export function tsReads(source, methodOps = new Map()) {
               if (!/^\w+$/.test(names[n].value) || (n > 0 && names[n - 1].value === ':')) continue;
               const local = names[n + 1]?.value === ':' ? names[n + 2]?.value : names[n].value;
               if (call) {
-                reads.push({ parts: [names[n].value], offset: names[n].offset, line: lineAt(source, names[n].offset), operation: call.operation, root: call.operation ? 'operation' : 'fallback' });
-                bindings.set(local, { operation: call.operation, prefix: [names[n].value] });
+                push(call, [names[n].value], names[n]);
+                bindings.set(local, { ...call, prefix: [names[n].value] });
               } else bindings.delete(local);
             }
           }
@@ -733,7 +770,7 @@ export function tsReads(source, methodOps = new Map()) {
         if (call) { bindings.set(name, call); i = rhs + 3; continue; }
         if (bindings.has(at(rhs)) && !['.', '?.'].includes(at(rhs - 1))) {
           const result = chain(rhs, bindings.get(at(rhs)));
-          if (result.path && at(result.end) === ';') bindings.set(name, { operation: bindings.get(at(rhs)).operation, prefix: result.path });
+          if (result.path && at(result.end) === ';') bindings.set(name, { ...bindings.get(at(rhs)), prefix: result.path });
           else bindings.delete(name);
           i = result.end - 1; continue;
         }
@@ -882,8 +919,9 @@ export function main({ root = siteRoot, env = process.env, log = console.log, li
       }
       for (const read of kept) {
         if (read.fragment !== undefined) continue;
-        const ok = read.root === 'operation' ? documented(read.parts, read.operation)
-          : read.root === 'inside' ? documented.inside(read.parts, read.operation) : documented(read.parts);
+        // An SDK view's read is documented when one of the wire paths it copies is.
+        const ok = (read.paths ?? [read.parts]).some((parts) => (read.root === 'operation' ? documented(parts, read.operation)
+          : read.root === 'inside' ? documented.inside(parts, read.operation) : documented(parts)));
         if (!ok) undocumented.add(read);
       }
       for (const read of kept) if (undocumented.has(read)) { log(`FIELD_UNDOCUMENTED ${file}:${read.line} ${display(read.parts)}`); misses++; }

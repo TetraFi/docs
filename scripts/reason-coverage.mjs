@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Every source reason a published page names must be one the API declares in
-// tetrafi-rfq docs/api/integrator/error-codes.json (sourceReasons), or a public spec enum named
-// for a reason (such as WorkspaceBalancesIncompleteReason). A token counts as a reason only
+// tetrafi-rfq docs/api/integrator/error-codes.json (sourceReasons, or an error code's own
+// `reasons`: the details.reason values that code answers, such as invalidApiKey on AUTH_REQUIRED),
+// or a public spec enum named for a reason (such as WorkspaceBalancesIncompleteReason). A token counts as a reason only
 // in a reason context, so ordinary backticked words never do:
 //   - a JSON "reason": "<token>" pair;
 //   - prose "the reason `<token>`" or "reason `<token>`";
@@ -62,7 +63,9 @@ export function reasonsIn(text, outcomes = OUTCOMES) {
 
 export function declaredReasons(json) {
   if (!Array.isArray(json?.sourceReasons) || !json.sourceReasons.length) throw new Error('REASON_CATALOGUE_UNREADABLE no sourceReasons');
-  return new Set(json.sourceReasons.map((row) => row.reason));
+  if (json.codes !== undefined && !Array.isArray(json.codes)) throw new Error('REASON_CATALOGUE_UNREADABLE codes is not a list');
+  const codeReasons = (json.codes ?? []).flatMap((row) => Array.isArray(row?.reasons) ? row.reasons.filter((value) => typeof value === 'string') : []);
+  return new Set([...json.sourceReasons.map((row) => row.reason), ...codeReasons]);
 }
 
 // Other reason enums the public spec declares, such as a list's incomplete reason, are reasons too.
