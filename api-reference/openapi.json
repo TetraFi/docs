@@ -5774,7 +5774,7 @@
           "orders"
         ],
         "summary": "Stream order changes, quotes and prices over a WebSocket",
-        "description": "Upgrades to a WebSocket that pushes each committed change of the workspace's orders, numbered so a client that drops can resume without a gap, and streams quotes and prices: the same events `POST /api/v1/quotes` and `GET /api/v1/prices/stream` send, on one socket.\n\n## Authentication\n\nProgrammatic clients send `X-API-Key` (signed like any request when the key requires signing) or `Authorization: Bearer` on the upgrade. A credential in the URL (`?token=`) is always refused with `401 WS_TICKET_REQUIRED`, even beside a valid ticket or header.\nOrder subscriptions read one workspace: an API key's own (it implies it), or the one a session names with `?workspaceId=<id>` (if a key sends it, it must be its own). They need effective `ViewOrders` permission (an API key: `orders_read`). Events are filtered against that workspace before delivery.\nThe `quotes` and `prices:` topics read the socket's workspace too, with the scope and permission their routes need (an API key: `quotes_write`, `prices_read`); another workspace is refused at the handshake (`WORKSPACE_SCOPE_MISMATCH`).\nAnonymous connections are accepted but cannot subscribe to topics.\n\n## Protocol\n\nEvery frame is a JSON text message with a `type`: the client sends `WsClientMessage`, the server sends `WsServerMessage`. Both are open: skip a frame `type` or a field you do not know.\n\n### Streams, seq and resume\n\nEach `orders:` subscription is a stream with an opaque `stream` id. The `subscribed` frame names it and the `seq` numbering continues from (0 on a new stream); every `event` frame carries `stream` and its `seq`, which rises by exactly 1 per frame for this connection. Keep the last `{stream, seq}` you applied per topic.\nAfter a drop, subscribe again with `resumeFrom: {stream, seq}`: within 5 minutes every change you missed follows in order, once, then live frames (`subscribed` says `resumed: true`). When the server cannot prove the gap (older than the window, an unknown stream, its log lost, another credential), it sends `resync` with reason `resumeUnavailable` and a new stream: re-read your orders (`GET /api/v1/orders?terminal=false` plus the orders you track); nothing is replayed partially. A live loss the log cannot cover sends `resync` with reason `missed`. Treat a `seq` gap you observe, and an unknown `reason`, like `resumeUnavailable`.\nEach frame's order carries its `version`; a frame whose `version` is not above the last you applied for that order can be dropped.\n\n### Quote and price topics\n\n`quotes` runs one `POST /api/v1/quotes` body, sent as `request`, and `prices:BASE-QUOTE` runs `GET /api/v1/prices/stream` for that pair, its other query parameters sent as `query`. Each `event` frame carries the route's event: `event` is its name and `data` its data, byte for byte what the route's event stream sends (`subscribed`, `quote`, `marketQuote`, `source`, `complete`, `pushedMarketQuote`, `marketQuoteWithdrawn`, `subscriptionEnded`, `snapshot`, `end`, `error`, an open set). The same gates, caps and limits apply: a quote subscription's window is at most 120 seconds with at most one push per second per card, and each `prices:` topic takes one of the open price-stream places of `GET /api/v1/prices/stream` (4 per API key or signed-in session, 16 per workspace, across every server).\nA refusal before the topic opens is one `event` frame named `error` carrying the error body the route answers (its code and details: for example `RATE_LIMITED` with `details.limit` `priceStreams`), and no `subscribed` frame.\nEach topic is a stream with its own `stream` id and `seq`, as on `orders:`. A quote or price topic never replays: after a drop, subscribe again (a `resumeFrom` is answered with a new stream, `resumed: false`); its first frames are the whole state (the opening round, the current snapshot).\nRenew a quote subscription by sending the same `request` again on the same socket, after `subscriptionEnded` or before it: the renewal asks market quotes only, so no desk is asked for a firm price twice; it replaces the running subscription. A server process that is shutting down first ends each topic with its own end event (`subscriptionEnded` with reason `serverClosed`, `end` with reason `serverClosed`), then closes with code 1001: reconnect and subscribe again. Access is re-checked while a topic is open, prices moving or not: within 15 seconds of the socket's key being revoked or expiring, its session ending, or its membership or permission being removed, a `quotes` topic ends with `subscriptionEnded` reason `authorityLost` and a `prices:` topic with an `error` event naming the refusal's code.\n\n### Client → Server messages\n\n```json\n{\"type\": \"subscribe\", \"topic\": \"orders:*\"}\n{\"type\": \"subscribe\", \"topic\": \"orders:*\", \"resumeFrom\": {\"stream\": \"os_8d1f0c2a9b7e4f61a3c5d9e2b4f6a8c0\", \"seq\": 41}}\n{\"type\": \"subscribe\", \"topic\": \"quotes\", \"request\": {\"sell\": {\"asset\": \"USDT\"}, \"buy\": {\"asset\": \"USDC\"}, \"sellAmount\": \"5.1\", \"subscribe\": \"PT60S\"}}\n{\"type\": \"subscribe\", \"topic\": \"prices:BTC-USDT\", \"query\": {\"throttleMs\": \"1000\", \"depth\": \"5\"}}\n{\"type\": \"unsubscribe\", \"topic\": \"orders:*\"}\n{\"type\": \"ping\"}\n```\n\n### Server → Client messages\n\n**Subscription acknowledged:**\n```json\n{\"type\": \"subscribed\", \"topic\": \"orders:*\", \"stream\": \"os_8d1f0c2a9b7e4f61a3c5d9e2b4f6a8c0\", \"seq\": 0, \"resumed\": false}\n```\n\n**Order changed:** `data` is the whole order (schema `Order`), the same object `GET /api/v1/orders/{orderId}` returns to the subscriber, for every product (`kind`) and mode (`mode`), sent after each committed change.\n```json\n{\"type\": \"event\", \"topic\": \"orders:<orderId>\", \"stream\": \"os_8d1f0c2a9b7e4f61a3c5d9e2b4f6a8c0\", \"seq\": 42, \"data\": {\"orderId\": \"…\", \"kind\": \"limit\", \"mode\": \"basic\", \"status\": \"partiallyFilled\", \"terminal\": false, \"version\": 5, \"…\": \"…\"}}\n```\n\n**Quote or price event:** `data` is the route's event data, named by `event`.\n```json\n{\"type\": \"event\", \"topic\": \"quotes\", \"stream\": \"qs_5b0e…\", \"seq\": 7, \"event\": \"pushedMarketQuote\", \"data\": {\"marketQuoteId\": \"mq_…\", \"replaces\": \"mq_…\", \"pushedAt\": \"2026-12-04T19:09:05.118Z\", \"…\": \"…\"}}\n{\"type\": \"event\", \"topic\": \"prices:BTC-USDT\", \"stream\": \"ps_91c2…\", \"seq\": 3, \"event\": \"snapshot\", \"data\": {\"base\": {\"asset\": \"BTC\"}, \"quote\": {\"asset\": \"USDT\"}, \"seq\": 3, \"…\": \"…\"}}\n```\n\n**Heartbeat:** every 30 seconds, each stream's current `seq` (browsers and most clients cannot see protocol pings). If no frame or heartbeat arrives for about 60 seconds, reconnect and resume.\n```json\n{\"type\": \"heartbeat\", \"at\": \"2026-12-03T10:01:00Z\", \"streams\": [{\"topic\": \"orders:*\", \"stream\": \"os_8d1f0c2a9b7e4f61a3c5d9e2b4f6a8c0\", \"seq\": 42}]}\n```\n\n**Re-read:**\n```json\n{\"type\": \"resync\", \"topic\": \"orders:*\", \"reason\": \"resumeUnavailable\"}\n{\"type\": \"resync\", \"topic\": \"orders:*\", \"reason\": \"missed\", \"stream\": \"os_c410…\", \"seq\": 0}\n```\n\n**Venue display (working orders):** when the venue's private stream reports a working order of the subscribed workspace (placed, filled, cancelled, expired), the server sends its view at once, before TetraFi has read and recorded the change. It is display only: recorded is always false, nothing is stored, and no webhook or signal follows it. The recorded change follows as the usual event frame (on the Binance spot testnet, about 1 to 2 s later). Figures are the venue's own decimal strings, null when the venue sent none; venueExecution and venueStatus are the venue's own values (an open set); asOf is the recorded order's own asOf, which a display frame never advances.\n```json\n{\"type\": \"orderDisplay\", \"topic\": \"orders:<orderId>\", \"data\": {\"orderId\": \"…\", \"recorded\": false, \"source\": \"venueStream\", \"venue\": \"binance-orderbook\", \"venueOrderId\": \"472457\", \"venueExecution\": \"…\", \"venueStatus\": \"…\", \"lastFillQuantity\": \"60\", \"lastFillPrice\": \"0.0863\", \"venueFilledQuantity\": \"60\", \"venueTime\": \"2026-11-28T19:12:47.886Z\", \"receivedAt\": \"2026-11-28T19:12:48.003Z\", \"asOf\": \"2026-11-28T19:12:40.512Z\"}}\n```\n\n**Error:**\n```json\n{\"type\": \"error\", \"code\": \"INVALID_TOPIC\", \"message\": \"...\"}\n```\n\n**Pong (response to client ping):**\n```json\n{\"type\": \"pong\"}\n```\n\n## Topics\n\n| Topic pattern | Description |\n|---|---|\n| `orders:<orderId>` | Each change of one order, as the whole order; for a working order also its venue display frames |\n| `orders:*` | Each change of every order visible to the authenticated `workspaceId`, as the whole order |\n| `quotes` | The event stream of one `POST /api/v1/quotes` body (`request`), a subscription included |\n| `prices:BASE-QUOTE` | The event stream of `GET /api/v1/prices/stream` for one pair, with `query` |\n\nThe `venue-trades:` topics are retired: subscribing answers `INVALID_TOPIC` naming `orders:`.\n\n## Connection limits\n\n- Max **5 concurrent connections per user per server process** (each API replica has its own cap)\n- Max **50 subscriptions per connection**\n- Idle connections closed after **5 minutes** of inactivity\n- Server sends a ping every **30 seconds**; reply with pong to keep alive\n- A server process that is shutting down (a deploy or rollout) closes its sockets with code **1001** (going away): reconnect and subscribe again\n- A socket subscribed to `orders:` whose order access is refused, checked on every order frame and every 30 s heartbeat (a revoked API key, a removed member, a lost order-read permission or scope) closes with code **1008** (policy violation): reconnect only with a credential that still reads orders. A momentary failure to read that access keeps the socket open (a frame due then is not sent)\n- A socket whose stream a newer connection resumed closes with code **4009** (stream taken over): do not reconnect it, the newer connection owns the stream\n\n## Error codes\n\n| Code | Meaning |\n|---|---|\n| `INVALID_TOPIC` | Topic string is malformed or uses an unknown prefix |\n| `SUBSCRIPTION_LIMIT` | Max 50 subscriptions per connection reached |\n| `INVALID_MESSAGE` | Message is not valid JSON or has unknown `type` |\n| `UNAUTHORIZED` | The session may not subscribe to this topic |\n| `ORDER_STREAM_UNAVAILABLE` | This server cannot stream order changes (it keeps no order log): read `GET /api/v1/orders` instead |\n| `AUTHORIZATION_UNAVAILABLE` | The socket's current access to a `quotes` or `prices:` topic could not be read: nothing opened; subscribe again shortly |\n",
+        "description": "Upgrades to a WebSocket that pushes each committed change of the workspace's orders, numbered so a client that drops can resume without a gap, and streams quotes and prices: the same events `POST /api/v1/quotes` and `GET /api/v1/prices/stream` send, on one socket.\n\n## Authentication\n\nProgrammatic clients send `X-API-Key` (signed like any request when the key requires signing) or `Authorization: Bearer` on the upgrade. A credential in the URL (`?token=`) is always refused with `401 WS_TICKET_REQUIRED`, even beside a valid ticket or header.\nOrder subscriptions read one workspace: an API key's own (it implies it), or the one a session names with `?workspaceId=<id>` (if a key sends it, it must be its own). They need effective `ViewOrders` permission (an API key: `orders_read`). Events are filtered against that workspace before delivery.\nThe `quotes` and `prices:` topics read the socket's workspace too, with the scope and permission their routes need (an API key: `quotes_write`, `prices_read`); another workspace is refused at the handshake (`WORKSPACE_SCOPE_MISMATCH`).\nAnonymous connections are accepted but cannot subscribe to topics.\n\n## Protocol\n\nEvery frame is a JSON text message with a `type`: the client sends `WsClientMessage`, the server sends `WsServerMessage`. Both are open: skip a frame `type` or a field you do not know.\n\n### Streams, seq and resume\n\nEach `orders:` subscription is a stream with an opaque `stream` id. The `subscribed` frame names it and the `seq` numbering continues from (0 on a new stream); every `event` frame carries `stream` and its `seq`, which rises by exactly 1 per frame for this connection. Keep the last `{stream, seq}` you applied per topic.\nAfter a drop, subscribe again with `resumeFrom: {stream, seq}`: within 5 minutes every change you missed follows in order, once, then live frames (`subscribed` says `resumed: true`). When the server cannot prove the gap (older than the window, an unknown stream, its log lost, another credential), it sends `resync` with reason `resumeUnavailable` and a new stream: re-read your orders (`GET /api/v1/orders?terminal=false` plus the orders you track); nothing is replayed partially. A live loss the log cannot cover sends `resync` with reason `missed`. Treat a `seq` gap you observe, and an unknown `reason`, like `resumeUnavailable`.\nEach frame's order carries its `version`; a frame whose `version` is not above the last you applied for that order can be dropped.\n\n### Quote and price topics\n\n`quotes` runs one `POST /api/v1/quotes` body, sent as `request`, and `prices:BASE-QUOTE` runs `GET /api/v1/prices/stream` for that pair, its other query parameters sent as `query`. Each `event` frame carries the route's event: `event` is its name and `data` its data, byte for byte what the route's event stream sends (`subscribed`, `quote`, `marketQuote`, `source`, `complete`, `pushedMarketQuote`, `marketQuoteWithdrawn`, `subscriptionEnded`, `snapshot`, `delta`, `end`, `error`, an open set). `WsEventFrame` types `data` for each `event`; skip an `event` you do not know. The same gates, caps and limits apply: a quote subscription's window is at most 120 seconds with at most one push per second per card, and each `prices:` topic takes one of the open price-stream places of `GET /api/v1/prices/stream` (4 per API key or signed-in session, 16 per workspace, across every server).\nA refusal before the topic opens is one `event` frame named `error` carrying the error body the route answers (its code and details: for example `RATE_LIMITED` with `details.limit` `priceStreams`), and no `subscribed` frame.\nEach topic is a stream with its own `stream` id and `seq`, as on `orders:`. A quote or price topic never replays: after a drop, subscribe again (a `resumeFrom` is answered with a new stream, `resumed: false`); its first frames are the whole state (the opening round, the current snapshot).\nRenew a quote subscription by sending the same `request` again on the same socket, after `subscriptionEnded` or before it: the renewal asks market quotes only, so no desk is asked for a firm price twice; it replaces the running subscription. A server process that is shutting down first ends each topic with its own end event (`subscriptionEnded` with reason `serverClosed`, `end` with reason `serverClosed`), then closes with code 1001: reconnect and subscribe again. Access is re-checked while a topic is open, prices moving or not: within 15 seconds of the socket's key being revoked or expiring, its session ending, or its membership or permission being removed, a `quotes` topic ends with `subscriptionEnded` reason `authorityLost` and a `prices:` topic with an `error` event naming the refusal's code.\n\n### Client → Server messages\n\n```json\n{\"type\": \"subscribe\", \"topic\": \"orders:*\"}\n{\"type\": \"subscribe\", \"topic\": \"orders:*\", \"resumeFrom\": {\"stream\": \"os_8d1f0c2a9b7e4f61a3c5d9e2b4f6a8c0\", \"seq\": 41}}\n{\"type\": \"subscribe\", \"topic\": \"quotes\", \"request\": {\"sell\": {\"asset\": \"USDT\"}, \"buy\": {\"asset\": \"USDC\"}, \"sellAmount\": \"5.1\", \"subscribe\": \"PT60S\"}}\n{\"type\": \"subscribe\", \"topic\": \"prices:BTC-USDT\", \"query\": {\"throttleMs\": \"1000\", \"depth\": \"5\"}}\n{\"type\": \"unsubscribe\", \"topic\": \"orders:*\"}\n{\"type\": \"ping\"}\n```\n\n### Server → Client messages\n\n**Subscription acknowledged:**\n```json\n{\"type\": \"subscribed\", \"topic\": \"orders:*\", \"stream\": \"os_8d1f0c2a9b7e4f61a3c5d9e2b4f6a8c0\", \"seq\": 0, \"resumed\": false}\n```\n\n**Order changed:** `event` is `orderUpdated` and `data` the whole order (schema `Order`), the same object `GET /api/v1/orders/{orderId}` returns to the subscriber, for every product (`kind`) and mode (`mode`), sent after each committed change.\n```json\n{\"type\": \"event\", \"topic\": \"orders:<orderId>\", \"event\": \"orderUpdated\", \"stream\": \"os_8d1f0c2a9b7e4f61a3c5d9e2b4f6a8c0\", \"seq\": 42, \"data\": {\"orderId\": \"…\", \"kind\": \"limit\", \"mode\": \"basic\", \"status\": \"partiallyFilled\", \"terminal\": false, \"version\": 5, \"…\": \"…\"}}\n```\n\n**Quote or price event:** `data` is the route's event data, named by `event`.\n```json\n{\"type\": \"event\", \"topic\": \"quotes\", \"stream\": \"qs_5b0e…\", \"seq\": 7, \"event\": \"pushedMarketQuote\", \"data\": {\"marketQuoteId\": \"mq_…\", \"replaces\": \"mq_…\", \"pushedAt\": \"2026-12-04T19:09:05.118Z\", \"…\": \"…\"}}\n{\"type\": \"event\", \"topic\": \"prices:BTC-USDT\", \"stream\": \"ps_91c2…\", \"seq\": 3, \"event\": \"snapshot\", \"data\": {\"base\": {\"asset\": \"BTC\"}, \"quote\": {\"asset\": \"USDT\"}, \"seq\": 3, \"…\": \"…\"}}\n```\n\n**Heartbeat:** every 30 seconds, each stream's current `seq` (browsers and most clients cannot see protocol pings). If no frame or heartbeat arrives for about 60 seconds, reconnect and resume.\n```json\n{\"type\": \"heartbeat\", \"at\": \"2026-12-03T10:01:00Z\", \"streams\": [{\"topic\": \"orders:*\", \"stream\": \"os_8d1f0c2a9b7e4f61a3c5d9e2b4f6a8c0\", \"seq\": 42}]}\n```\n\n**Re-read:**\n```json\n{\"type\": \"resync\", \"topic\": \"orders:*\", \"reason\": \"resumeUnavailable\"}\n{\"type\": \"resync\", \"topic\": \"orders:*\", \"reason\": \"missed\", \"stream\": \"os_c410…\", \"seq\": 0}\n```\n\n**Venue display (working orders):** when the venue's private stream reports a working order of the subscribed workspace (placed, filled, cancelled, expired), the server sends its view at once, before TetraFi has read and recorded the change. It is display only: recorded is always false, nothing is stored, and no webhook or signal follows it. The recorded change follows as the usual event frame (on the Binance spot testnet, about 1 to 2 s later). Figures are the venue's own decimal strings, null when the venue sent none; venueExecution and venueStatus are the venue's own values (an open set); asOf is the recorded order's own asOf, which a display frame never advances.\n```json\n{\"type\": \"orderDisplay\", \"topic\": \"orders:<orderId>\", \"data\": {\"orderId\": \"…\", \"recorded\": false, \"source\": \"venueStream\", \"venue\": \"binance-orderbook\", \"venueOrderId\": \"472457\", \"venueExecution\": \"…\", \"venueStatus\": \"…\", \"lastFillQuantity\": \"60\", \"lastFillPrice\": \"0.0863\", \"venueFilledQuantity\": \"60\", \"venueTime\": \"2026-11-28T19:12:47.886Z\", \"receivedAt\": \"2026-11-28T19:12:48.003Z\", \"asOf\": \"2026-11-28T19:12:40.512Z\"}}\n```\n\n**Error:**\n```json\n{\"type\": \"error\", \"code\": \"INVALID_TOPIC\", \"message\": \"...\"}\n```\n\n**Pong (response to client ping):**\n```json\n{\"type\": \"pong\"}\n```\n\n## Topics\n\n| Topic pattern | Description |\n|---|---|\n| `orders:<orderId>` | Each change of one order, as the whole order; for a working order also its venue display frames |\n| `orders:*` | Each change of every order visible to the authenticated `workspaceId`, as the whole order |\n| `quotes` | The event stream of one `POST /api/v1/quotes` body (`request`), a subscription included |\n| `prices:BASE-QUOTE` | The event stream of `GET /api/v1/prices/stream` for one pair, with `query` |\n\nThe `venue-trades:` topics are retired: subscribing answers `INVALID_TOPIC` naming `orders:`.\n\n## Connection limits\n\n- Max **5 concurrent connections per user per server process** (each API replica has its own cap)\n- Max **50 subscriptions per connection**\n- Idle connections closed after **5 minutes** of inactivity\n- Server sends a ping every **30 seconds**; reply with pong to keep alive\n- A server process that is shutting down (a deploy or rollout) closes its sockets with code **1001** (going away): reconnect and subscribe again\n- A socket subscribed to `orders:` whose order access is refused, checked on every order frame and every 30 s heartbeat (a revoked API key, a removed member, a lost order-read permission or scope) closes with code **1008** (policy violation): reconnect only with a credential that still reads orders. A momentary failure to read that access keeps the socket open (a frame due then is not sent)\n- A socket whose stream a newer connection resumed closes with code **4009** (stream taken over): do not reconnect it, the newer connection owns the stream\n\n## Error codes\n\n| Code | Meaning |\n|---|---|\n| `INVALID_TOPIC` | Topic string is malformed or uses an unknown prefix |\n| `SUBSCRIPTION_LIMIT` | Max 50 subscriptions per connection reached |\n| `INVALID_MESSAGE` | Message is not valid JSON or has unknown `type` |\n| `UNAUTHORIZED` | The session may not subscribe to this topic |\n| `ORDER_STREAM_UNAVAILABLE` | This server cannot stream order changes (it keeps no order log): read `GET /api/v1/orders` instead |\n| `AUTHORIZATION_UNAVAILABLE` | The socket's current access to a `quotes` or `prices:` topic could not be read: nothing opened; subscribe again shortly |\n",
         "operationId": "ws_handler",
         "parameters": [
           {
@@ -61641,6 +61641,157 @@
           }
         }
       },
+      "PricesStreamDelta": {
+        "type": "object",
+        "description": "`GET /prices/stream`'s `delta` event: the pair, its frame number, and the changes since the\npair's previous frame (`seq` minus one), applied in order. `seq` is not among the changes: the\nmerged frame takes this event's `seq`.",
+        "required": [
+          "base",
+          "quote",
+          "seq",
+          "patch"
+        ],
+        "properties": {
+          "base": {
+            "$ref": "#/components/schemas/PricesPairSide"
+          },
+          "patch": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StreamPatch"
+            }
+          },
+          "quote": {
+            "$ref": "#/components/schemas/PricesPairSide"
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "PricesStreamEnd": {
+        "type": "object",
+        "description": "`GET /prices/stream`'s terminal `end` event: the last event of a stream the server ended on purpose.",
+        "required": [
+          "reason",
+          "reconnectAfterSeconds"
+        ],
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/PricesStreamEndReason"
+          },
+          "reconnectAfterSeconds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Reconnect after this many seconds; 0 is at once. The reconnect opens with a full snapshot per pair.",
+            "minimum": 0
+          }
+        }
+      },
+      "PricesStreamEndReason": {
+        "x-extensible-enum": true,
+        "description": "Why the server ended a price stream: `serverClosed` (the serving process is shutting down or\ndraining, as in a deploy; another one serves the reconnect) or `lifetime` (the stream reached\nits 10-minute life; the reconnect is admitted again).\n\nNew values may be added; treat unknown values as other.",
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "serverClosed",
+              "lifetime"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "WsEventFrame": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/WsEventFrameOrderUpdated"
+          },
+          {
+            "$ref": "#/components/schemas/WsEventFrameQuote"
+          },
+          {
+            "$ref": "#/components/schemas/WsEventFrameMarketQuote"
+          },
+          {
+            "$ref": "#/components/schemas/WsEventFrameSource"
+          },
+          {
+            "$ref": "#/components/schemas/WsEventFrameRanks"
+          },
+          {
+            "$ref": "#/components/schemas/WsEventFrameComplete"
+          },
+          {
+            "$ref": "#/components/schemas/WsEventFrameSummary"
+          },
+          {
+            "$ref": "#/components/schemas/WsEventFrameSubscribed"
+          },
+          {
+            "$ref": "#/components/schemas/WsEventFramePushedQuote"
+          },
+          {
+            "$ref": "#/components/schemas/WsEventFramePushedMarketQuote"
+          },
+          {
+            "$ref": "#/components/schemas/WsEventFramePushedMarketQuoteDelta"
+          },
+          {
+            "$ref": "#/components/schemas/WsEventFrameMarketQuoteWithdrawn"
+          },
+          {
+            "$ref": "#/components/schemas/WsEventFrameMarketQuoteConfirmed"
+          },
+          {
+            "$ref": "#/components/schemas/WsEventFrameSubscriptionEnded"
+          },
+          {
+            "$ref": "#/components/schemas/WsEventFrameSnapshot"
+          },
+          {
+            "$ref": "#/components/schemas/WsEventFrameDelta"
+          },
+          {
+            "$ref": "#/components/schemas/WsEventFrameEnd"
+          },
+          {
+            "$ref": "#/components/schemas/WsEventFrameError"
+          },
+          {
+            "$ref": "#/components/schemas/WsEventFrameFiatReconciliationStatusChanged"
+          }
+        ],
+        "description": "An `event` frame of `GET /api/v1/ws`, by its `event`: each event with the schema of its `data`.\nEvery frame carries `topic`, the subscribed topic, and once the topic opened `stream` and `seq`,\nthe frame's number on its stream, rising by exactly 1 per frame for this connection. Open: skip an\n`event` you do not know.\n\nNew values may be added; treat unknown values as other.",
+        "x-extensible-enum": true,
+        "discriminator": {
+          "propertyName": "event",
+          "mapping": {
+            "complete": "#/components/schemas/WsEventFrameComplete",
+            "delta": "#/components/schemas/WsEventFrameDelta",
+            "end": "#/components/schemas/WsEventFrameEnd",
+            "error": "#/components/schemas/WsEventFrameError",
+            "fiatReconciliationStatusChanged": "#/components/schemas/WsEventFrameFiatReconciliationStatusChanged",
+            "marketQuote": "#/components/schemas/WsEventFrameMarketQuote",
+            "marketQuoteConfirmed": "#/components/schemas/WsEventFrameMarketQuoteConfirmed",
+            "marketQuoteWithdrawn": "#/components/schemas/WsEventFrameMarketQuoteWithdrawn",
+            "orderUpdated": "#/components/schemas/WsEventFrameOrderUpdated",
+            "pushedMarketQuote": "#/components/schemas/WsEventFramePushedMarketQuote",
+            "pushedMarketQuoteDelta": "#/components/schemas/WsEventFramePushedMarketQuoteDelta",
+            "pushedQuote": "#/components/schemas/WsEventFramePushedQuote",
+            "quote": "#/components/schemas/WsEventFrameQuote",
+            "ranks": "#/components/schemas/WsEventFrameRanks",
+            "snapshot": "#/components/schemas/WsEventFrameSnapshot",
+            "source": "#/components/schemas/WsEventFrameSource",
+            "subscribed": "#/components/schemas/WsEventFrameSubscribed",
+            "subscriptionEnded": "#/components/schemas/WsEventFrameSubscriptionEnded",
+            "summary": "#/components/schemas/WsEventFrameSummary"
+          }
+        }
+      },
       "WsResyncReason": {
         "x-extensible-enum": true,
         "description": "Why a `resync` was sent. Open: a client treats an unknown value as `missed`.\n\nNew values may be added; treat unknown values as other.",
@@ -71950,6 +72101,641 @@
           }
         }
       },
+      "WsEventFrameOrderUpdated": {
+        "type": "object",
+        "description": "On an `orders:` topic: one committed change of an order, as the whole order\n`GET /api/v1/orders/{orderId}` returns to this reader.",
+        "required": [
+          "topic",
+          "data",
+          "event"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/Order"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "orderUpdated"
+            ],
+            "x-extensible-enum": true,
+            "description": "New values may be added; treat unknown values as other."
+          },
+          "placedByYou": {
+            "type": "boolean",
+            "description": "Read by a member's session: whether that member placed the order, in the app or through\none of their own API keys. Absent for an API-key, service-account or OAuth reader, when the\norder names no placer, when a workspace or service-account key placed it, or when the key\nis not known here."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
+      "WsEventFrameQuote": {
+        "type": "object",
+        "description": "On `quotes`: a firm quote of the first round.",
+        "required": [
+          "topic",
+          "data",
+          "event"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/FirmQuote"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "quote"
+            ],
+            "x-extensible-enum": true,
+            "description": "New values may be added; treat unknown values as other."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
+      "WsEventFramePushedMarketQuoteDelta": {
+        "type": "object",
+        "description": "On `quotes` with updates deltas: a market quote push carrying only its changed price figures.",
+        "required": [
+          "topic",
+          "data",
+          "event"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PushedMarketQuoteDelta"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "pushedMarketQuoteDelta"
+            ],
+            "x-extensible-enum": true,
+            "description": "New values may be added; treat unknown values as other."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
+      "WsEventFrameMarketQuoteWithdrawn": {
+        "type": "object",
+        "description": "On `quotes`: a subscribed market quote whose price is no longer refreshed.",
+        "required": [
+          "topic",
+          "data",
+          "event"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/MarketQuoteWithdrawn"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "marketQuoteWithdrawn"
+            ],
+            "x-extensible-enum": true,
+            "description": "New values may be added; treat unknown values as other."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
+      "WsEventFrameMarketQuoteConfirmed": {
+        "type": "object",
+        "description": "On `quotes`: a subscribed market quote checked again at a newer block that still stands.",
+        "required": [
+          "topic",
+          "data",
+          "event"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/MarketQuoteConfirmed"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "marketQuoteConfirmed"
+            ],
+            "x-extensible-enum": true,
+            "description": "New values may be added; treat unknown values as other."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
+      "WsEventFrameSubscriptionEnded": {
+        "type": "object",
+        "description": "On `quotes`: a subscription's last event.",
+        "required": [
+          "topic",
+          "data",
+          "event"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/QuoteSubscriptionEnded"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "subscriptionEnded"
+            ],
+            "x-extensible-enum": true,
+            "description": "New values may be added; treat unknown values as other."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
+      "WsEventFrameSnapshot": {
+        "type": "object",
+        "description": "On `prices:`: the pair's whole answer, as `GET /api/v1/prices` returns it.",
+        "required": [
+          "topic",
+          "data",
+          "event"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PricesResponse"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "snapshot"
+            ],
+            "x-extensible-enum": true,
+            "description": "New values may be added; treat unknown values as other."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
+      "WsEventFrameDelta": {
+        "type": "object",
+        "description": "On `prices:`: the pair's changes since its previous frame.",
+        "required": [
+          "topic",
+          "data",
+          "event"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PricesStreamDelta"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "delta"
+            ],
+            "x-extensible-enum": true,
+            "description": "New values may be added; treat unknown values as other."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
+      "WsEventFrameEnd": {
+        "type": "object",
+        "description": "On `prices:`: the server ended the topic on purpose; subscribe again.",
+        "required": [
+          "topic",
+          "data",
+          "event"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PricesStreamEnd"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "end"
+            ],
+            "x-extensible-enum": true,
+            "description": "New values may be added; treat unknown values as other."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
+      "WsEventFrameError": {
+        "type": "object",
+        "description": "On `quotes` or `prices:`: the topic's terminal failure, or its refusal before it opened (then\nwithout stream or seq), carrying the error body the route answers.",
+        "required": [
+          "topic",
+          "data",
+          "event"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ApiError"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "error"
+            ],
+            "x-extensible-enum": true,
+            "description": "New values may be added; treat unknown values as other."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
+      "WsEventFrameFiatReconciliationStatusChanged": {
+        "type": "object",
+        "description": "On `fiat-reconciliation:*`, which only TetraFi operators read: one fiat reconciliation\nlifecycle change.",
+        "required": [
+          "topic",
+          "data",
+          "event"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "fiatReconciliationStatusChanged"
+            ],
+            "x-extensible-enum": true,
+            "description": "New values may be added; treat unknown values as other."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
+      "WsEventFrameMarketQuote": {
+        "type": "object",
+        "description": "On `quotes`: a market quote of the first round.",
+        "required": [
+          "topic",
+          "data",
+          "event"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/MarketQuote"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "marketQuote"
+            ],
+            "x-extensible-enum": true,
+            "description": "New values may be added; treat unknown values as other."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
+      "WsEventFrameSource": {
+        "type": "object",
+        "description": "On `quotes`: one venue's outcome.",
+        "required": [
+          "topic",
+          "data",
+          "event"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/QuoteSourceEntry"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "source"
+            ],
+            "x-extensible-enum": true,
+            "description": "New values may be added; treat unknown values as other."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
+      "WsEventFrameRanks": {
+        "type": "object",
+        "description": "On `quotes`: the current rank of every card sent so far.",
+        "required": [
+          "topic",
+          "data",
+          "event"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/QuoteRanksEvent"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "ranks"
+            ],
+            "x-extensible-enum": true,
+            "description": "New values may be added; treat unknown values as other."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
+      "WsEventFrameComplete": {
+        "type": "object",
+        "description": "On `quotes`: the first round settled, the whole answer.",
+        "required": [
+          "topic",
+          "data",
+          "event"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PairQuoteSet"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "complete"
+            ],
+            "x-extensible-enum": true,
+            "description": "New values may be added; treat unknown values as other."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
+      "WsEventFrameSummary": {
+        "type": "object",
+        "description": "On `quotes`: a subscription's best quotes and price gap, right after the first round.",
+        "required": [
+          "topic",
+          "data",
+          "event"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/QuoteSummaryEvent"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "summary"
+            ],
+            "x-extensible-enum": true,
+            "description": "New values may be added; treat unknown values as other."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
+      "WsEventFrameSubscribed": {
+        "type": "object",
+        "description": "On `quotes`: a subscription's first event.",
+        "required": [
+          "topic",
+          "data",
+          "event"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/QuoteSubscribed"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "subscribed"
+            ],
+            "x-extensible-enum": true,
+            "description": "New values may be added; treat unknown values as other."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
+      "WsEventFramePushedQuote": {
+        "type": "object",
+        "description": "On `quotes`: a firm quote pushed during a subscription.",
+        "required": [
+          "topic",
+          "data",
+          "event"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PushedFirmQuote"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "pushedQuote"
+            ],
+            "x-extensible-enum": true,
+            "description": "New values may be added; treat unknown values as other."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
+      "WsEventFramePushedMarketQuote": {
+        "type": "object",
+        "description": "On `quotes`: a market quote pushed during a subscription.",
+        "required": [
+          "topic",
+          "data",
+          "event"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/PushedMarketQuote"
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "pushedMarketQuote"
+            ],
+            "x-extensible-enum": true,
+            "description": "New values may be added; treat unknown values as other."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          }
+        }
+      },
       "WsServerMessageSubscribed": {
         "type": "object",
         "description": "Acknowledge successful subscription. On an `orders:` topic it names the stream its frames are\nnumbered on, the `seq` numbering continues from (0 on a fresh stream) and whether it resumed.",
@@ -72004,46 +72790,29 @@
         }
       },
       "WsServerMessageEvent": {
-        "type": "object",
-        "description": "One committed change of an order on a subscribed `orders:` topic: `data` is the whole order,\nas `GET /api/v1/orders/{orderId}` returns it to this reader.",
-        "required": [
-          "topic",
-          "data",
-          "type"
-        ],
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/Order"
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/WsEventFrame",
+            "description": "One event of a subscribed topic: `event` names it and says what `data` carries."
           },
-          "event": {
-            "type": "string",
-            "description": "On a quotes or prices frame: the event's name exactly as that route's event stream names\nit (an open set, documented on the route); the data field is that event's data. Absent on\nan orders frame."
-          },
-          "placedByYou": {
-            "type": "boolean",
-            "description": "On an `orders:` frame read by a member's session: whether that member placed the order, in the\napp or through one of their own API keys. Absent for an API-key, service-account or OAuth\nreader, when the order names no placer, when a workspace or service-account key placed it, or\nwhen the key is not known here; absent on every other frame. Named by hand: the enum's\n`rename_all` renames variants, never their fields."
-          },
-          "seq": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 0
-          },
-          "stream": {
-            "type": "string",
-            "description": "On an `orders:`, `quotes` or `prices:` frame: its stream and its number on it (contiguous for this reader)."
-          },
-          "topic": {
-            "type": "string"
-          },
-          "type": {
-            "type": "string",
-            "enum": [
-              "event"
+          {
+            "type": "object",
+            "required": [
+              "type"
             ],
-            "x-extensible-enum": true,
-            "description": "New values may be added; treat unknown values as other."
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "event"
+                ],
+                "x-extensible-enum": true,
+                "description": "New values may be added; treat unknown values as other."
+              }
+            }
           }
-        }
+        ],
+        "description": "One event of a subscribed topic: `event` names it and says what `data` carries."
       },
       "WsServerMessageOrderDisplay": {
         "type": "object",
