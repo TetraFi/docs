@@ -665,7 +665,7 @@
                                 "fok"
                               ],
                               "postOnly": true,
-                              "expiry": false,
+                              "expiry": true,
                               "priceBasis": [
                                 "venue"
                               ]
@@ -2905,7 +2905,7 @@
         },
         "responses": {
           "200": {
-            "description": "Firm quotes in quotes, protected estimates in marketQuotes, and each venue's outcome in sources. Both quote lists use the same comparison. Each quote states how it executes and when its order window ends. answeredFrom is venues if any venue was contacted, cache otherwise. A venue ask returns that venue's rows with askedWithin naming the earlier request. Accept: text/event-stream sends the answer as events, each data payload named by the QuoteStreamEvents schema: quote (FirmQuote), marketQuote (MarketQuote), source (QuoteSourceEntry), complete (PairQuoteSet, the first round settled) and error (ApiError, terminal). A fresh request (not keyed, not a requote or a venue ask) sends each quote or marketQuote as soon as its venue answers and the quote is durably recorded, ranked among the quotes sent before it; from then on its id is orderable whatever ends the stream. complete carries every quote of the request with its final rank; with subscribe also subscribed (QuoteSubscribed), pushedQuote (PushedFirmQuote), pushedMarketQuote (PushedMarketQuote), marketQuoteWithdrawn (MarketQuoteWithdrawn), marketQuoteConfirmed (MarketQuoteConfirmed) and subscriptionEnded (QuoteSubscriptionEnded). With subscribe (a subscription, on kind pair or venue) the stream stays open after complete, which marks the first round settled: `subscribed {quoteRequestId, until, minIntervalSeconds}` comes first; whenever a venue refreshes, a pushedQuote or pushedMarketQuote event is sent carrying replaces, the id of the item it supersedes for the same venue account and offer, and pushedAt, when it was sent (at most one push per minIntervalSeconds each, by pushedAt; the replaced id stays orderable until its own expiresAt or orderableUntil, and every pushed id is ordered like any other); `subscriptionEnded {quoteRequestId, at, reason}` comes last (reason windowEnded or serverClosed, an open set), then the stream closes. A subscribed market quote whose price stops refreshing (its feed stopped, or its rebuild named no price) is withdrawn with `marketQuoteWithdrawn {quoteId, reason}` until a later pushedMarketQuote replaces it; one checked again at a newer block whose price moved too little to push is confirmed with `marketQuoteConfirmed {quoteId, block, observedAt}` (no new id; it keeps its price and orderableUntil); a card no feed holds yet at the opening is refreshed once a feed holds it. A venue that does not refresh answers once, and no desk is asked again during a subscription.",
+            "description": "Firm quotes in quotes, protected estimates in marketQuotes, and each venue's outcome in sources. Both quote lists use the same comparison. Each quote states how it executes and when its order window ends. answeredFrom is venues if any venue was contacted, cache otherwise. A venue ask returns that venue's rows with askedWithin naming the earlier request. Accept: text/event-stream sends the answer as events, each data payload named by the QuoteStreamEvents schema: quote (FirmQuote), marketQuote (MarketQuote), source (QuoteSourceEntry), complete (PairQuoteSet, the first round settled) and error (ApiError, terminal). A fresh request (not keyed, not a requote or a venue ask) sends each quote or marketQuote as soon as its venue answers and the quote is durably recorded, ranked among the quotes sent before it; from then on its id is orderable whatever ends the stream. complete carries every quote of the request with its final rank; with subscribe also subscribed (QuoteSubscribed), pushedQuote (PushedFirmQuote), pushedMarketQuote (PushedMarketQuote), marketQuoteWithdrawn (MarketQuoteWithdrawn), marketQuoteConfirmed (MarketQuoteConfirmed) and subscriptionEnded (QuoteSubscriptionEnded). With subscribe (a subscription, on kind pair or venue) the stream stays open after complete, which marks the first round settled: `subscribed {quoteRequestId, until, throttle}` comes first; whenever a venue refreshes, a pushedQuote or pushedMarketQuote event is sent carrying replaces, the id of the item it supersedes for the same venue account and offer, and pushedAt, when it was sent (at most one push per throttle each, by pushedAt: the request's throttle, 250 milliseconds to PT60S, default PT1S; the replaced id stays orderable until its own expiresAt or orderableUntil, and every pushed id is ordered like any other); `subscriptionEnded {quoteRequestId, at, reason}` comes last (reason windowEnded or serverClosed, an open set), then the stream closes. A subscribed market quote whose price stops refreshing (its feed stopped, or its rebuild named no price) is withdrawn with `marketQuoteWithdrawn {quoteId, reason}` until a later pushedMarketQuote replaces it; one checked again at a newer block whose price moved too little to push is confirmed with `marketQuoteConfirmed {quoteId, block, observedAt}` (no new id; it keeps its price and orderableUntil); a card no feed holds yet at the opening is refreshed once a feed holds it. A venue that does not refresh answers once, and no desk is asked again during a subscription.",
             "headers": {
               "RateLimit-Policy": {
                 "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.5: quota and window in seconds, for example `100;w=60`. Sent on every status when a finite limiter counted the request. A token-bucket limiter (the API key's, and per route such as `GET /prices`) reports its burst as the quota and the time to refill that burst at its sustained rate as the window, so `remaining` always counts against this quota: `GET /prices` (240 a minute, at most 40 at once) reads `40;w=10`, the same 4 a second. The applicable policy closest to exhaustion is reported (section 3.2): lowest remaining, then longest reset. On a limiter's 429 this is exactly the policy that refused; if a venue discloses no quota, the headers are absent.",
@@ -27035,6 +27035,16 @@
             ],
             "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator."
           },
+          "offeredAt": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "`ORDER_TYPE_UNSUPPORTED` for an order type not offered for this order: the venues that offer\nit, by venue id as `GET /pairs` names them; empty when no venue offers it. Absent on the\nsigning case and on every other refusal."
+          },
           "permission": {
             "type": [
               "string",
@@ -27837,6 +27847,24 @@
             "type": "string"
           }
         ]
+      },
+      "BracketEntry": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/BracketEntryLimit"
+          },
+          {
+            "$ref": "#/components/schemas/BracketEntryMarket"
+          }
+        ],
+        "description": "A bracket's entry, selected by its `kind`: `limit` or `market`, with the same body as that kind's order.",
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "limit": "#/components/schemas/BracketEntryLimit",
+            "market": "#/components/schemas/BracketEntryMarket"
+          }
+        }
       },
       "BridgeDeliveredBy": {
         "x-extensible-enum": true,
@@ -37285,6 +37313,10 @@
                 "type": "string",
                 "description": "Caller reference supplied when this order was placed: unique in the workspace across every\norder kind, for good (`GET /orders?clientOrderId=` answers this order; two orders placed\nbefore references were unique across kinds may share one, and are then both listed)."
               },
+              "coverage": {
+                "$ref": "#/components/schemas/OrderCoverage",
+                "description": "Whether a waiting order's funds are there for it. Absent on an order that does not wait, or\nwhose funds are held for it."
+              },
               "createdAt": {
                 "type": "string",
                 "format": "date-time",
@@ -37314,6 +37346,10 @@
                 "$ref": "#/components/schemas/FundingModel",
                 "description": "How the trade is funded at the venue, on an order whose quoted source block (which states\nit as its own `fundingModel`) is not served: the venue's declared funding for the account it\nwas sent through (an order worked at its venue: only where the venue cannot lend on that\naccount). A trade funded on credit always keeps its quoted source block, so this is never\n`credit`. Absent where TetraFi has no recorded funding for the order (an order placed before\ncredit funding was recorded, no venue account, a venue that can lend on a worked order, or a\nvenue whose funding depends on more than the account)."
               },
+              "handledBy": {
+                "$ref": "#/components/schemas/OrderHandledBy",
+                "description": "Who holds a waiting order (`venue` or `tetrafi`), and a limit order TetraFi works at a venue\nthat quotes but rests no order. Absent on every other order."
+              },
               "kind": {
                 "$ref": "#/components/schemas/OrderProductKind"
               },
@@ -37321,12 +37357,23 @@
                 "$ref": "#/components/schemas/OrderLastAction",
                 "description": "The last cancel or adjust asked of the order and where it stands (each child carries its\nown). Absent when none was asked."
               },
+              "legs": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Order"
+                },
+                "description": "A list parent's orders (`kind` `oco`, `oto` or `bracket`), each a full order with its own id,\nreadable and cancellable on its own. Absent on every other order."
+              },
               "limitPrice": {
                 "type": [
                   "string",
                   "null"
                 ],
                 "description": "A limit order's price (quote asset per base asset); null on every other order."
+              },
+              "list": {
+                "$ref": "#/components/schemas/OrderListMembership",
+                "description": "The list this order belongs to and its place in it. Absent on an order outside a list."
               },
               "marketQuoteId": {
                 "type": "string",
@@ -37432,6 +37479,10 @@
                 "$ref": "#/components/schemas/OrderReview",
                 "description": "Why the order waits for a person to review it, and since when. Absent unless TetraFi flagged\nit; its status stays as it was."
               },
+              "schedule": {
+                "$ref": "#/components/schemas/OrderSchedule",
+                "description": "Where a TWAP's slices stand. Absent on every other order."
+              },
               "side": {
                 "$ref": "#/components/schemas/OrderSide",
                 "description": "A limit order's side of its pair. Absent on a sell/buy order (each child states the venue's\nside of its own pair)."
@@ -37454,6 +37505,10 @@
                 "$ref": "#/components/schemas/OrderTravelRule",
                 "description": "The Travel Rule data the order was placed with. Shown only to a person who reads the\nworkspace's compliance records (never to an API key); absent for every other reader, and\nwhen the placement named none."
               },
+              "trigger": {
+                "$ref": "#/components/schemas/OrderTrigger",
+                "description": "A waiting order's trigger as it stands. Absent on an order with no trigger."
+              },
               "updatedAt": {
                 "type": "string",
                 "format": "date-time",
@@ -37468,6 +37523,44 @@
           }
         ],
         "description": "The identity, progress and execution every order carries, flattened into its envelope."
+      },
+      "OrderCoverage": {
+        "type": "object",
+        "description": "Whether a waiting order's funds are there for it when it triggers. An unheld order (a stop,\ntake-profit or trailing stop) reserves nothing while it waits.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "held": {
+            "$ref": "#/components/schemas/QuoteCardAmount",
+            "description": "What the venue account holds of the asset the order spends. Absent when it could not be read."
+          },
+          "needed": {
+            "$ref": "#/components/schemas/QuoteCardAmount",
+            "description": "What the order needs when it triggers. Absent when it cannot be known before it triggers."
+          },
+          "status": {
+            "$ref": "#/components/schemas/OrderCoverageStatus",
+            "description": "`covered`, `notCovered` (the account holds less than the order needs) or `unknown` (the\nbalance or the amount needed could not be known, as for a buy that fills at any price)."
+          }
+        }
+      },
+      "OrderCoverageStatus": {
+        "x-extensible-enum": true,
+        "description": "A waiting order's coverage. An open set.\n\nNew values may be added; treat unknown values as other.",
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "covered",
+              "notCovered",
+              "unknown"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
       },
       "OrderDone": {
         "type": "object",
@@ -37737,6 +37830,10 @@
             "type": "string",
             "description": "The venue order this fill belongs to: its `children[].childId`. Absent on an order with no\nvenue orders, such as an Advanced order's route legs."
           },
+          "correctedBy": {
+            "type": "string",
+            "description": "On a voided fill the venue corrected: the `fillId` of the fill that replaces it. Absent on\nevery other fill."
+          },
           "fee": {
             "$ref": "#/components/schemas/OrderFillFee",
             "description": "The fee the venue charged on this fill, as it charged it (never converted; negative is a\nrebate). Absent when the venue did not report it: `unrecordedFees` names that kind."
@@ -37816,6 +37913,10 @@
           "venueOrderId": {
             "type": "string",
             "description": "The venue's own id of the venue order this fill executed on. A venue order an adjust replaced\nkeeps its own id, so a fill names the one it really happened on, which can differ from its\nchild's current venueOrderId. Absent where the fill was recorded without one (fills of a\nworking order recorded before 2026-12-08) or the order has no venue order."
+          },
+          "voided": {
+            "$ref": "#/components/schemas/OrderFillVoid",
+            "description": "When and why the fill was voided: it no longer counts towards the order's fills, fees or\naverage price. Absent on a fill that counts."
           }
         }
       },
@@ -37907,6 +38008,42 @@
           }
         }
       },
+      "OrderFillVoid": {
+        "type": "object",
+        "description": "Why and when a fill was voided: it no longer counts towards the order's fills, fees or\naverage price.",
+        "required": [
+          "at",
+          "reason"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was voided."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/OrderFillVoidReason",
+            "description": "Why it was voided."
+          }
+        }
+      },
+      "OrderFillVoidReason": {
+        "x-extensible-enum": true,
+        "description": "Why a fill was voided. An open set.\n\nNew values may be added; treat unknown values as other.",
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "venueBusted",
+              "corrected",
+              "replacedByTrades"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
       "OrderFillsScope": {
         "x-extensible-enum": true,
         "description": "Which fills an order's `fills` holds: every fill of the order (`all`), or only the most recent\n50 (`latest`; page the rest with `GET /orders/{orderId}/fills`). An open set: read an unknown\nvalue as `latest`.\n\nNew values may be added; treat unknown values as other.",
@@ -37932,6 +38069,22 @@
           }
         },
         "additionalProperties": false
+      },
+      "OrderHandledBy": {
+        "x-extensible-enum": true,
+        "description": "Who holds a waiting order: `venue` (the venue's own order type, resting at the venue, which\ntriggers it) or `tetrafi` (TetraFi watches the price and sends the order when it triggers).\n\nNew values may be added; treat unknown values as other.",
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "venue",
+              "tetrafi"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
       },
       "OrderKind": {
         "x-extensible-enum": true,
@@ -38271,6 +38424,55 @@
           }
         ]
       },
+      "OrderListLeg": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/OrderListLegLimit"
+          },
+          {
+            "$ref": "#/components/schemas/OrderListLegStop"
+          },
+          {
+            "$ref": "#/components/schemas/OrderListLegTakeProfit"
+          },
+          {
+            "$ref": "#/components/schemas/OrderListLegTrailingStop"
+          }
+        ],
+        "description": "One leg of a list, selected by its `kind`: `limit`, `stop`, `takeProfit` or `trailingStop`, with the same body as that kind's order.",
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "limit": "#/components/schemas/OrderListLegLimit",
+            "stop": "#/components/schemas/OrderListLegStop",
+            "takeProfit": "#/components/schemas/OrderListLegTakeProfit",
+            "trailingStop": "#/components/schemas/OrderListLegTrailingStop"
+          }
+        }
+      },
+      "OrderListMembership": {
+        "type": "object",
+        "description": "The list an order belongs to and its place in it.",
+        "required": [
+          "id",
+          "rule",
+          "role"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The list parent's order id (`GET /orders/{orderId}`)."
+          },
+          "role": {
+            "$ref": "#/components/schemas/OrderListRole",
+            "description": "This order's place in the list."
+          },
+          "rule": {
+            "$ref": "#/components/schemas/OrderListRule",
+            "description": "How the list's orders act on each other."
+          }
+        }
+      },
       "OrderListResponse": {
         "type": "object",
         "description": "A page of the workspace's orders, newest first, each as its order read returns it (limit orders\nincluded; external orders with `origin=external`). A status filter keeps reading until the page\nhas `limit` items or the orders end, within a bounded scan: a page shorter than `limit` with a\n`nextCursor` means that scan reached its limit, never that the orders ended. `nextCursor` is\nabsent only on the last page.",
@@ -38301,6 +38503,43 @@
             "description": "Orders this page's scan reached but could not read, each named with its read's error code;\nthe rest of the page is listed normally and the cursor moves past them. Absent when every\norder was read."
           }
         }
+      },
+      "OrderListRole": {
+        "x-extensible-enum": true,
+        "description": "An order's place in its list. An open set.\n\nNew values may be added; treat unknown values as other.",
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "leg",
+              "first",
+              "then",
+              "entry",
+              "takeProfit",
+              "stopLoss"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "OrderListRule": {
+        "x-extensible-enum": true,
+        "description": "How a list's orders act on each other. An open set.\n\nNew values may be added; treat unknown values as other.",
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "oco",
+              "oto",
+              "bracket"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
       },
       "OrderListSort": {
         "type": "string",
@@ -38478,19 +38717,34 @@
       },
       "OrderProductKind": {
         "x-extensible-enum": true,
-        "description": "The product the order is: an order on a firm quote's terms (`quote`), a market order within\nits protection (`market`) or a limit order (`limit`). An open set: treat an unknown value as\nan order to read, never as one of these.\n\nNew values may be added; treat unknown values as other.",
+        "description": "The product the order is: an order on a firm quote's terms (`quote`), a market order within\nits protection (`market`), a limit order (`limit`), a waiting order that triggers at a price\n(`stop`, `takeProfit`, `trailingStop`) or is sent in slices (`twap`), or a list parent (`oco`,\n`oto`, `bracket`) whose `legs` are its orders. An open set: treat an unknown value as an order\nto read, never as one of these.\n\nNew values may be added; treat unknown values as other.",
         "anyOf": [
           {
             "type": "string",
             "enum": [
               "quote",
               "market",
-              "limit"
+              "limit",
+              "stop",
+              "takeProfit",
+              "trailingStop",
+              "twap",
+              "oco",
+              "oto",
+              "bracket"
             ]
           },
           {
             "type": "string"
           }
+        ]
+      },
+      "OrderProtection": {
+        "type": "string",
+        "description": "A market order's protection choice: `default` (the workspace's default slippage) or `none`\n(fills at any price).",
+        "enum": [
+          "default",
+          "none"
         ]
       },
       "OrderProvenance": {
@@ -38597,15 +38851,43 @@
           },
           {
             "$ref": "#/components/schemas/OrderRequestBodyLimit"
+          },
+          {
+            "$ref": "#/components/schemas/OrderRequestBodyStop"
+          },
+          {
+            "$ref": "#/components/schemas/OrderRequestBodyTakeProfit"
+          },
+          {
+            "$ref": "#/components/schemas/OrderRequestBodyTrailingStop"
+          },
+          {
+            "$ref": "#/components/schemas/OrderRequestBodyTwap"
+          },
+          {
+            "$ref": "#/components/schemas/OrderRequestBodyOco"
+          },
+          {
+            "$ref": "#/components/schemas/OrderRequestBodyOto"
+          },
+          {
+            "$ref": "#/components/schemas/OrderRequestBodyBracket"
           }
         ],
-        "description": "The required `kind` selects `quote` (order a firm quote by its `quoteId`, on the quote's terms and according to its `executionStyle`), `market` (take a market quote by its `marketQuoteId`, or ask named venue accounts directly, with at most one protection: `minReceive`, `maxPay` or `slippageBps`; with none only where the route takes an unprotected market order, `GET /pairs` `orderTypes.market.unprotected`) or `limit` (an order at your own price that works at one venue account).",
+        "description": "The required `kind` selects `quote` (order a firm quote by its `quoteId`, on the quote's terms and according to its `executionStyle`), `market` (take a market quote by its `marketQuoteId`, or ask named venue accounts directly, with at most one protection: `minReceive`, `maxPay` or `slippageBps`; with none only where the route takes an unprotected market order, `GET /pairs` `orderTypes.market.unprotected`), `limit` (an order at your own price that works at one venue account), a waiting order that triggers at a price (`stop`, `takeProfit`, `trailingStop`) or is sent in slices over time (`twap`), or a list of orders that act on each other (`oco`, `oto`, `bracket`). A waiting order or list is placed only on a route that offers it (`GET /pairs` `orderTypes.offers`). Treat the set of kinds as open.",
         "discriminator": {
           "propertyName": "kind",
           "mapping": {
+            "bracket": "#/components/schemas/OrderRequestBodyBracket",
             "limit": "#/components/schemas/OrderRequestBodyLimit",
             "market": "#/components/schemas/OrderRequestBodyMarket",
-            "quote": "#/components/schemas/OrderRequestBodyQuote"
+            "oco": "#/components/schemas/OrderRequestBodyOco",
+            "oto": "#/components/schemas/OrderRequestBodyOto",
+            "quote": "#/components/schemas/OrderRequestBodyQuote",
+            "stop": "#/components/schemas/OrderRequestBodyStop",
+            "takeProfit": "#/components/schemas/OrderRequestBodyTakeProfit",
+            "trailingStop": "#/components/schemas/OrderRequestBodyTrailingStop",
+            "twap": "#/components/schemas/OrderRequestBodyTwap"
           }
         }
       },
@@ -38701,6 +38983,47 @@
           }
         }
       },
+      "OrderSchedule": {
+        "type": "object",
+        "description": "Where a TWAP's slices stand.",
+        "required": [
+          "durationSeconds",
+          "intervalSeconds",
+          "slicesSent",
+          "slicesLeft"
+        ],
+        "properties": {
+          "durationSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long the order runs, in seconds.",
+            "minimum": 0
+          },
+          "intervalSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The time between two slices, in seconds.",
+            "minimum": 0
+          },
+          "nextAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the next slice is due. Absent once no slice is left."
+          },
+          "slicesLeft": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many slices are still to send.",
+            "minimum": 0
+          },
+          "slicesSent": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many slices were sent.",
+            "minimum": 0
+          }
+        }
+      },
       "OrderSide": {
         "x-extensible-enum": true,
         "description": "The side of the venue's own pair a child order takes.\n\nNew values may be added; treat unknown values as other.",
@@ -38716,6 +39039,40 @@
             "type": "string"
           }
         ]
+      },
+      "OrderSingleBody": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/OrderSingleBodyMarket"
+          },
+          {
+            "$ref": "#/components/schemas/OrderSingleBodyLimit"
+          },
+          {
+            "$ref": "#/components/schemas/OrderSingleBodyStop"
+          },
+          {
+            "$ref": "#/components/schemas/OrderSingleBodyTakeProfit"
+          },
+          {
+            "$ref": "#/components/schemas/OrderSingleBodyTrailingStop"
+          },
+          {
+            "$ref": "#/components/schemas/OrderSingleBodyTwap"
+          }
+        ],
+        "description": "One order of a list, selected by its `kind`: `market`, `limit`, `stop`, `takeProfit`, `trailingStop` or `twap`, with the same body as that kind's order. A list kind answers LIST_LEGS_INVALID.",
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "limit": "#/components/schemas/OrderSingleBodyLimit",
+            "market": "#/components/schemas/OrderSingleBodyMarket",
+            "stop": "#/components/schemas/OrderSingleBodyStop",
+            "takeProfit": "#/components/schemas/OrderSingleBodyTakeProfit",
+            "trailingStop": "#/components/schemas/OrderSingleBodyTrailingStop",
+            "twap": "#/components/schemas/OrderSingleBodyTwap"
+          }
+        }
       },
       "OrderSlippage": {
         "type": "object",
@@ -39579,6 +39936,24 @@
           }
         ]
       },
+      "OrderThen": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/OrderThenMarket"
+          },
+          {
+            "$ref": "#/components/schemas/OrderThenLimit"
+          }
+        ],
+        "description": "What a triggered order sends, selected by `kind`: `market` (executes at once within its\nprotection, never rests) or `limit` (works at its limit price).",
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "limit": "#/components/schemas/OrderThenLimit",
+            "market": "#/components/schemas/OrderThenMarket"
+          }
+        }
+      },
       "OrderTimeInForce": {
         "x-extensible-enum": true,
         "description": "How long the order may work: `fok` (fill whole at once or nothing, never partly), `ioc` (fill what is there\nnow, the rest is killed) or `gtc` (rest until filled or cancelled). `gtd` appears only on older\nmarket orders, tried again within their limit until they filled or their expireAt passed: a\nmarket order no longer rests or retries, and no new order takes it. A one-shot and an Advanced\norder are `fok`. An open set.\n\nNew values may be added; treat unknown values as other.",
@@ -39735,6 +40110,147 @@
             "description": "The beneficiary name the placement reported (`travelRule.beneficiaryName`), trimmed."
           }
         }
+      },
+      "OrderTrigger": {
+        "type": "object",
+        "description": "A waiting order's trigger as it stands.",
+        "required": [
+          "price",
+          "reference",
+          "status",
+          "source",
+          "asOf"
+        ],
+        "properties": {
+          "asOf": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the trigger's `status` and `currentLevel` were last read."
+          },
+          "currentLevel": {
+            "type": "string",
+            "description": "The reference price as last read, quote asset per base asset. Absent when it could not be\nread, or the venue holds the trigger and does not report it."
+          },
+          "price": {
+            "type": "string",
+            "description": "The trigger price, quote asset per base asset of the route; for a trailing stop, where it\nstands now."
+          },
+          "reference": {
+            "$ref": "#/components/schemas/TriggerReference",
+            "description": "The price compared with it."
+          },
+          "source": {
+            "$ref": "#/components/schemas/OrderTriggerSource",
+            "description": "Where the reference price is read, and whether that feed is live."
+          },
+          "status": {
+            "$ref": "#/components/schemas/OrderTriggerStatus",
+            "description": "Whether it has triggered."
+          }
+        }
+      },
+      "OrderTriggerFeedStatus": {
+        "x-extensible-enum": true,
+        "description": "A trigger feed's status: `live`, or why it cannot trigger now. An open set.\n\nNew values may be added; treat unknown values as other.",
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "live",
+              "stale",
+              "resyncing",
+              "warming",
+              "conflated",
+              "rateBudget",
+              "venue"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "OrderTriggerSource": {
+        "type": "object",
+        "description": "Where a trigger's reference price is read.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/OrderTriggerFeedStatus",
+            "description": "Whether that feed is live. Only a live feed triggers; any other status holds the trigger\nuntil the feed is live again."
+          },
+          "venue": {
+            "$ref": "#/components/schemas/VenueRef",
+            "description": "The venue whose prices the trigger watches. Absent only when the record names a site its\nvenue does not declare."
+          }
+        }
+      },
+      "OrderTriggerStatus": {
+        "x-extensible-enum": true,
+        "description": "Whether a waiting order's trigger has fired. An open set.\n\nNew values may be added; treat unknown values as other.",
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "triggered",
+              "expired"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "OrderTypeOffer": {
+        "type": "object",
+        "description": "One waiting order type a route offers, and on what terms.",
+        "required": [
+          "kind",
+          "handledBy",
+          "triggerReferences",
+          "thenKinds"
+        ],
+        "properties": {
+          "handledBy": {
+            "$ref": "#/components/schemas/OrderHandledBy",
+            "description": "Who holds the order while it waits."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RouteOrderType",
+            "description": "The order type, as `kind` on `POST /orders`."
+          },
+          "maxExpirySeconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The longest `expireAt` the type takes on this route, in seconds from placement. Absent when\nthe route sets no limit, or the type takes no `expireAt`.",
+            "minimum": 0
+          },
+          "thenKinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RouteOrderType"
+            },
+            "description": "What the order can become when it triggers, the values `then.kind` takes on this route\n(market or limit). Empty for a type with no trigger."
+          },
+          "triggerReferences": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TriggerReference"
+            },
+            "description": "The prices its trigger can watch, the values `trigger.reference` takes on this route. Empty\nfor a type with no trigger (twap, and a list, whose legs are offered as their own types)."
+          }
+        }
+      },
+      "OtoThenSizing": {
+        "type": "string",
+        "description": "How an OTO's follow-up is sized.",
+        "enum": [
+          "matchFill",
+          "fixed"
+        ]
       },
       "OwnBankVerification": {
         "type": "object",
@@ -40199,6 +40715,10 @@
             "$ref": "#/components/schemas/IsoDuration",
             "description": "Keep the stream open this long and push a new quote whenever a venue refreshes, an ISO 8601\nduration such as `PT60S`. Only with `Accept: text/event-stream` (otherwise 400\n`INVALID_REQUEST`, `details.field` `subscribe`); a zero or unparsable value is refused the\nsame way. The server ends a subscription at most 120 seconds after it opens: a longer value\nis clamped, and the `subscribed` event's `until` states the end. Each refresh arrives as a\n`pushedQuote` or `pushedMarketQuote` event that names the item it supersedes in `replaces`;\norder the latest by its id. A venue\nwithout a refreshing price or held quote answers once, and no desk is asked again during the\nsubscription. Open subscriptions are limited per API key or member and per workspace (429\n`RATE_LIMITED`, `details.limit` `quoteSubscriptions`)."
           },
+          "throttle": {
+            "$ref": "#/components/schemas/IsoDuration",
+            "description": "The shortest interval between two pushes of one venue account and offer during the\nsubscription, an ISO 8601 duration from 250 milliseconds to PT60S; default PT1S. A card whose venue\nmoves faster is pushed at its newest price once per interval; one that moves slower is pushed\nwhen it moves. The subscribed event states the interval used. Only with subscribe (otherwise\n400 INVALID_REQUEST naming throttle); outside the range, 400 naming throttle."
+          },
           "timeout": {
             "$ref": "#/components/schemas/IsoDuration",
             "description": "Answer deadline, an ISO 8601 duration: the quote set is answered within this long of the\nrequest's arrival, and a venue not priced by then is listed timed out. Default `PT6S`, which\nanswers as soon as every venue settled; at least 100 milliseconds and at most `PT10S`.\nWithout a `timeout`, when this request asks a price of a venue whose price exists only once\nit is asked (a desk that publishes none), that venue may answer until `PT8S`: every other\nvenue still answers within `PT6S` (streamed as it arrives), and the set then waits only for\nthat venue. A request that plans such a venue without asking it for a price keeps `PT6S`.\nA named `timeout` holds for every venue; within it, such a venue may take up to 7.5 seconds\nto answer, and an answer it gave by the deadline is published."
@@ -40446,6 +40966,13 @@
           "market": {
             "$ref": "#/components/schemas/MarketOrderTerms",
             "description": "A market order: a fresh price at execution, protected by your minimum."
+          },
+          "offers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrderTypeOffer"
+            },
+            "description": "The waiting order types the route offers (stop, take-profit, trailing stop, TWAP and the\nlists OCO, OTO and bracket), each with who holds it while it waits. Absent when the route\noffers none. A waiting type is placed only on a route that lists it here."
           },
           "quote": {
             "$ref": "#/components/schemas/QuoteOrderTerms",
@@ -44434,7 +44961,8 @@
               "outcomeUnknown",
               "refused",
               "partiallyFilled",
-              "expired"
+              "expired",
+              "waiting"
             ]
           },
           {
@@ -44456,7 +44984,7 @@
               "pushedAt": {
                 "type": "string",
                 "format": "date-time",
-                "description": "When the server sent this push. Two pushes of one venue account and offer are at least\n`minIntervalSeconds` apart by this time; frames can arrive closer together than they were sent."
+                "description": "When the server sent this push. Two pushes of one venue account and offer are at least\n`throttle` apart by this time; frames can arrive closer together than they were sent."
               },
               "replaces": {
                 "type": "string",
@@ -44481,7 +45009,7 @@
               "pushedAt": {
                 "type": "string",
                 "format": "date-time",
-                "description": "When the server sent this push. Two pushes of one venue account and offer are at least\n`minIntervalSeconds` apart by this time; frames can arrive closer together than they were sent."
+                "description": "When the server sent this push. Two pushes of one venue account and offer are at least\n`throttle` apart by this time; frames can arrive closer together than they were sent."
               },
               "replaces": {
                 "type": "string",
@@ -46457,6 +46985,10 @@
             "$ref": "#/components/schemas/QuoteRequestEchoIsoDuration",
             "description": "Keep the stream open this long and push a new quote whenever a venue refreshes, an ISO 8601\nduration such as `PT60S`. Only with `Accept: text/event-stream` (otherwise 400\n`INVALID_REQUEST`, `details.field` `subscribe`); a zero or unparsable value is refused the\nsame way. The server ends a subscription at most 120 seconds after it opens: a longer value\nis clamped, and the `subscribed` event's `until` states the end. Each refresh arrives as a\n`pushedQuote` or `pushedMarketQuote` event that names the item it supersedes in `replaces`;\norder the latest by its id. A venue\nwithout a refreshing price or held quote answers once, and no desk is asked again during the\nsubscription. Open subscriptions are limited per API key or member and per workspace (429\n`RATE_LIMITED`, `details.limit` `quoteSubscriptions`)."
           },
+          "throttle": {
+            "$ref": "#/components/schemas/QuoteRequestEchoIsoDuration",
+            "description": "The shortest interval between two pushes of one venue account and offer during the\nsubscription, an ISO 8601 duration from 250 milliseconds to PT60S; default PT1S. A card whose venue\nmoves faster is pushed at its newest price once per interval; one that moves slower is pushed\nwhen it moves. The subscribed event states the interval used. Only with subscribe (otherwise\n400 INVALID_REQUEST naming throttle); outside the range, 400 naming throttle."
+          },
           "timeout": {
             "$ref": "#/components/schemas/QuoteRequestEchoIsoDuration",
             "description": "Answer deadline, an ISO 8601 duration: the quote set is answered within this long of the\nrequest's arrival, and a venue not priced by then is listed timed out. Default `PT6S`, which\nanswers as soon as every venue settled; at least 100 milliseconds and at most `PT10S`.\nWithout a `timeout`, when this request asks a price of a venue whose price exists only once\nit is asked (a desk that publishes none), that venue may answer until `PT8S`: every other\nvenue still answers within `PT6S` (streamed as it arrives), and the set then waits only for\nthat venue. A request that plans such a venue without asking it for a price keeps `PT6S`.\nA named `timeout` holds for every venue; within it, such a venue may take up to 7.5 seconds\nto answer, and an answer it gave by the deadline is published."
@@ -47726,18 +48258,16 @@
         "required": [
           "quoteRequestId",
           "until",
-          "minIntervalSeconds"
+          "throttle"
         ],
         "properties": {
-          "minIntervalSeconds": {
-            "type": "integer",
-            "format": "int64",
-            "description": "The shortest interval between two pushes for one venue account and offer.",
-            "minimum": 0
-          },
           "quoteRequestId": {
             "type": "string",
             "description": "The opening request's id; every pushed item belongs to it."
+          },
+          "throttle": {
+            "$ref": "#/components/schemas/IsoDuration",
+            "description": "The shortest interval between two pushes for one venue account and offer: the request's\n`throttle`, or its default (PT1S)."
           },
           "until": {
             "type": "string",
@@ -47748,7 +48278,7 @@
         "example": {
           "quoteRequestId": "rq_01M5Z6TX3X834KT79RBP6X6FQB",
           "until": "2026-12-04T12:01:00Z",
-          "minIntervalSeconds": 1
+          "throttle": "PT1S"
         }
       },
       "QuoteSubscriptionEnded": {
@@ -49880,7 +50410,14 @@
             "enum": [
               "quote",
               "market",
-              "limit"
+              "limit",
+              "stop",
+              "takeProfit",
+              "trailingStop",
+              "twap",
+              "oco",
+              "oto",
+              "bracket"
             ]
           },
           {
@@ -52786,6 +53323,66 @@
           }
         ]
       },
+      "StopOrderRequest": {
+        "type": "object",
+        "description": "The strict body of `kind: \"stop\"` and `kind: \"takeProfit\"`: an order that waits until the\nreference price reaches `trigger.price`, then sends `then`. A stop sells into a falling price or\nbuys into a rising one; a take-profit is the mirror. Prices are quote asset per base asset of\nthe route, as `GET /pairs` and the order book show it, whichever side the order sells.",
+        "required": [
+          "sell",
+          "buy",
+          "trigger",
+          "then"
+        ],
+        "properties": {
+          "buy": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset bought, as on a direct market order."
+          },
+          "buyAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to buy, in buy-Asset units. Exactly one of `sellAmount` and `buyAmount`."
+          },
+          "clientOrderId": {
+            "type": "string",
+            "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens, unique in the workspace\nacross every order kind.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "expireAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the order expires if it has not triggered (good till date). Absent: it waits until it\ntriggers or is cancelled. The longest a route takes is its offer's `maxExpirySeconds`."
+          },
+          "routing": {
+            "$ref": "#/components/schemas/LimitOrderRoutingInput",
+            "description": "How the venue accounts are chosen, as on a direct market order."
+          },
+          "sell": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset sold, as on a direct market order."
+          },
+          "sellAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to sell, in sell-Asset units. Exactly one of `sellAmount` and `buyAmount`."
+          },
+          "then": {
+            "$ref": "#/components/schemas/OrderThen",
+            "description": "What the order sends when it triggers."
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/StopTrigger",
+            "description": "When the order triggers."
+          },
+          "venues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The venue accounts' account ids (acct_…, from the accounts list), as on a direct market order."
+          }
+        },
+        "additionalProperties": false
+      },
       "StopReason": {
         "x-extensible-enum": true,
         "description": "Why a route stopped waiting on its taker.\n\nNew values may be added; treat unknown values as other.",
@@ -52802,6 +53399,24 @@
             "type": "string"
           }
         ]
+      },
+      "StopTrigger": {
+        "type": "object",
+        "description": "When a stop or take-profit triggers: once the reference price reaches `price`.",
+        "required": [
+          "price"
+        ],
+        "properties": {
+          "price": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The trigger price, quote asset per base asset of the route. A price already on the wrong\nside of the market for the order's kind answers TRIGGER_PRICE_INVALID with the current\nlevel."
+          },
+          "reference": {
+            "$ref": "#/components/schemas/TriggerReferenceInput",
+            "description": "The price compared with `price`: `bid`, `ask`, `mid` or `last`. Absent: the route's first\noffered reference. One the route does not offer answers TRIGGER_REFERENCE_UNSUPPORTED with\nthe ones it takes in details.anyOf."
+          }
+        },
+        "additionalProperties": false
       },
       "StreamPatch": {
         "type": "object",
@@ -54817,6 +55432,45 @@
         },
         "additionalProperties": false
       },
+      "TrailingOffset": {
+        "type": "object",
+        "description": "A trailing distance: exactly one of `offsetBps` and `offsetPrice`. Neither, both, or a value\nout of range answers TRAILING_OFFSET_INVALID naming the field.",
+        "properties": {
+          "offsetBps": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The distance in basis points of the best price (1 to 9999).",
+            "minimum": 0
+          },
+          "offsetPrice": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The distance as a price difference, quote asset per base asset of the route."
+          }
+        },
+        "additionalProperties": false
+      },
+      "TrailingStopTrigger": {
+        "type": "object",
+        "description": "When a trailing stop triggers: once the reference price moves `trailing` against the order\nfrom the best price it reached since it became active.",
+        "required": [
+          "trailing"
+        ],
+        "properties": {
+          "activationPrice": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The price at which the order starts trailing, quote asset per base asset of the route.\nAbsent: it trails from placement."
+          },
+          "reference": {
+            "$ref": "#/components/schemas/TriggerReferenceInput",
+            "description": "The price followed: `bid`, `ask`, `mid` or `last`, as on a stop."
+          },
+          "trailing": {
+            "$ref": "#/components/schemas/TrailingOffset",
+            "description": "The distance the trigger price keeps from the best price."
+          }
+        },
+        "additionalProperties": false
+      },
       "TransactionHashes": {
         "type": "object",
         "description": "The settlement's on-chain transactions.",
@@ -54847,6 +55501,47 @@
           "discoverable",
           "hidden"
         ]
+      },
+      "TriggerReference": {
+        "x-extensible-enum": true,
+        "description": "The price a trigger compares with its trigger price: the best bid, the best ask, their mid, or\nthe last trade.\n\nNew values may be added; treat unknown values as other.",
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "bid",
+              "ask",
+              "mid",
+              "last"
+            ]
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "TwapSchedule": {
+        "type": "object",
+        "description": "How long a TWAP runs and how often it sends a slice: `durationSeconds` ÷ `intervalSeconds`\nslices, the first at placement.",
+        "required": [
+          "durationSeconds",
+          "intervalSeconds"
+        ],
+        "properties": {
+          "durationSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How long the order runs, in seconds.",
+            "minimum": 0
+          },
+          "intervalSeconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The time between two slices, in seconds; at most `durationSeconds`.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "TxRef": {
         "allOf": [
@@ -56045,6 +56740,18 @@
               {
                 "$ref": "#/components/schemas/IsoDuration",
                 "description": "Keep the stream open this long and push the venue's new quote whenever it refreshes, as on\na pair request (`subscribe` there): `Accept: text/event-stream` only, at most 120 seconds."
+              }
+            ],
+            "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator."
+          },
+          "throttle": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/IsoDuration",
+                "description": "The shortest interval between two pushes, as on a pair request (throttle there): 250 milliseconds\nto PT60S, default PT1S. Only with subscribe."
               }
             ],
             "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator."
@@ -62638,6 +63345,240 @@
           }
         }
       },
+      "BracketEntryLimit": {
+        "type": "object",
+        "description": "The strict limit order body (`kind: \"limit\"`).",
+        "required": [
+          "kind",
+          "base",
+          "quote",
+          "side",
+          "limitPrice"
+        ],
+        "properties": {
+          "base": {
+            "type": "string",
+            "description": "The base asset's id from `GET /assets` (`BTC`): `quantity` is in this asset."
+          },
+          "clientOrderId": {
+            "type": "string",
+            "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens, unique in the workspace\n(another value answers 400 CLIENT_ORDER_ID_INVALID).",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "expireAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When a `gtc` order expires (good till date), where `orderTypes.limit.expiry` is true: after\nnow and at most 30 days ahead, else 422 EXPIRE_AT_OUT_OF_RANGE with the bound. At that time the\norder is cancelled and ends `expired` (endReason EXPIRE_AT_REACHED), keeping what filled; one\nthat filled in full first ends `filled`. With ioc or fok it answers EXPIRY_UNSUPPORTED."
+          },
+          "filters": {
+            "$ref": "#/components/schemas/OrderFilters",
+            "description": "The venues routing smart may sweep: `{\"venues\": {\"include\": [...]}}` keeps only those,\n`{\"venues\": {\"exclude\": [...]}}` drops them, as `POST /quotes` takes them. An entry is a\nvenue id as `GET /prices` names it (`venue.id`, such as binance-orderbook-testnet, one network\nclass), or its `venue.executionTypeId` or `venue.venueId` (every class). An unknown id answers\nVENUE_UNKNOWN. Without filters every connected venue of the deployment's network class is\nswept; naming venues picks their class, and venues on both classes are refused. With\n`routing` `venues` it is refused with INVALID_REQUEST naming filters."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`limit`.",
+            "enum": [
+              "limit"
+            ]
+          },
+          "limitPrice": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The worst price accepted, quote asset per base asset, on the venue's price tick."
+          },
+          "limitPriceBasis": {
+            "$ref": "#/components/schemas/LimitOrderPriceBasisInput",
+            "description": "What the limit price is compared with: `venue` (default, the venue's price before fees)\nor `allIn`, where `orderTypes.limit.priceBasis` lists it."
+          },
+          "postOnly": {
+            "type": "boolean",
+            "description": "Rest only, never take liquidity. Only with `gtc`, where `orderTypes.limit.postOnly` is true."
+          },
+          "quantity": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "How much base asset to buy or sell, on the venue's lot step. Send exactly one of `quantity`\nand `quoteAmount`."
+          },
+          "quote": {
+            "type": "string",
+            "description": "The quote asset's id from `GET /assets` (`USDT`): `limitPrice` is in this asset per base."
+          },
+          "quoteAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The quote asset amount the order is fixed by, instead of `quantity`. At the limit price a buy\nspends at most this: its base quantity is this amount divided by `limitPrice`, rounded down\nto the venue's lot step. A sell receives at least this, after a fee the venue charges in the\nquote asset: its base quantity is this amount grossed up for that fee (none in `allIn`, whose\nprice includes it), divided by `limitPrice` and rounded up to the lot step, so a whole fill\nat the limit receives at most one lot more. The order read states that quantity; what whole\nlots leave or add is the order's `residual` (`lotRounding`), and a better fill than the limit\nis `priceImprovement`. Too small for one lot or the venue's minimum answers\n`BELOW_MIN_QUANTITY` or `BELOW_MIN_NOTIONAL`; a rounded-up sell the account cannot fund or\nabove the venue's maximum answers `INSUFFICIENT_BALANCE`, `VENUE_BALANCE_HELD_BY_OTHER_ORDER`\nor `ABOVE_MAX_QUANTITY`; each with `details.field` `quoteAmount`, never a smaller quantity."
+          },
+          "routing": {
+            "$ref": "#/components/schemas/LimitOrderRoutingInput",
+            "description": "How the venue accounts are chosen. `venues` (default): the one account `venues` names.\n`smart`: TetraFi sweeps the venues `filters.venues` allows, with `timeInForce: ioc` only (fok\nanswers FOK_MULTI_VENUE_UNSUPPORTED; gtc and gtd answer SMART_ROUTING_UNAVAILABLE).\n\n**What a sweep promises.** A venue's minimum size and minimum notional decide whether a part is\nsent; a part below them is not sent and its share goes to the other venues (never rounded up).\nEach part is capped by the account's fresh spendable balance, the stage cap, the venue's maximum\nand what the order still has open. **Limit mode** (`limitPrice`): every part is an IOC at your\n`limitPrice` rounded to that venue's tick in your favour (buys down, sells up), size rounded down\nto the lot; fees are shown and are outside the price. A sell fixed by `quoteAmount` is the\nexception: each part's share of the amount is grossed for that venue's fee and rounded up to\nits lot, so a whole fill of every part receives at least `quoteAmount`, and a part its account\ncannot fund or the venue's maximum refuses refuses the whole order. **Market mode** (one of `minReceive`,\n`maxPay`, `slippageBps`): your bound is all-in, for the whole order and prorated to what fills:\nselling S with `minReceive` R, you receive net of fees at least R × spent ÷ S; buying B with\n`maxPay` M, you pay including fees at most M × received ÷ B. `slippageBps` is fixed as an\nabsolute bound at admission. A venue whose fee rate is unknown is left out and named. The order\nis never filled beyond its quantity. An IOC that fills part ends `expired` with its fills; one\nthat fills nothing ends `unfilled`. To check this yourself, read the order: its\n`filledQuantity`, `filledQuoteAmount` (before fees), `fees` and `fills`, each child's\n`limitPrice` and `boundBy` (what stopped that part growing: `size`, `limit`, `depth`, `funds`,\n`stageCap` or `venueMaximum`), and `excluded`, every venue that took no part and why."
+          },
+          "side": {
+            "$ref": "#/components/schemas/LimitOrderSide",
+            "description": "`buy` or `sell` the base asset."
+          },
+          "timeInForce": {
+            "$ref": "#/components/schemas/LimitTimeInForce",
+            "description": "`gtc` (default), `ioc` or `fok`, among the values the route's `orderTypes.limit.timeInForce` lists."
+          },
+          "travelRule": {
+            "$ref": "#/components/schemas/QuoteOrderTravelRule",
+            "description": "The beneficiary to report under the Travel Rule, where the workspace's compliance policy\nasks for it on each order (the same field as on a quote order)."
+          },
+          "venues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The account ids (acct_…, from the accounts list, the same id as a quote card's\ntradingSource.financialAccountId) of the venue accounts the order works at; a connection id\nor venue account UUID is refused with INVALID_REQUEST naming venues. Account ids, with routing\nvenues only; refused with routing smart. Required there: exactly one (several answer\nFOK_MULTI_VENUE_UNSUPPORTED with fok, INVALID_REQUEST otherwise)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "BracketEntryMarket": {
+        "type": "object",
+        "description": "The strict market order body (`kind: \"market\"`): either a `marketQuoteId`, or a direct order\n(`sell`, `buy`, exactly one of `sellAmount` and `buyAmount`, and `venues`), never both; and\nat most one protection, `minReceive` (an order that fixes what you pay), `maxPay` (one that\nfixes what you receive) or `slippageBps` (either, measured from what `slippageReference` names).\nWith none (and no workspace maximum slippage), the order runs only where its route takes an\nunprotected market order (`GET /pairs` `orderTypes.market.unprotected`): at an order book, as the\nbook's own market order with no limit price, at whatever the book gives (an order fixing what it\npays; a buy spends exactly its amount, sized in the quote asset); at a desk, at the desk's price\nwhen the order runs. Anywhere else it is refused PROTECTION_REQUIRED.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "acknowledgeHighSlippage": {
+            "type": "boolean",
+            "description": "Accepts a bound more than 10% from the market quote's estimate. The workspace's maximum\nslippage binds whatever this says (WORKSPACE_SLIPPAGE_LIMIT_EXCEEDED)."
+          },
+          "buy": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "A direct order: the Asset bought, as on `POST /quotes`."
+          },
+          "buyAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "A direct order: the exact amount to buy, in buy-Asset units. Exactly one of `sellAmount` and\n`buyAmount`. It is never rounded: more fractional digits than the Asset takes answer 400\nAMOUNT_PRECISION_EXCEEDED before any venue is asked, with the amount at the Asset's places in\ndetails.rounded."
+          },
+          "clientOrderId": {
+            "type": "string",
+            "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens, as on a quote order.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "continuesOrderId": {
+            "type": "string",
+            "description": "As on a quote order: the earlier multi-leg order this one finishes."
+          },
+          "filters": {
+            "$ref": "#/components/schemas/OrderFilters",
+            "description": "Venue ids as `POST /quotes` takes them (VENUE_UNKNOWN for an unknown id), only with `routing`\n`smart`, which a market order answers as `routing` says. With `routing` `venues` it is refused\nwith INVALID_REQUEST naming filters."
+          },
+          "firstStep": {
+            "$ref": "#/components/schemas/ClientFirstStep",
+            "description": "As on a quote order: the market quote's `signing.firstStep`, signed by the source wallet."
+          },
+          "funding": {
+            "$ref": "#/components/schemas/VenueTradeFunding",
+            "description": "As on a quote order: `depositFirst` on a fiat venue's market quote whose balance is short."
+          },
+          "fundingDepositId": {
+            "type": "string",
+            "description": "As on a quote order: the Treasury payout that funded the venue account for this trade."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`market`.",
+            "enum": [
+              "market"
+            ]
+          },
+          "levelId": {
+            "type": "string",
+            "description": "A price level's id (`levelId` on a `firm` or `withinLimit` tier level of `GET /prices` or the\n`prices:<base>-<quote>` topic), with exactly one of `sellAmount` and `buyAmount`: one\nfill-or-kill at that level's price on its venue account, for at most its size. The level\nnames the pair, the side and the account, so the order takes no `marketQuoteId`, `sell`,\n`buy`, `venues`, `routing`, `filters` or protection, and `timeInForce` only `fok`. A level\nwhose tier now stands at another price answers 409 LEVEL_REPLACED with the current level\n(`details.currentLevel`); one no longer offered, 409 LEVEL_WITHDRAWN; nothing is sent."
+          },
+          "marketQuoteId": {
+            "type": "string",
+            "description": "The market quote's id (`mq_` and a ULID), as `POST /quotes` returned it in `marketQuotes`.\nA firm quote's `q_` id is refused with QUOTE_KIND_MISMATCH (order it with `kind: \"quote\"`).\nAbsent on a direct order, which names `sell`, `buy`, an amount and `venues` instead."
+          },
+          "maxPay": {
+            "$ref": "#/components/schemas/QuoteCardAmount",
+            "description": "The most the order accepts to pay, for a market quote that fixes the receive amount: a typed\namount, the asset the order sells and the amount in its units, the same shape as the quote's\nown maxPay (copy it as is). Another asset is refused 400 INVALID_REQUEST naming maxPay. Send at\nmost one protection. A one-venue direct order (no `marketQuoteId`) takes it at the asset's\nprecision, rounded down (never looser), so more digits than the asset allows are not refused;\none that rounds to nothing answers 400 PROTECTION_REQUIRED naming maxPay. By `marketQuoteId`\nmore digits answer 400 AMOUNT_PRECISION_EXCEEDED. A price costing more than the maxPay answers\n409 VENUE_QUOTE_OUTSIDE_BOUNDS with reason orderMaxPayBelowPrice and details.currentPay, that\nprice at the asset's precision rounded up (sent back as maxPay, it covers the price)."
+          },
+          "minReceive": {
+            "$ref": "#/components/schemas/QuoteCardAmount",
+            "description": "The least the order accepts to receive, for a market quote that fixes the pay amount: a typed\namount, the asset the order buys and the amount in its units, the same shape as the quote's\nown minReceive (copy it as is). Another asset is refused 400 INVALID_REQUEST naming\nminReceive. Send at most one protection. A single-venue order holds it absolutely:\na whole fill receives at least this. A smart (`routing: smart`) order holds it per unit: no\nunit fills at a price worse than `sellAmount` ÷ `minReceive`, and what it receives is at least\n`minReceive` prorated to what it spent, so where the venues' whole lots cannot spend the whole\n`sellAmount` it spends a little less and receives proportionally less. A one-venue direct\norder (no `marketQuoteId`) takes it at the asset's precision, rounded up (never looser), so\nmore digits than the asset allows are not refused; by `marketQuoteId` they answer 400\nAMOUNT_PRECISION_EXCEEDED."
+          },
+          "onBehalfOf": {
+            "type": "string",
+            "description": "As on a quote order: the principal a broker's market quote was requested for."
+          },
+          "ownerAuthorization": {
+            "$ref": "#/components/schemas/QuoteOrderOwnerAuthorization",
+            "description": "As on a quote order: the pay wallet owner's approval."
+          },
+          "routing": {
+            "$ref": "#/components/schemas/LimitOrderRoutingInput",
+            "description": "A direct order: how the venue accounts are chosen. `venues` (default): the one account `venues`\nnames. `smart` sweeps immediate-or-cancel only: with `timeInForce` `fok` or none it answers 400\nFOK_MULTI_VENUE_UNSUPPORTED naming timeInForce, and with `venues` 400 INVALID_REQUEST\nnaming venues; nothing is sent. With `ioc` the order is swept: one read of the order book\nacross the workspace's venue accounts (narrowed by `filters.venues`) splits it into at most\neight immediate-or-cancel children, each within the order's protection after its venue's\ntaker fee. No market quote is asked: `slippageBps` applies to that read's estimate. A source\nthat cannot take a child is named in NO_ELIGIBLE_VENUE's `details.excluded`; an unreadable\nbook answers 503 ORDER_BOOK_UNAVAILABLE. A market order by `marketQuoteId` takes no routing\n(INVALID_REQUEST naming routing)."
+          },
+          "sell": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "A direct order: the Asset sold, as on `POST /quotes`."
+          },
+          "sellAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "A direct order: the exact amount to sell, in sell-Asset units. Exactly one of `sellAmount`\nand `buyAmount`. It is never rounded: more fractional digits than the Asset takes answer 400\nAMOUNT_PRECISION_EXCEEDED before any venue is asked, with the amount at the Asset's places in\ndetails.rounded."
+          },
+          "settlementWindowId": {
+            "type": "string",
+            "description": "As on a quote order: the settlement window the trader consents to."
+          },
+          "signature": {
+            "type": "string",
+            "description": "As on a quote order: the taker's signature, required exactly when the market quote's next\nstep asked the taker to sign."
+          },
+          "slippageBps": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The protection as a tolerance from the market quote's estimate (a direct order: the estimate\nof the market quote it takes), in basis points (1 to 9999; 0 is refused): a minimum receive rounded up, or\na maximum pay rounded down, at the Asset's precision. A smart (`routing: smart`) order has no\nmarket quote: its bound is fixed from the plan's own read of the book at admission, rounded\nthe same way at the Asset's precision, and the order states it as `minReceive` or `maxPay`.\n`slippageReference` can name another reference.",
+            "minimum": 0
+          },
+          "slippageReference": {
+            "$ref": "#/components/schemas/SlippageReference",
+            "description": "What `slippageBps` is measured from; send it only with `slippageBps` (alone it answers 400\nINVALID_REQUEST naming slippageReference, as does an unknown value). `quote` is the default\nwherever the order measures from a market quote: the one an order by `marketQuoteId` names, or\nthe one a direct order's own request answers (`routing: best` included), and sending it there\nchanges nothing. A smart (`routing: smart`) order measures from its own read of the book, so\n`quote` on it answers 400 INVALID_REQUEST naming slippageReference. With the mid, the limit is fixed once, at placement: the order's exact\namount at the pair's reference mid, less (a minimum receive, rounded up) or plus (a maximum\npay, rounded down) slippageBps, and every attempt is judged against that limit. The mid\ncarries no fees, so a tolerance measured from it is not all-in. The mid is taken only where the order's execution path measures slippage from\nit; elsewhere it answers 400 PROTECTION_NOT_ACCEPTED naming slippageReference. A mid that could\nnot be read answers 409 REFERENCE_PRICE_UNAVAILABLE, and a pair with no mid 409\nREFERENCE_PRICE_UNSUPPORTED. Nothing is sent in any of these."
+          },
+          "sourceAuthorizationId": {
+            "type": "string",
+            "description": "As on a quote order: an authorization preflight issued for the source leg."
+          },
+          "sourceTransaction": {
+            "type": "string",
+            "description": "As on a quote order: a source transaction the member's wallet already broadcast."
+          },
+          "stepUpProof": {
+            "type": "string",
+            "description": "As on a quote order: a `trade_authorization` step-up proof.",
+            "writeOnly": true
+          },
+          "timeInForce": {
+            "$ref": "#/components/schemas/MarketTimeInForce",
+            "description": "How the order executes at the venue: `fok` (all or nothing: an order sent as `fok` never ends\npartly filled) or `ioc` at a venue that takes it (what fills now; the rest is cancelled). A\nmarket order executes now or fails; it never rests and never waits for a price (that is a\nlimit order), so it takes no `gtd`: `gtd` answers TIME_IN_FORCE_UNSUPPORTED. Absent: `fok` when\nthe order carries a protection (its own, or the workspace maximum slippage), `ioc` when it\ncarries none (a smart sweep must send `ioc`). A venue that does not take the value (`GET /pairs`\n`orderTypes.market.timeInForce`) answers TIME_IN_FORCE_UNSUPPORTED naming what it takes; with no\nprotection, an explicit `fok` where the venue's own market order is not fill-or-kill answers\nTIME_IN_FORCE_UNSUPPORTED too, and a smart sweep's `fok` answers FOK_MULTI_VENUE_UNSUPPORTED."
+          },
+          "tradePreparationId": {
+            "type": "string",
+            "description": "As on a quote order: a venue trade this member already prepared on the quote's connection."
+          },
+          "travelRule": {
+            "$ref": "#/components/schemas/QuoteOrderTravelRule",
+            "description": "As on a quote order: the Travel Rule data the trade carries (a workspace policy may require\nit on every trade, COMPLIANCE_DATA_REQUIRED)."
+          },
+          "venues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A direct order: the venue accounts' account ids (acct_…, from the accounts list, the same id\nas a quote card's tradingSource.financialAccountId); a connection id or venue account UUID is\nrefused with INVALID_REQUEST naming venues. Account ids, with routing venues only; refused with\nrouting smart. Required there: one account (several answer FOK_MULTI_VENUE_UNSUPPORTED with\nfok, INVALID_REQUEST with ioc)."
+          },
+          "wallet": {
+            "type": "string",
+            "description": "As on a quote order: the wallet that pays for an unbound card."
+          }
+        },
+        "additionalProperties": false
+      },
       "CandidateBalanceKnown": {
         "type": "object",
         "required": [
@@ -65150,6 +66091,298 @@
           }
         ]
       },
+      "OrderListLegLimit": {
+        "type": "object",
+        "description": "The strict limit order body (`kind: \"limit\"`).",
+        "required": [
+          "kind",
+          "base",
+          "quote",
+          "side",
+          "limitPrice"
+        ],
+        "properties": {
+          "base": {
+            "type": "string",
+            "description": "The base asset's id from `GET /assets` (`BTC`): `quantity` is in this asset."
+          },
+          "clientOrderId": {
+            "type": "string",
+            "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens, unique in the workspace\n(another value answers 400 CLIENT_ORDER_ID_INVALID).",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "expireAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When a `gtc` order expires (good till date), where `orderTypes.limit.expiry` is true: after\nnow and at most 30 days ahead, else 422 EXPIRE_AT_OUT_OF_RANGE with the bound. At that time the\norder is cancelled and ends `expired` (endReason EXPIRE_AT_REACHED), keeping what filled; one\nthat filled in full first ends `filled`. With ioc or fok it answers EXPIRY_UNSUPPORTED."
+          },
+          "filters": {
+            "$ref": "#/components/schemas/OrderFilters",
+            "description": "The venues routing smart may sweep: `{\"venues\": {\"include\": [...]}}` keeps only those,\n`{\"venues\": {\"exclude\": [...]}}` drops them, as `POST /quotes` takes them. An entry is a\nvenue id as `GET /prices` names it (`venue.id`, such as binance-orderbook-testnet, one network\nclass), or its `venue.executionTypeId` or `venue.venueId` (every class). An unknown id answers\nVENUE_UNKNOWN. Without filters every connected venue of the deployment's network class is\nswept; naming venues picks their class, and venues on both classes are refused. With\n`routing` `venues` it is refused with INVALID_REQUEST naming filters."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`limit`.",
+            "enum": [
+              "limit"
+            ]
+          },
+          "limitPrice": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The worst price accepted, quote asset per base asset, on the venue's price tick."
+          },
+          "limitPriceBasis": {
+            "$ref": "#/components/schemas/LimitOrderPriceBasisInput",
+            "description": "What the limit price is compared with: `venue` (default, the venue's price before fees)\nor `allIn`, where `orderTypes.limit.priceBasis` lists it."
+          },
+          "postOnly": {
+            "type": "boolean",
+            "description": "Rest only, never take liquidity. Only with `gtc`, where `orderTypes.limit.postOnly` is true."
+          },
+          "quantity": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "How much base asset to buy or sell, on the venue's lot step. Send exactly one of `quantity`\nand `quoteAmount`."
+          },
+          "quote": {
+            "type": "string",
+            "description": "The quote asset's id from `GET /assets` (`USDT`): `limitPrice` is in this asset per base."
+          },
+          "quoteAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The quote asset amount the order is fixed by, instead of `quantity`. At the limit price a buy\nspends at most this: its base quantity is this amount divided by `limitPrice`, rounded down\nto the venue's lot step. A sell receives at least this, after a fee the venue charges in the\nquote asset: its base quantity is this amount grossed up for that fee (none in `allIn`, whose\nprice includes it), divided by `limitPrice` and rounded up to the lot step, so a whole fill\nat the limit receives at most one lot more. The order read states that quantity; what whole\nlots leave or add is the order's `residual` (`lotRounding`), and a better fill than the limit\nis `priceImprovement`. Too small for one lot or the venue's minimum answers\n`BELOW_MIN_QUANTITY` or `BELOW_MIN_NOTIONAL`; a rounded-up sell the account cannot fund or\nabove the venue's maximum answers `INSUFFICIENT_BALANCE`, `VENUE_BALANCE_HELD_BY_OTHER_ORDER`\nor `ABOVE_MAX_QUANTITY`; each with `details.field` `quoteAmount`, never a smaller quantity."
+          },
+          "routing": {
+            "$ref": "#/components/schemas/LimitOrderRoutingInput",
+            "description": "How the venue accounts are chosen. `venues` (default): the one account `venues` names.\n`smart`: TetraFi sweeps the venues `filters.venues` allows, with `timeInForce: ioc` only (fok\nanswers FOK_MULTI_VENUE_UNSUPPORTED; gtc and gtd answer SMART_ROUTING_UNAVAILABLE).\n\n**What a sweep promises.** A venue's minimum size and minimum notional decide whether a part is\nsent; a part below them is not sent and its share goes to the other venues (never rounded up).\nEach part is capped by the account's fresh spendable balance, the stage cap, the venue's maximum\nand what the order still has open. **Limit mode** (`limitPrice`): every part is an IOC at your\n`limitPrice` rounded to that venue's tick in your favour (buys down, sells up), size rounded down\nto the lot; fees are shown and are outside the price. A sell fixed by `quoteAmount` is the\nexception: each part's share of the amount is grossed for that venue's fee and rounded up to\nits lot, so a whole fill of every part receives at least `quoteAmount`, and a part its account\ncannot fund or the venue's maximum refuses refuses the whole order. **Market mode** (one of `minReceive`,\n`maxPay`, `slippageBps`): your bound is all-in, for the whole order and prorated to what fills:\nselling S with `minReceive` R, you receive net of fees at least R × spent ÷ S; buying B with\n`maxPay` M, you pay including fees at most M × received ÷ B. `slippageBps` is fixed as an\nabsolute bound at admission. A venue whose fee rate is unknown is left out and named. The order\nis never filled beyond its quantity. An IOC that fills part ends `expired` with its fills; one\nthat fills nothing ends `unfilled`. To check this yourself, read the order: its\n`filledQuantity`, `filledQuoteAmount` (before fees), `fees` and `fills`, each child's\n`limitPrice` and `boundBy` (what stopped that part growing: `size`, `limit`, `depth`, `funds`,\n`stageCap` or `venueMaximum`), and `excluded`, every venue that took no part and why."
+          },
+          "side": {
+            "$ref": "#/components/schemas/LimitOrderSide",
+            "description": "`buy` or `sell` the base asset."
+          },
+          "timeInForce": {
+            "$ref": "#/components/schemas/LimitTimeInForce",
+            "description": "`gtc` (default), `ioc` or `fok`, among the values the route's `orderTypes.limit.timeInForce` lists."
+          },
+          "travelRule": {
+            "$ref": "#/components/schemas/QuoteOrderTravelRule",
+            "description": "The beneficiary to report under the Travel Rule, where the workspace's compliance policy\nasks for it on each order (the same field as on a quote order)."
+          },
+          "venues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The account ids (acct_…, from the accounts list, the same id as a quote card's\ntradingSource.financialAccountId) of the venue accounts the order works at; a connection id\nor venue account UUID is refused with INVALID_REQUEST naming venues. Account ids, with routing\nvenues only; refused with routing smart. Required there: exactly one (several answer\nFOK_MULTI_VENUE_UNSUPPORTED with fok, INVALID_REQUEST otherwise)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OrderListLegStop": {
+        "type": "object",
+        "description": "The strict body of `kind: \"stop\"` and `kind: \"takeProfit\"`: an order that waits until the\nreference price reaches `trigger.price`, then sends `then`. A stop sells into a falling price or\nbuys into a rising one; a take-profit is the mirror. Prices are quote asset per base asset of\nthe route, as `GET /pairs` and the order book show it, whichever side the order sells.",
+        "required": [
+          "kind",
+          "sell",
+          "buy",
+          "trigger",
+          "then"
+        ],
+        "properties": {
+          "buy": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset bought, as on a direct market order."
+          },
+          "buyAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to buy, in buy-Asset units. Exactly one of `sellAmount` and `buyAmount`."
+          },
+          "clientOrderId": {
+            "type": "string",
+            "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens, unique in the workspace\nacross every order kind.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "expireAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the order expires if it has not triggered (good till date). Absent: it waits until it\ntriggers or is cancelled. The longest a route takes is its offer's `maxExpirySeconds`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`stop`.",
+            "enum": [
+              "stop"
+            ]
+          },
+          "routing": {
+            "$ref": "#/components/schemas/LimitOrderRoutingInput",
+            "description": "How the venue accounts are chosen, as on a direct market order."
+          },
+          "sell": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset sold, as on a direct market order."
+          },
+          "sellAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to sell, in sell-Asset units. Exactly one of `sellAmount` and `buyAmount`."
+          },
+          "then": {
+            "$ref": "#/components/schemas/OrderThen",
+            "description": "What the order sends when it triggers."
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/StopTrigger",
+            "description": "When the order triggers."
+          },
+          "venues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The venue accounts' account ids (acct_…, from the accounts list), as on a direct market order."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OrderListLegTakeProfit": {
+        "type": "object",
+        "description": "The strict body of `kind: \"stop\"` and `kind: \"takeProfit\"`: an order that waits until the\nreference price reaches `trigger.price`, then sends `then`. A stop sells into a falling price or\nbuys into a rising one; a take-profit is the mirror. Prices are quote asset per base asset of\nthe route, as `GET /pairs` and the order book show it, whichever side the order sells.",
+        "required": [
+          "kind",
+          "sell",
+          "buy",
+          "trigger",
+          "then"
+        ],
+        "properties": {
+          "buy": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset bought, as on a direct market order."
+          },
+          "buyAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to buy, in buy-Asset units. Exactly one of `sellAmount` and `buyAmount`."
+          },
+          "clientOrderId": {
+            "type": "string",
+            "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens, unique in the workspace\nacross every order kind.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "expireAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the order expires if it has not triggered (good till date). Absent: it waits until it\ntriggers or is cancelled. The longest a route takes is its offer's `maxExpirySeconds`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`takeProfit`.",
+            "enum": [
+              "takeProfit"
+            ]
+          },
+          "routing": {
+            "$ref": "#/components/schemas/LimitOrderRoutingInput",
+            "description": "How the venue accounts are chosen, as on a direct market order."
+          },
+          "sell": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset sold, as on a direct market order."
+          },
+          "sellAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to sell, in sell-Asset units. Exactly one of `sellAmount` and `buyAmount`."
+          },
+          "then": {
+            "$ref": "#/components/schemas/OrderThen",
+            "description": "What the order sends when it triggers."
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/StopTrigger",
+            "description": "When the order triggers."
+          },
+          "venues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The venue accounts' account ids (acct_…, from the accounts list), as on a direct market order."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OrderListLegTrailingStop": {
+        "type": "object",
+        "description": "The strict body of `kind: \"trailingStop\"`: a stop whose trigger price follows the best price at\n`trigger.trailing`'s distance, moving only in the order's favour, then sends `then`.",
+        "required": [
+          "kind",
+          "sell",
+          "buy",
+          "trigger",
+          "then"
+        ],
+        "properties": {
+          "buy": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset bought, as on a direct market order."
+          },
+          "buyAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to buy, in buy-Asset units. Exactly one of `sellAmount` and `buyAmount`."
+          },
+          "clientOrderId": {
+            "type": "string",
+            "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens, unique in the workspace\nacross every order kind.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "expireAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the order expires if it has not triggered (good till date). Absent: it waits until it\ntriggers or is cancelled."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`trailingStop`.",
+            "enum": [
+              "trailingStop"
+            ]
+          },
+          "routing": {
+            "$ref": "#/components/schemas/LimitOrderRoutingInput",
+            "description": "How the venue accounts are chosen, as on a direct market order."
+          },
+          "sell": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset sold, as on a direct market order."
+          },
+          "sellAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to sell, in sell-Asset units. Exactly one of `sellAmount` and `buyAmount`."
+          },
+          "then": {
+            "$ref": "#/components/schemas/OrderThen",
+            "description": "What the order sends when it triggers."
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/TrailingStopTrigger",
+            "description": "When the order triggers."
+          },
+          "venues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The venue accounts' account ids (acct_…, from the accounts list), as on a direct market order."
+          }
+        },
+        "additionalProperties": false
+      },
       "OrderRequestBodyQuote": {
         "type": "object",
         "description": "The strict order body: name a held quote and supply only the approval or evidence it asks for.",
@@ -65407,7 +66640,7 @@
           "expireAt": {
             "type": "string",
             "format": "date-time",
-            "description": "When a `gtc` order expires, where `orderTypes.limit.expiry` is true."
+            "description": "When a `gtc` order expires (good till date), where `orderTypes.limit.expiry` is true: after\nnow and at most 30 days ahead, else 422 EXPIRE_AT_OUT_OF_RANGE with the bound. At that time the\norder is cancelled and ends `expired` (endReason EXPIRE_AT_REACHED), keeping what filled; one\nthat filled in full first ends `filled`. With ioc or fok it answers EXPIRY_UNSUPPORTED."
           },
           "filters": {
             "$ref": "#/components/schemas/OrderFilters",
@@ -65466,6 +66699,874 @@
               "type": "string"
             },
             "description": "The account ids (acct_…, from the accounts list, the same id as a quote card's\ntradingSource.financialAccountId) of the venue accounts the order works at; a connection id\nor venue account UUID is refused with INVALID_REQUEST naming venues. Account ids, with routing\nvenues only; refused with routing smart. Required there: exactly one (several answer\nFOK_MULTI_VENUE_UNSUPPORTED with fok, INVALID_REQUEST otherwise)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OrderRequestBodyStop": {
+        "type": "object",
+        "description": "The strict body of `kind: \"stop\"` and `kind: \"takeProfit\"`: an order that waits until the\nreference price reaches `trigger.price`, then sends `then`. A stop sells into a falling price or\nbuys into a rising one; a take-profit is the mirror. Prices are quote asset per base asset of\nthe route, as `GET /pairs` and the order book show it, whichever side the order sells.",
+        "required": [
+          "kind",
+          "sell",
+          "buy",
+          "trigger",
+          "then"
+        ],
+        "properties": {
+          "buy": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset bought, as on a direct market order."
+          },
+          "buyAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to buy, in buy-Asset units. Exactly one of `sellAmount` and `buyAmount`."
+          },
+          "clientOrderId": {
+            "type": "string",
+            "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens, unique in the workspace\nacross every order kind.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "expireAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the order expires if it has not triggered (good till date). Absent: it waits until it\ntriggers or is cancelled. The longest a route takes is its offer's `maxExpirySeconds`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`stop`.",
+            "enum": [
+              "stop"
+            ]
+          },
+          "routing": {
+            "$ref": "#/components/schemas/LimitOrderRoutingInput",
+            "description": "How the venue accounts are chosen, as on a direct market order."
+          },
+          "sell": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset sold, as on a direct market order."
+          },
+          "sellAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to sell, in sell-Asset units. Exactly one of `sellAmount` and `buyAmount`."
+          },
+          "then": {
+            "$ref": "#/components/schemas/OrderThen",
+            "description": "What the order sends when it triggers."
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/StopTrigger",
+            "description": "When the order triggers."
+          },
+          "venues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The venue accounts' account ids (acct_…, from the accounts list), as on a direct market order."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OrderRequestBodyTakeProfit": {
+        "type": "object",
+        "description": "The strict body of `kind: \"stop\"` and `kind: \"takeProfit\"`: an order that waits until the\nreference price reaches `trigger.price`, then sends `then`. A stop sells into a falling price or\nbuys into a rising one; a take-profit is the mirror. Prices are quote asset per base asset of\nthe route, as `GET /pairs` and the order book show it, whichever side the order sells.",
+        "required": [
+          "kind",
+          "sell",
+          "buy",
+          "trigger",
+          "then"
+        ],
+        "properties": {
+          "buy": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset bought, as on a direct market order."
+          },
+          "buyAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to buy, in buy-Asset units. Exactly one of `sellAmount` and `buyAmount`."
+          },
+          "clientOrderId": {
+            "type": "string",
+            "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens, unique in the workspace\nacross every order kind.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "expireAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the order expires if it has not triggered (good till date). Absent: it waits until it\ntriggers or is cancelled. The longest a route takes is its offer's `maxExpirySeconds`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`takeProfit`.",
+            "enum": [
+              "takeProfit"
+            ]
+          },
+          "routing": {
+            "$ref": "#/components/schemas/LimitOrderRoutingInput",
+            "description": "How the venue accounts are chosen, as on a direct market order."
+          },
+          "sell": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset sold, as on a direct market order."
+          },
+          "sellAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to sell, in sell-Asset units. Exactly one of `sellAmount` and `buyAmount`."
+          },
+          "then": {
+            "$ref": "#/components/schemas/OrderThen",
+            "description": "What the order sends when it triggers."
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/StopTrigger",
+            "description": "When the order triggers."
+          },
+          "venues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The venue accounts' account ids (acct_…, from the accounts list), as on a direct market order."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OrderRequestBodyTrailingStop": {
+        "type": "object",
+        "description": "The strict body of `kind: \"trailingStop\"`: a stop whose trigger price follows the best price at\n`trigger.trailing`'s distance, moving only in the order's favour, then sends `then`.",
+        "required": [
+          "kind",
+          "sell",
+          "buy",
+          "trigger",
+          "then"
+        ],
+        "properties": {
+          "buy": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset bought, as on a direct market order."
+          },
+          "buyAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to buy, in buy-Asset units. Exactly one of `sellAmount` and `buyAmount`."
+          },
+          "clientOrderId": {
+            "type": "string",
+            "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens, unique in the workspace\nacross every order kind.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "expireAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the order expires if it has not triggered (good till date). Absent: it waits until it\ntriggers or is cancelled."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`trailingStop`.",
+            "enum": [
+              "trailingStop"
+            ]
+          },
+          "routing": {
+            "$ref": "#/components/schemas/LimitOrderRoutingInput",
+            "description": "How the venue accounts are chosen, as on a direct market order."
+          },
+          "sell": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset sold, as on a direct market order."
+          },
+          "sellAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to sell, in sell-Asset units. Exactly one of `sellAmount` and `buyAmount`."
+          },
+          "then": {
+            "$ref": "#/components/schemas/OrderThen",
+            "description": "What the order sends when it triggers."
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/TrailingStopTrigger",
+            "description": "When the order triggers."
+          },
+          "venues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The venue accounts' account ids (acct_…, from the accounts list), as on a direct market order."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OrderRequestBodyTwap": {
+        "type": "object",
+        "description": "The strict body of `kind: \"twap\"`: the amount split into equal slices, one sent every\n`schedule.intervalSeconds` over `schedule.durationSeconds`, each a market order that executes at\nonce within its protection or not at all.",
+        "required": [
+          "kind",
+          "sell",
+          "buy",
+          "schedule"
+        ],
+        "properties": {
+          "buy": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset bought, as on a direct market order."
+          },
+          "buyAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to buy over the whole schedule, in buy-Asset units. Exactly one of\n`sellAmount` and `buyAmount`."
+          },
+          "clientOrderId": {
+            "type": "string",
+            "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens, unique in the workspace\nacross every order kind.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`twap`.",
+            "enum": [
+              "twap"
+            ]
+          },
+          "protection": {
+            "$ref": "#/components/schemas/OrderProtection",
+            "description": "Each slice's protection: `default` (the workspace's default slippage, measured from the\nslice's own price) or `none` (each slice fills at any price). Absent: `default`."
+          },
+          "routing": {
+            "$ref": "#/components/schemas/LimitOrderRoutingInput",
+            "description": "How each slice's venue accounts are chosen, as on a direct market order."
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/TwapSchedule",
+            "description": "How long the order runs and how often it sends a slice. A schedule the order cannot run\nanswers TWAP_SCHEDULE_INVALID naming the field."
+          },
+          "sell": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset sold, as on a direct market order."
+          },
+          "sellAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to sell over the whole schedule, in sell-Asset units. Exactly one of\n`sellAmount` and `buyAmount`."
+          },
+          "slippageBps": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Each slice's slippage tolerance, in basis points (1 to 9999), in place of the workspace's\ndefault. Not with `protection` `none`.",
+            "minimum": 0
+          },
+          "venues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The venue accounts' account ids (acct_…, from the accounts list), as on a direct market order."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OrderRequestBodyOco": {
+        "type": "object",
+        "description": "The strict body of `kind: \"oco\"`: two orders on the same pair where the first to fill cancels\nthe other.",
+        "required": [
+          "kind",
+          "legs"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`oco`.",
+            "enum": [
+              "oco"
+            ]
+          },
+          "legs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrderListLeg"
+            },
+            "description": "Exactly two legs, each a `limit`, `stop`, `takeProfit` or `trailingStop` body. Another count\nor kind answers LIST_LEGS_INVALID naming legs.",
+            "maxItems": 2,
+            "minItems": 2
+          }
+        },
+        "additionalProperties": false
+      },
+      "OrderRequestBodyOto": {
+        "type": "object",
+        "description": "The strict body of `kind: \"oto\"`: `first`, and once it fills, `then`.",
+        "required": [
+          "kind",
+          "first",
+          "then"
+        ],
+        "properties": {
+          "first": {
+            "$ref": "#/components/schemas/OrderSingleBody",
+            "description": "The first order."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`oto`.",
+            "enum": [
+              "oto"
+            ]
+          },
+          "then": {
+            "$ref": "#/components/schemas/OrderSingleBody",
+            "description": "The follow-up, placed once `first` fills."
+          },
+          "thenSizing": {
+            "$ref": "#/components/schemas/OtoThenSizing",
+            "description": "How the follow-up is sized: `matchFill` (what `first` filled) or `fixed` (its own amount).\nAbsent: `matchFill` where `then` sells what `first` buys, else `fixed`. `matchFill` where the\nfollow-up sells another asset answers LIST_LEGS_INVALID naming thenSizing."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OrderRequestBodyBracket": {
+        "type": "object",
+        "description": "The strict body of `kind: \"bracket\"`: an entry, and once it fills, a take-profit and a\nstop-loss where the first to fill cancels the other.",
+        "required": [
+          "kind",
+          "entry",
+          "takeProfit",
+          "stopLoss"
+        ],
+        "properties": {
+          "entry": {
+            "$ref": "#/components/schemas/BracketEntry",
+            "description": "The entry order, a `limit` or `market` body."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`bracket`.",
+            "enum": [
+              "bracket"
+            ]
+          },
+          "stopLoss": {
+            "$ref": "#/components/schemas/StopOrderRequest",
+            "description": "The stop-loss placed once the entry fills."
+          },
+          "takeProfit": {
+            "$ref": "#/components/schemas/StopOrderRequest",
+            "description": "The take-profit placed once the entry fills."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OrderSingleBodyMarket": {
+        "type": "object",
+        "description": "The strict market order body (`kind: \"market\"`): either a `marketQuoteId`, or a direct order\n(`sell`, `buy`, exactly one of `sellAmount` and `buyAmount`, and `venues`), never both; and\nat most one protection, `minReceive` (an order that fixes what you pay), `maxPay` (one that\nfixes what you receive) or `slippageBps` (either, measured from what `slippageReference` names).\nWith none (and no workspace maximum slippage), the order runs only where its route takes an\nunprotected market order (`GET /pairs` `orderTypes.market.unprotected`): at an order book, as the\nbook's own market order with no limit price, at whatever the book gives (an order fixing what it\npays; a buy spends exactly its amount, sized in the quote asset); at a desk, at the desk's price\nwhen the order runs. Anywhere else it is refused PROTECTION_REQUIRED.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "acknowledgeHighSlippage": {
+            "type": "boolean",
+            "description": "Accepts a bound more than 10% from the market quote's estimate. The workspace's maximum\nslippage binds whatever this says (WORKSPACE_SLIPPAGE_LIMIT_EXCEEDED)."
+          },
+          "buy": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "A direct order: the Asset bought, as on `POST /quotes`."
+          },
+          "buyAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "A direct order: the exact amount to buy, in buy-Asset units. Exactly one of `sellAmount` and\n`buyAmount`. It is never rounded: more fractional digits than the Asset takes answer 400\nAMOUNT_PRECISION_EXCEEDED before any venue is asked, with the amount at the Asset's places in\ndetails.rounded."
+          },
+          "clientOrderId": {
+            "type": "string",
+            "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens, as on a quote order.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "continuesOrderId": {
+            "type": "string",
+            "description": "As on a quote order: the earlier multi-leg order this one finishes."
+          },
+          "filters": {
+            "$ref": "#/components/schemas/OrderFilters",
+            "description": "Venue ids as `POST /quotes` takes them (VENUE_UNKNOWN for an unknown id), only with `routing`\n`smart`, which a market order answers as `routing` says. With `routing` `venues` it is refused\nwith INVALID_REQUEST naming filters."
+          },
+          "firstStep": {
+            "$ref": "#/components/schemas/ClientFirstStep",
+            "description": "As on a quote order: the market quote's `signing.firstStep`, signed by the source wallet."
+          },
+          "funding": {
+            "$ref": "#/components/schemas/VenueTradeFunding",
+            "description": "As on a quote order: `depositFirst` on a fiat venue's market quote whose balance is short."
+          },
+          "fundingDepositId": {
+            "type": "string",
+            "description": "As on a quote order: the Treasury payout that funded the venue account for this trade."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`market`.",
+            "enum": [
+              "market"
+            ]
+          },
+          "levelId": {
+            "type": "string",
+            "description": "A price level's id (`levelId` on a `firm` or `withinLimit` tier level of `GET /prices` or the\n`prices:<base>-<quote>` topic), with exactly one of `sellAmount` and `buyAmount`: one\nfill-or-kill at that level's price on its venue account, for at most its size. The level\nnames the pair, the side and the account, so the order takes no `marketQuoteId`, `sell`,\n`buy`, `venues`, `routing`, `filters` or protection, and `timeInForce` only `fok`. A level\nwhose tier now stands at another price answers 409 LEVEL_REPLACED with the current level\n(`details.currentLevel`); one no longer offered, 409 LEVEL_WITHDRAWN; nothing is sent."
+          },
+          "marketQuoteId": {
+            "type": "string",
+            "description": "The market quote's id (`mq_` and a ULID), as `POST /quotes` returned it in `marketQuotes`.\nA firm quote's `q_` id is refused with QUOTE_KIND_MISMATCH (order it with `kind: \"quote\"`).\nAbsent on a direct order, which names `sell`, `buy`, an amount and `venues` instead."
+          },
+          "maxPay": {
+            "$ref": "#/components/schemas/QuoteCardAmount",
+            "description": "The most the order accepts to pay, for a market quote that fixes the receive amount: a typed\namount, the asset the order sells and the amount in its units, the same shape as the quote's\nown maxPay (copy it as is). Another asset is refused 400 INVALID_REQUEST naming maxPay. Send at\nmost one protection. A one-venue direct order (no `marketQuoteId`) takes it at the asset's\nprecision, rounded down (never looser), so more digits than the asset allows are not refused;\none that rounds to nothing answers 400 PROTECTION_REQUIRED naming maxPay. By `marketQuoteId`\nmore digits answer 400 AMOUNT_PRECISION_EXCEEDED. A price costing more than the maxPay answers\n409 VENUE_QUOTE_OUTSIDE_BOUNDS with reason orderMaxPayBelowPrice and details.currentPay, that\nprice at the asset's precision rounded up (sent back as maxPay, it covers the price)."
+          },
+          "minReceive": {
+            "$ref": "#/components/schemas/QuoteCardAmount",
+            "description": "The least the order accepts to receive, for a market quote that fixes the pay amount: a typed\namount, the asset the order buys and the amount in its units, the same shape as the quote's\nown minReceive (copy it as is). Another asset is refused 400 INVALID_REQUEST naming\nminReceive. Send at most one protection. A single-venue order holds it absolutely:\na whole fill receives at least this. A smart (`routing: smart`) order holds it per unit: no\nunit fills at a price worse than `sellAmount` ÷ `minReceive`, and what it receives is at least\n`minReceive` prorated to what it spent, so where the venues' whole lots cannot spend the whole\n`sellAmount` it spends a little less and receives proportionally less. A one-venue direct\norder (no `marketQuoteId`) takes it at the asset's precision, rounded up (never looser), so\nmore digits than the asset allows are not refused; by `marketQuoteId` they answer 400\nAMOUNT_PRECISION_EXCEEDED."
+          },
+          "onBehalfOf": {
+            "type": "string",
+            "description": "As on a quote order: the principal a broker's market quote was requested for."
+          },
+          "ownerAuthorization": {
+            "$ref": "#/components/schemas/QuoteOrderOwnerAuthorization",
+            "description": "As on a quote order: the pay wallet owner's approval."
+          },
+          "routing": {
+            "$ref": "#/components/schemas/LimitOrderRoutingInput",
+            "description": "A direct order: how the venue accounts are chosen. `venues` (default): the one account `venues`\nnames. `smart` sweeps immediate-or-cancel only: with `timeInForce` `fok` or none it answers 400\nFOK_MULTI_VENUE_UNSUPPORTED naming timeInForce, and with `venues` 400 INVALID_REQUEST\nnaming venues; nothing is sent. With `ioc` the order is swept: one read of the order book\nacross the workspace's venue accounts (narrowed by `filters.venues`) splits it into at most\neight immediate-or-cancel children, each within the order's protection after its venue's\ntaker fee. No market quote is asked: `slippageBps` applies to that read's estimate. A source\nthat cannot take a child is named in NO_ELIGIBLE_VENUE's `details.excluded`; an unreadable\nbook answers 503 ORDER_BOOK_UNAVAILABLE. A market order by `marketQuoteId` takes no routing\n(INVALID_REQUEST naming routing)."
+          },
+          "sell": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "A direct order: the Asset sold, as on `POST /quotes`."
+          },
+          "sellAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "A direct order: the exact amount to sell, in sell-Asset units. Exactly one of `sellAmount`\nand `buyAmount`. It is never rounded: more fractional digits than the Asset takes answer 400\nAMOUNT_PRECISION_EXCEEDED before any venue is asked, with the amount at the Asset's places in\ndetails.rounded."
+          },
+          "settlementWindowId": {
+            "type": "string",
+            "description": "As on a quote order: the settlement window the trader consents to."
+          },
+          "signature": {
+            "type": "string",
+            "description": "As on a quote order: the taker's signature, required exactly when the market quote's next\nstep asked the taker to sign."
+          },
+          "slippageBps": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The protection as a tolerance from the market quote's estimate (a direct order: the estimate\nof the market quote it takes), in basis points (1 to 9999; 0 is refused): a minimum receive rounded up, or\na maximum pay rounded down, at the Asset's precision. A smart (`routing: smart`) order has no\nmarket quote: its bound is fixed from the plan's own read of the book at admission, rounded\nthe same way at the Asset's precision, and the order states it as `minReceive` or `maxPay`.\n`slippageReference` can name another reference.",
+            "minimum": 0
+          },
+          "slippageReference": {
+            "$ref": "#/components/schemas/SlippageReference",
+            "description": "What `slippageBps` is measured from; send it only with `slippageBps` (alone it answers 400\nINVALID_REQUEST naming slippageReference, as does an unknown value). `quote` is the default\nwherever the order measures from a market quote: the one an order by `marketQuoteId` names, or\nthe one a direct order's own request answers (`routing: best` included), and sending it there\nchanges nothing. A smart (`routing: smart`) order measures from its own read of the book, so\n`quote` on it answers 400 INVALID_REQUEST naming slippageReference. With the mid, the limit is fixed once, at placement: the order's exact\namount at the pair's reference mid, less (a minimum receive, rounded up) or plus (a maximum\npay, rounded down) slippageBps, and every attempt is judged against that limit. The mid\ncarries no fees, so a tolerance measured from it is not all-in. The mid is taken only where the order's execution path measures slippage from\nit; elsewhere it answers 400 PROTECTION_NOT_ACCEPTED naming slippageReference. A mid that could\nnot be read answers 409 REFERENCE_PRICE_UNAVAILABLE, and a pair with no mid 409\nREFERENCE_PRICE_UNSUPPORTED. Nothing is sent in any of these."
+          },
+          "sourceAuthorizationId": {
+            "type": "string",
+            "description": "As on a quote order: an authorization preflight issued for the source leg."
+          },
+          "sourceTransaction": {
+            "type": "string",
+            "description": "As on a quote order: a source transaction the member's wallet already broadcast."
+          },
+          "stepUpProof": {
+            "type": "string",
+            "description": "As on a quote order: a `trade_authorization` step-up proof.",
+            "writeOnly": true
+          },
+          "timeInForce": {
+            "$ref": "#/components/schemas/MarketTimeInForce",
+            "description": "How the order executes at the venue: `fok` (all or nothing: an order sent as `fok` never ends\npartly filled) or `ioc` at a venue that takes it (what fills now; the rest is cancelled). A\nmarket order executes now or fails; it never rests and never waits for a price (that is a\nlimit order), so it takes no `gtd`: `gtd` answers TIME_IN_FORCE_UNSUPPORTED. Absent: `fok` when\nthe order carries a protection (its own, or the workspace maximum slippage), `ioc` when it\ncarries none (a smart sweep must send `ioc`). A venue that does not take the value (`GET /pairs`\n`orderTypes.market.timeInForce`) answers TIME_IN_FORCE_UNSUPPORTED naming what it takes; with no\nprotection, an explicit `fok` where the venue's own market order is not fill-or-kill answers\nTIME_IN_FORCE_UNSUPPORTED too, and a smart sweep's `fok` answers FOK_MULTI_VENUE_UNSUPPORTED."
+          },
+          "tradePreparationId": {
+            "type": "string",
+            "description": "As on a quote order: a venue trade this member already prepared on the quote's connection."
+          },
+          "travelRule": {
+            "$ref": "#/components/schemas/QuoteOrderTravelRule",
+            "description": "As on a quote order: the Travel Rule data the trade carries (a workspace policy may require\nit on every trade, COMPLIANCE_DATA_REQUIRED)."
+          },
+          "venues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A direct order: the venue accounts' account ids (acct_…, from the accounts list, the same id\nas a quote card's tradingSource.financialAccountId); a connection id or venue account UUID is\nrefused with INVALID_REQUEST naming venues. Account ids, with routing venues only; refused with\nrouting smart. Required there: one account (several answer FOK_MULTI_VENUE_UNSUPPORTED with\nfok, INVALID_REQUEST with ioc)."
+          },
+          "wallet": {
+            "type": "string",
+            "description": "As on a quote order: the wallet that pays for an unbound card."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OrderSingleBodyLimit": {
+        "type": "object",
+        "description": "The strict limit order body (`kind: \"limit\"`).",
+        "required": [
+          "kind",
+          "base",
+          "quote",
+          "side",
+          "limitPrice"
+        ],
+        "properties": {
+          "base": {
+            "type": "string",
+            "description": "The base asset's id from `GET /assets` (`BTC`): `quantity` is in this asset."
+          },
+          "clientOrderId": {
+            "type": "string",
+            "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens, unique in the workspace\n(another value answers 400 CLIENT_ORDER_ID_INVALID).",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "expireAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When a `gtc` order expires (good till date), where `orderTypes.limit.expiry` is true: after\nnow and at most 30 days ahead, else 422 EXPIRE_AT_OUT_OF_RANGE with the bound. At that time the\norder is cancelled and ends `expired` (endReason EXPIRE_AT_REACHED), keeping what filled; one\nthat filled in full first ends `filled`. With ioc or fok it answers EXPIRY_UNSUPPORTED."
+          },
+          "filters": {
+            "$ref": "#/components/schemas/OrderFilters",
+            "description": "The venues routing smart may sweep: `{\"venues\": {\"include\": [...]}}` keeps only those,\n`{\"venues\": {\"exclude\": [...]}}` drops them, as `POST /quotes` takes them. An entry is a\nvenue id as `GET /prices` names it (`venue.id`, such as binance-orderbook-testnet, one network\nclass), or its `venue.executionTypeId` or `venue.venueId` (every class). An unknown id answers\nVENUE_UNKNOWN. Without filters every connected venue of the deployment's network class is\nswept; naming venues picks their class, and venues on both classes are refused. With\n`routing` `venues` it is refused with INVALID_REQUEST naming filters."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`limit`.",
+            "enum": [
+              "limit"
+            ]
+          },
+          "limitPrice": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The worst price accepted, quote asset per base asset, on the venue's price tick."
+          },
+          "limitPriceBasis": {
+            "$ref": "#/components/schemas/LimitOrderPriceBasisInput",
+            "description": "What the limit price is compared with: `venue` (default, the venue's price before fees)\nor `allIn`, where `orderTypes.limit.priceBasis` lists it."
+          },
+          "postOnly": {
+            "type": "boolean",
+            "description": "Rest only, never take liquidity. Only with `gtc`, where `orderTypes.limit.postOnly` is true."
+          },
+          "quantity": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "How much base asset to buy or sell, on the venue's lot step. Send exactly one of `quantity`\nand `quoteAmount`."
+          },
+          "quote": {
+            "type": "string",
+            "description": "The quote asset's id from `GET /assets` (`USDT`): `limitPrice` is in this asset per base."
+          },
+          "quoteAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The quote asset amount the order is fixed by, instead of `quantity`. At the limit price a buy\nspends at most this: its base quantity is this amount divided by `limitPrice`, rounded down\nto the venue's lot step. A sell receives at least this, after a fee the venue charges in the\nquote asset: its base quantity is this amount grossed up for that fee (none in `allIn`, whose\nprice includes it), divided by `limitPrice` and rounded up to the lot step, so a whole fill\nat the limit receives at most one lot more. The order read states that quantity; what whole\nlots leave or add is the order's `residual` (`lotRounding`), and a better fill than the limit\nis `priceImprovement`. Too small for one lot or the venue's minimum answers\n`BELOW_MIN_QUANTITY` or `BELOW_MIN_NOTIONAL`; a rounded-up sell the account cannot fund or\nabove the venue's maximum answers `INSUFFICIENT_BALANCE`, `VENUE_BALANCE_HELD_BY_OTHER_ORDER`\nor `ABOVE_MAX_QUANTITY`; each with `details.field` `quoteAmount`, never a smaller quantity."
+          },
+          "routing": {
+            "$ref": "#/components/schemas/LimitOrderRoutingInput",
+            "description": "How the venue accounts are chosen. `venues` (default): the one account `venues` names.\n`smart`: TetraFi sweeps the venues `filters.venues` allows, with `timeInForce: ioc` only (fok\nanswers FOK_MULTI_VENUE_UNSUPPORTED; gtc and gtd answer SMART_ROUTING_UNAVAILABLE).\n\n**What a sweep promises.** A venue's minimum size and minimum notional decide whether a part is\nsent; a part below them is not sent and its share goes to the other venues (never rounded up).\nEach part is capped by the account's fresh spendable balance, the stage cap, the venue's maximum\nand what the order still has open. **Limit mode** (`limitPrice`): every part is an IOC at your\n`limitPrice` rounded to that venue's tick in your favour (buys down, sells up), size rounded down\nto the lot; fees are shown and are outside the price. A sell fixed by `quoteAmount` is the\nexception: each part's share of the amount is grossed for that venue's fee and rounded up to\nits lot, so a whole fill of every part receives at least `quoteAmount`, and a part its account\ncannot fund or the venue's maximum refuses refuses the whole order. **Market mode** (one of `minReceive`,\n`maxPay`, `slippageBps`): your bound is all-in, for the whole order and prorated to what fills:\nselling S with `minReceive` R, you receive net of fees at least R × spent ÷ S; buying B with\n`maxPay` M, you pay including fees at most M × received ÷ B. `slippageBps` is fixed as an\nabsolute bound at admission. A venue whose fee rate is unknown is left out and named. The order\nis never filled beyond its quantity. An IOC that fills part ends `expired` with its fills; one\nthat fills nothing ends `unfilled`. To check this yourself, read the order: its\n`filledQuantity`, `filledQuoteAmount` (before fees), `fees` and `fills`, each child's\n`limitPrice` and `boundBy` (what stopped that part growing: `size`, `limit`, `depth`, `funds`,\n`stageCap` or `venueMaximum`), and `excluded`, every venue that took no part and why."
+          },
+          "side": {
+            "$ref": "#/components/schemas/LimitOrderSide",
+            "description": "`buy` or `sell` the base asset."
+          },
+          "timeInForce": {
+            "$ref": "#/components/schemas/LimitTimeInForce",
+            "description": "`gtc` (default), `ioc` or `fok`, among the values the route's `orderTypes.limit.timeInForce` lists."
+          },
+          "travelRule": {
+            "$ref": "#/components/schemas/QuoteOrderTravelRule",
+            "description": "The beneficiary to report under the Travel Rule, where the workspace's compliance policy\nasks for it on each order (the same field as on a quote order)."
+          },
+          "venues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The account ids (acct_…, from the accounts list, the same id as a quote card's\ntradingSource.financialAccountId) of the venue accounts the order works at; a connection id\nor venue account UUID is refused with INVALID_REQUEST naming venues. Account ids, with routing\nvenues only; refused with routing smart. Required there: exactly one (several answer\nFOK_MULTI_VENUE_UNSUPPORTED with fok, INVALID_REQUEST otherwise)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OrderSingleBodyStop": {
+        "type": "object",
+        "description": "The strict body of `kind: \"stop\"` and `kind: \"takeProfit\"`: an order that waits until the\nreference price reaches `trigger.price`, then sends `then`. A stop sells into a falling price or\nbuys into a rising one; a take-profit is the mirror. Prices are quote asset per base asset of\nthe route, as `GET /pairs` and the order book show it, whichever side the order sells.",
+        "required": [
+          "kind",
+          "sell",
+          "buy",
+          "trigger",
+          "then"
+        ],
+        "properties": {
+          "buy": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset bought, as on a direct market order."
+          },
+          "buyAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to buy, in buy-Asset units. Exactly one of `sellAmount` and `buyAmount`."
+          },
+          "clientOrderId": {
+            "type": "string",
+            "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens, unique in the workspace\nacross every order kind.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "expireAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the order expires if it has not triggered (good till date). Absent: it waits until it\ntriggers or is cancelled. The longest a route takes is its offer's `maxExpirySeconds`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`stop`.",
+            "enum": [
+              "stop"
+            ]
+          },
+          "routing": {
+            "$ref": "#/components/schemas/LimitOrderRoutingInput",
+            "description": "How the venue accounts are chosen, as on a direct market order."
+          },
+          "sell": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset sold, as on a direct market order."
+          },
+          "sellAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to sell, in sell-Asset units. Exactly one of `sellAmount` and `buyAmount`."
+          },
+          "then": {
+            "$ref": "#/components/schemas/OrderThen",
+            "description": "What the order sends when it triggers."
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/StopTrigger",
+            "description": "When the order triggers."
+          },
+          "venues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The venue accounts' account ids (acct_…, from the accounts list), as on a direct market order."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OrderSingleBodyTakeProfit": {
+        "type": "object",
+        "description": "The strict body of `kind: \"stop\"` and `kind: \"takeProfit\"`: an order that waits until the\nreference price reaches `trigger.price`, then sends `then`. A stop sells into a falling price or\nbuys into a rising one; a take-profit is the mirror. Prices are quote asset per base asset of\nthe route, as `GET /pairs` and the order book show it, whichever side the order sells.",
+        "required": [
+          "kind",
+          "sell",
+          "buy",
+          "trigger",
+          "then"
+        ],
+        "properties": {
+          "buy": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset bought, as on a direct market order."
+          },
+          "buyAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to buy, in buy-Asset units. Exactly one of `sellAmount` and `buyAmount`."
+          },
+          "clientOrderId": {
+            "type": "string",
+            "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens, unique in the workspace\nacross every order kind.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "expireAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the order expires if it has not triggered (good till date). Absent: it waits until it\ntriggers or is cancelled. The longest a route takes is its offer's `maxExpirySeconds`."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`takeProfit`.",
+            "enum": [
+              "takeProfit"
+            ]
+          },
+          "routing": {
+            "$ref": "#/components/schemas/LimitOrderRoutingInput",
+            "description": "How the venue accounts are chosen, as on a direct market order."
+          },
+          "sell": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset sold, as on a direct market order."
+          },
+          "sellAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to sell, in sell-Asset units. Exactly one of `sellAmount` and `buyAmount`."
+          },
+          "then": {
+            "$ref": "#/components/schemas/OrderThen",
+            "description": "What the order sends when it triggers."
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/StopTrigger",
+            "description": "When the order triggers."
+          },
+          "venues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The venue accounts' account ids (acct_…, from the accounts list), as on a direct market order."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OrderSingleBodyTrailingStop": {
+        "type": "object",
+        "description": "The strict body of `kind: \"trailingStop\"`: a stop whose trigger price follows the best price at\n`trigger.trailing`'s distance, moving only in the order's favour, then sends `then`.",
+        "required": [
+          "kind",
+          "sell",
+          "buy",
+          "trigger",
+          "then"
+        ],
+        "properties": {
+          "buy": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset bought, as on a direct market order."
+          },
+          "buyAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to buy, in buy-Asset units. Exactly one of `sellAmount` and `buyAmount`."
+          },
+          "clientOrderId": {
+            "type": "string",
+            "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens, unique in the workspace\nacross every order kind.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "expireAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the order expires if it has not triggered (good till date). Absent: it waits until it\ntriggers or is cancelled."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`trailingStop`.",
+            "enum": [
+              "trailingStop"
+            ]
+          },
+          "routing": {
+            "$ref": "#/components/schemas/LimitOrderRoutingInput",
+            "description": "How the venue accounts are chosen, as on a direct market order."
+          },
+          "sell": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset sold, as on a direct market order."
+          },
+          "sellAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to sell, in sell-Asset units. Exactly one of `sellAmount` and `buyAmount`."
+          },
+          "then": {
+            "$ref": "#/components/schemas/OrderThen",
+            "description": "What the order sends when it triggers."
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/TrailingStopTrigger",
+            "description": "When the order triggers."
+          },
+          "venues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The venue accounts' account ids (acct_…, from the accounts list), as on a direct market order."
+          }
+        },
+        "additionalProperties": false
+      },
+      "OrderSingleBodyTwap": {
+        "type": "object",
+        "description": "The strict body of `kind: \"twap\"`: the amount split into equal slices, one sent every\n`schedule.intervalSeconds` over `schedule.durationSeconds`, each a market order that executes at\nonce within its protection or not at all.",
+        "required": [
+          "kind",
+          "sell",
+          "buy",
+          "schedule"
+        ],
+        "properties": {
+          "buy": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset bought, as on a direct market order."
+          },
+          "buyAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to buy over the whole schedule, in buy-Asset units. Exactly one of\n`sellAmount` and `buyAmount`."
+          },
+          "clientOrderId": {
+            "type": "string",
+            "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens, unique in the workspace\nacross every order kind.",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`twap`.",
+            "enum": [
+              "twap"
+            ]
+          },
+          "protection": {
+            "$ref": "#/components/schemas/OrderProtection",
+            "description": "Each slice's protection: `default` (the workspace's default slippage, measured from the\nslice's own price) or `none` (each slice fills at any price). Absent: `default`."
+          },
+          "routing": {
+            "$ref": "#/components/schemas/LimitOrderRoutingInput",
+            "description": "How each slice's venue accounts are chosen, as on a direct market order."
+          },
+          "schedule": {
+            "$ref": "#/components/schemas/TwapSchedule",
+            "description": "How long the order runs and how often it sends a slice. A schedule the order cannot run\nanswers TWAP_SCHEDULE_INVALID naming the field."
+          },
+          "sell": {
+            "$ref": "#/components/schemas/QuoteSideRequest",
+            "description": "The Asset sold, as on a direct market order."
+          },
+          "sellAmount": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The exact amount to sell over the whole schedule, in sell-Asset units. Exactly one of\n`sellAmount` and `buyAmount`."
+          },
+          "slippageBps": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Each slice's slippage tolerance, in basis points (1 to 9999), in place of the workspace's\ndefault. Not with `protection` `none`.",
+            "minimum": 0
+          },
+          "venues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The venue accounts' account ids (acct_…, from the accounts list), as on a direct market order."
           }
         },
         "additionalProperties": false
@@ -65934,6 +68035,56 @@
             ],
             "x-extensible-enum": true,
             "description": "New values may be added; treat unknown values as other."
+          }
+        }
+      },
+      "OrderThenMarket": {
+        "type": "object",
+        "description": "A market order, protected by default by the workspace's default slippage measured from the\ntrigger price.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "market"
+            ]
+          },
+          "protection": {
+            "$ref": "#/components/schemas/OrderProtection",
+            "description": "`default` (the workspace's default slippage) or `none` (fills at any price). Absent:\n`default`."
+          },
+          "slippageBps": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The slippage tolerance from the trigger price, in basis points (1 to 9999), in place of\nthe workspace's default. Not with `protection` `none` (400 naming protection).",
+            "minimum": 0
+          }
+        }
+      },
+      "OrderThenLimit": {
+        "type": "object",
+        "description": "A limit order at `limitPrice`.",
+        "required": [
+          "limitPrice",
+          "timeInForce",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "limit"
+            ]
+          },
+          "limitPrice": {
+            "$ref": "#/components/schemas/DecimalAmount",
+            "description": "The worst price accepted, quote asset per base asset of the route, on the venue's tick."
+          },
+          "timeInForce": {
+            "$ref": "#/components/schemas/LimitTimeInForce",
+            "description": "How long the limit order works, among the values the route's `orderTypes.limit.timeInForce` lists."
           }
         }
       },
@@ -73510,11 +75661,18 @@
       },
       "OrderProductKindInput": {
         "type": "string",
-        "description": "The product the order is: an order on a firm quote's terms (`quote`), a market order within\nits protection (`market`) or a limit order (`limit`). An open set: treat an unknown value as\nan order to read, never as one of these.",
+        "description": "The product the order is: an order on a firm quote's terms (`quote`), a market order within\nits protection (`market`), a limit order (`limit`), a waiting order that triggers at a price\n(`stop`, `takeProfit`, `trailingStop`) or is sent in slices (`twap`), or a list parent (`oco`,\n`oto`, `bracket`) whose `legs` are its orders. An open set: treat an unknown value as an order\nto read, never as one of these.",
         "enum": [
           "quote",
           "market",
-          "limit"
+          "limit",
+          "stop",
+          "takeProfit",
+          "trailingStop",
+          "twap",
+          "oco",
+          "oto",
+          "bracket"
         ]
       },
       "OrderProvenanceInput": {
@@ -73550,7 +75708,8 @@
           "outcomeUnknown",
           "refused",
           "partiallyFilled",
-          "expired"
+          "expired",
+          "waiting"
         ]
       },
       "QuoteCompositesChoiceInput": {
@@ -73571,6 +75730,16 @@
           "cancelled",
           "refunded",
           "unknown"
+        ]
+      },
+      "TriggerReferenceInput": {
+        "type": "string",
+        "description": "The price a trigger compares with its trigger price: the best bid, the best ask, their mid, or\nthe last trade.",
+        "enum": [
+          "bid",
+          "ask",
+          "mid",
+          "last"
         ]
       },
       "VenueModalityInput": {
