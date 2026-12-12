@@ -94,22 +94,24 @@ fi
 
 # region order-types-lists-place
 # One Idempotency-Key per order. Where no venue of the order offers the type,
-# it answers 400 ORDER_TYPE_UNSUPPORTED: details.offeredAt lists the venues
+# it answers 400 ORDER_TYPE_UNSUPPORTED: details.offeredVenues lists the venues
 # that do (empty while none does), and nothing was placed.
 key=$(openssl rand -hex 16)
 if placed=$(tetrafi POST /api/v1/orders "$body" \
     "Idempotency-Key: $key" 2>/dev/null); then
-  jq -c '{orderId, kind, status, handledBy, statusUrl}' <<<"$placed" >&2
+  # The answer is the list's parent: its legs are full orders, each naming its role.
+  jq -c '{orderId, kind, status, handledBy, statusUrl,
+    legs: [.legs[] | {orderId, kind, role: .list.role, status}]}' <<<"$placed" >&2
 else
   error=$(jq -r '.error // empty' <<<"$placed")
   if [[ $error != ORDER_TYPE_UNSUPPORTED ]]; then
     printf '%s\n' "$placed" >&2
     exit 1
   fi
-  jq -c '{error, offeredAt: .details.offeredAt, requestId}' <<<"$placed" >&2
+  jq -c '{error, offeredVenues: .details.offeredVenues, requestId}' <<<"$placed" >&2
 fi
 # endregion
 
 jq -nc --arg kind "$kind" --argjson answer "$placed" \
   '{ok: true, kind: $kind, ordered: ($answer.orderId != null),
-    orderId: $answer.orderId, refusal: $answer.error, offeredAt: $answer.details.offeredAt}'
+    orderId: $answer.orderId, refusal: $answer.error, offeredVenues: $answer.details.offeredVenues}'
