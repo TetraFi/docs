@@ -37,8 +37,8 @@ function orderBody(quote, slippageBps = process.env.TETRAFI_SLIPPAGE_BPS) {
   if (slippageBps) {
     if (!/^(0|[1-9][0-9]{0,3})$/.test(slippageBps)) throw new Error('Slippage is 0-9999 bps.');
     body.slippageBps = Number(slippageBps);
-  } else if (quote.minReceive) body.minReceive = quote.minReceive.amount;
-  else if (quote.maxPay) body.maxPay = quote.maxPay.amount;
+  } else if (quote.minReceive) body.minReceive = quote.minReceive;
+  else if (quote.maxPay) body.maxPay = quote.maxPay;
   else throw new Error('This market quote states no bound; pass TETRAFI_SLIPPAGE_BPS.');
   return json(body);
 }
@@ -131,7 +131,8 @@ async function main() {
       unreachable: pairs.unreachable ?? [], hint: pairs.hint }));
   }
   console.error(json({ pair: pair.id,
-    venues: (pair.routes ?? []).map((route) => route.venueId) }));
+    // A route of several legs has no venue; its legs name theirs.
+    venues: (pair.routes ?? []).map((r) => r.venue?.id ?? 'composite') }));
   // #endregion
 
   // #region quickstart-quote
@@ -211,12 +212,12 @@ async function main() {
 
 function selfTest() {
   const secret = Buffer.from(Array.from({ length: 32 }, (_, i) => i)).toString('hex');
-  const body = '{"kind":"market","marketQuoteId":"mq_example","minReceive":"9.95"}';
+  const body = '{"kind":"market","marketQuoteId":"mq_example","minReceive":{"asset":"USDT","amount":"9.95"}}';
   const path = '/api/v1/orders';
   const nonce = 'Ex4mpleNonce_0123456789';
   const write = signRequest(secret, 'POST', path, body, 1795000000, nonce);
   const read = signRequest(secret, 'GET', `${path}?limit=5`, '', 1795000000);
-  assert.equal(write['X-Signature'], '1cdffbc1b6c2bb054485fab5f355879fa8beeeb4c6d24cb4f971ce30e12d50ae');
+  assert.equal(write['X-Signature'], 'e4312b6ec4b1f791423d2d528ae37364e252d8afd9873401cfddeaace7ed72c0');
   assert.equal(write['X-Nonce'], nonce);
   assert.equal(read['X-Signature'], '29c51b5c2e63a4c97526add948df624234cc531952995ebb761bd1c50be47e54');
   assert.equal(read['X-Nonce'], undefined);
@@ -224,7 +225,7 @@ function selfTest() {
     1795000000, nonce)['X-Signature'], write['X-Signature']);
   assert.equal(orderBody({ quoteId: 'q_1', expiresAt: 'x' }, '50'), '{"kind":"quote","quoteId":"q_1"}');
   assert.equal(orderBody({ marketQuoteId: 'mq_1', minReceive: { asset: 'ETH', amount: '0.0031' } }, ''),
-    '{"kind":"market","marketQuoteId":"mq_1","minReceive":"0.0031"}');
+    '{"kind":"market","marketQuoteId":"mq_1","minReceive":{"asset":"ETH","amount":"0.0031"}}');
   assert.equal(orderBody({ marketQuoteId: 'mq_1', minReceive: { asset: 'ETH', amount: '0.0031' } }, '30'),
     '{"kind":"market","marketQuoteId":"mq_1","slippageBps":30}');
   assert.throws(() => orderBody({ marketQuoteId: 'mq_1' }, ''), /no bound/);

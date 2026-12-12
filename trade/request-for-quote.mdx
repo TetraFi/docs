@@ -1,7 +1,7 @@
 ---
 title: "Request for quote"
 description: "Ask venues for your exact trade and get firm quotes, held until they expire, and market quotes, estimates filled within your slippage. Order the one you choose by its id."
-keywords: ["Request for quote", "RFQ", "firm quote", "market quote", "quoteId", "marketQuoteId", "expiresAt", "types", "dayBudget", "firm-quote limit"]
+keywords: ["Request for quote", "RFQ", "firm quote", "market quote", "quoteId", "marketQuoteId", "expiresAt", "types", "dayBudget", "firm-quote limit", "executorReserve", "firmQuoteLimited", "expiry"]
 ---
 
 import QuickstartQuote from '/snippets/samples/quickstart-quote.mdx';
@@ -9,10 +9,7 @@ import OrderPlace from '/snippets/samples/order-place.mdx';
 
 Ask every venue your workspace can use for your exact trade, compare their answers, and order the one you choose.
 
-- Each venue gives **one quote**: its market quote when it has a price now, otherwise its firm quote.
-- A **firm quote** holds its exact amount until it expires. A **market quote** is an estimate, filled within your slippage.
-
-How to execute the quote you choose: [Three ways to execute](/trade/ways-to-execute).
+Each venue gives **one quote**: a firm quote, which holds its exact amount until it expires, or a market quote, an estimate filled within your slippage. What each covers: [Firm and market quotes](/search/firmness-and-lifetime). How to execute the one you choose: [Choose how to execute](/trade/ways-to-execute).
 
 <Tip>
 Coming from another API? A 0x quote or a Bebop JAM quote is what we call a market quote. Bebop's PMM RFQ quote is what we call a firm quote.
@@ -35,11 +32,11 @@ Coming from another API? A 0x quote or a Bebop JAM quote is what we call a marke
     Pick **Sell exact** or **Buy exact**, enter the amount and select **Request quotes**. Each venue gives one card: a market price marked **Live**, which updates itself, or a firm price with a countdown. **More filters** narrows the venues, and **Firm quotes only** asks every desk for a firm price.
 
     <Accordion title="The list filters">
-      **All**, **Firm**, **Market**, **Needs a step** and **Expired**. A quote that needs a step names what is missing before it can be ordered. **Get firm price**, on a market card or a desk under **Price on request**, asks that venue for a firm price. An expired firm card stays, greyed out, with **Get new price**.
+      **All**, **Firm**, **Market**, **Needs a step** and **Expired**. A quote that needs a step names what is missing before it can be ordered. **Get firm price**, on a market card or a desk under **Price on request**, asks that venue for a firm price. Expired cards: [Lifetime and requotes](/search/firmness-and-lifetime#lifetime-and-requotes).
     </Accordion>
   </Step>
   <Step title="Order the quote">
-    Select a card to open Review, and choose how to execute it: **Execute at market**, **Get a firm quote, then execute** or **Execute within limits** ([Three ways to execute](/trade/ways-to-execute)).
+    Select a card to open Review, and choose how to execute it: **Execute at market**, or **Get a firm quote, then execute** ([Choose how to execute](/trade/ways-to-execute)).
   </Step>
   <Step title="Follow it to the end">
     **Trade history** shows it **In progress** until it ends **Completed**, **Failed** or **Refunded**.
@@ -62,8 +59,7 @@ Desks limit how many firm quotes they answer, per workspace and UTC day. **Ask f
 
 <View title="With the API" icon="code">
 
-- **Firm quote** (`quotes[]`, `quoteId`): delivers exactly `buy.amount` if you order by `expiresAt`, the last instant an order still reaches the venue in time.
-- **Market quote** (`marketQuotes[]`, `marketQuoteId`): fills within its bound if you order before `orderableUntil`.
+Firm quotes arrive in `quotes[]` (order by `quoteId` before `expiresAt`), market quotes in `marketQuotes[]` (order by `marketQuoteId` before `orderableUntil`).
 
 ## At a glance
 
@@ -83,12 +79,10 @@ Your key needs **Read quotes** and **Submit orders** to request quotes, and **Su
 
     <QuickstartQuote />
 
-    <Accordion title="One quote per venue, or firm quotes from every desk">
-      With `types` unset, each venue gives one quote: its market quote when it has a price now, otherwise its firm quote, asked once. `types: ["firm"]` asks every venue that sells firm quotes, streaming desks included; `types: ["market"]` asks no desk ([Ask for firm quotes](/search/firmness-and-lifetime#ask-for-firm-quotes)).
-    </Accordion>
+    To ask every desk for a firm price, or no desk at all, set `types` ([Ask for firm quotes](/search/firmness-and-lifetime#ask-for-firm-quotes)).
   </Step>
   <Step title="Order the quote">
-    A firm quote is ordered as it stands. A market quote takes exactly one bound ([Market orders](/trade/market-orders#your-bound)). Each quote can be ordered once ([Place an order](/trade/orders)).
+    A firm quote is ordered as it stands. A market quote takes at most one bound, or none ([Slippage and protection](/trade/slippage)). Each quote can be ordered once ([Place an order](/trade/orders)).
 
     <OrderPlace />
   </Step>
@@ -102,16 +96,42 @@ Your key needs **Read quotes** and **Submit orders** to request quotes, and **Su
 <Accordion title="Each firm ask counts against the venue's day budget">
   Desks limit how many firm quotes they answer. Each firm ask counts against your workspace's budget for that venue, which starts again at 00:00 UTC. A desk may, for example, allow a workspace 200 firm quotes per UTC day.
 
-  <ResponseField name="dayBudget" type="object | null">On a quote: `used`, `limit`, `remaining`, `executorReserve` (the last quarter of the day's budget, kept for members who can place orders) and `resetsAt`. Absent when the venue states no limit.</ResponseField>
+  <ResponseField name="dayBudget" type="object | null">On a quote: `used`, `limit`, `remaining`, `executorReserve` and `resetsAt`. Absent when the venue states no limit.</ResponseField>
 
-  When the budget is spent:
+  Two parts of the budget are held back:
+
+  | Held back | For | Who is stopped |
+  | --- | --- | --- |
+  | The last quarter (`executorReserve`) | Members who can place orders | A member without **Place orders**: `403 DESK_FIRM_RESERVED_FOR_EXECUTORS` |
+  | The last 10%, rounded up (20 of 200) | Executing prices already shown | A firm ask for a new quote; an order's own firm ask at execution can still use it |
+
+  When a firm ask is stopped or the budget is spent:
 
   - The desk's firm row in `sources` reads status `firmQuoteLimited`, with code `VENUE_FIRM_QUOTE_LIMITED`, an `explanation`, `retryAfter` and `fix` `{kind: "waitUntil", until}`. Its market quote, if it has one, still stands.
-  - The last 10% of the day's limit, rounded up (20 of a 200 daily limit), is kept for executing prices already shown: a firm ask for a new quote stops before it, with that row, and an order's own firm ask at execution can still use it. Once the whole limit is spent, a desk that asks again at execution (`marketKind` `dealerAskThenExecute`) gives no market quote either: its row reads `firmQuoteLimited` with `offer: market`.
+  - Once the whole limit is spent, a desk that asks again at execution (`marketKind` `dealerAskThenExecute`) gives no market quote either: its row reads `firmQuoteLimited` with `offer: market`.
   - A request that only that firm ask could answer is refused (below).
-  - Once only the reserve is left, a member without **Place orders** is refused `403 DESK_FIRM_RESERVED_FOR_EXECUTORS`.
 
   Ask only when you mean to trade, and use [prices](/search/prices) or a [subscription](/trade/quote-subscriptions) to watch the market.
+</Accordion>
+
+<Accordion title="Countdowns and expiry">
+  A desk's firm quote can live only a few seconds: Keyrock declares 3, some desks about 2, Binance RFQ 30. Allow for your own network time to TetraFi. What `expiresAt` counts: [Quote times](/search/firmness-and-lifetime#quote-times).
+
+  | You order | Then |
+  | --- | --- |
+  | Before `expiresAt` | Exactly the quoted amounts, or the desk's declared last look declines it |
+  | After `expiresAt` | `410 QUOTE_EXPIRED` with `next.kind: "requote"`; nothing is sent. [Requote the same id](/search/firmness-and-lifetime#refresh-an-expired-quote) |
+
+  ```bash
+  curl -X POST "$TETRAFI_BASE_URL/api/v1/orders" \
+    -H "X-API-Key: $TETRAFI_API_KEY" \
+    -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
+    -d '{"kind":"quote","quoteId":"q_…"}'
+  ```
+
+  ```typescript
+  const placed = await client.order({ kind: 'quote', quoteId: quote.quoteId });
+  ```
 </Accordion>
 
 ## Refusals

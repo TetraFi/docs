@@ -26,6 +26,19 @@ test('an empty or missing catalogue is refused, never read as empty', () => {
   assert.ok(declaredReasons({ sourceReasons: [{ reason: 'pairNotServed' }] }).has('pairNotServed'));
 });
 
+test("an error code's declared details.reason values count; its code, meaning and other fields do not", () => {
+  const reasons = declaredReasons({
+    sourceReasons: [{ reason: 'pairNotServed' }],
+    codes: [
+      { code: 'AUTH_REQUIRED', meaning: 'reason `notListed`', reasons: ['invalidApiKey', 7] },
+      { code: 'NO_ELIGIBLE_VENUE' },
+    ],
+  });
+  assert.ok(reasons.has('invalidApiKey') && reasons.has('pairNotServed'));
+  assert.ok(!reasons.has('notListed') && !reasons.has('AUTH_REQUIRED') && !reasons.has(7));
+  assert.throws(() => declaredReasons({ sourceReasons: [{ reason: 'pairNotServed' }], codes: {} }), /REASON_CATALOGUE_UNREADABLE/);
+});
+
 test('outcomes are read from the spec, and a spec without them is refused', () => {
   const spec = { components: { schemas: { QuoteSourceEntry: { oneOf: [{ properties: { status: { const: 'answered' } } }, { properties: { status: { enum: ['unavailable'] } } }] } } } };
   assert.deepEqual([...outcomesFrom(spec)].sort(), ['answered', 'unavailable']);

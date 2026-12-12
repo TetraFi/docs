@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Exchange account balances: list your exchange accounts, then read one account's balances,
-# as recorded and from the venue now, and its deposit history. Reads only.
+# as recorded and from the venue now, its deposit history and one connection's key. Reads only.
 #
 # Needs bash, curl, jq and openssl. Reads:
 #   TETRAFI_BASE_URL          https://api.tetrafi.io in production
@@ -60,14 +60,22 @@ fail() { echo "{\"error\":\"$1\"}" >&2; exit 1; }
 
 # region venue-accounts-list
 # GET …/accounts?kind=venueAccount lists the workspace's exchange accounts:
-# pass nextCursor back as cursor until it is null. Each item's ref.resourceId
-# is the {venueAccountId} of the reads below.
-account=${TETRAFI_VENUE_ACCOUNT_ID:-} cursor=''
+# pass nextCursor back as cursor until it is null. Each item's accountId
+# (acct_…) is the accountId of the balances read; its ref.resourceId is the
+# {venueAccountId} of the venue-accounts reads (deposit history).
+venue=${TETRAFI_VENUE_ACCOUNT_ID:-} account='' cursor=''
+accounts="/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/accounts?kind=venueAccount"
 for _ in 1 2 3 4 5; do
-  page=$(tetrafi GET "/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/accounts?kind=venueAccount&limit=20${cursor:+&cursor=$cursor}")
-  jq -c '.items[:3][] | {venueAccountId: .ref.resourceId, provider, displayName,
-    environment, reading: .readingState.status}' <<<"$page" >&2
-  [[ -n $account ]] || account=$(jq -r '.items[0].ref.resourceId // empty' <<<"$page")
+  page=$(tetrafi GET "$accounts&limit=20${cursor:+&cursor=$cursor}")
+  jq -c '.items[:3][] | {accountId, venueAccountId: .ref.resourceId,
+    provider, displayName, environment,
+    reading: .readingState.status}' <<<"$page" >&2
+  if [[ -z $account ]]; then
+    row=$(jq -c --arg v "$venue" 'first(.items[]
+      | select($v == "" or .ref.resourceId == $v)) // empty' <<<"$page")
+    account=$(jq -r '.accountId // empty' <<<"$row")
+    venue=$(jq -r '.ref.resourceId // empty' <<<"$row")
+  fi
   cursor=$(jq -r '.nextCursor // empty' <<<"$page")
   [[ -n $account || -z $cursor ]] && break
 done
@@ -78,7 +86,7 @@ if [[ -z $account ]]; then
 fi
 
 # region venue-balances
-# GET …/balances?accountId={venueAccountId} reads the account's balances as the
+# GET …/balances?accountId={accountId} reads the account's balances as the
 # venue last reported them, one row per asset; follow nextCursor for the rest.
 # amount is the total, available what you can trade now (null when unknown),
 # locked what the venue holds back. valueUsd is null without a price, never 0.
@@ -87,32 +95,65 @@ path="/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/balances?accountId=$account"
 balances=$(tetrafi GET "$path&limit=20")
 jq -c '{rows: [.items[:5][] | {asset, amount, available, locked, valueUsd,
   observedAt, source, freshness}], unreachable}' <<<"$balances" >&2
-# read=live reads the venue now, for one venue account, and only for a signed-in
-# member's withdrawal: an API key is refused by name before any venue read. A key
-# reads the recorded rows and accounts[].freshness, which says how old they are.
-# Cache-Control changes nothing on this read.
+# read=live reads the venue now, for one venue account, and only for a
+# signed-in member's withdrawal: an API key is refused by name before any
+# venue read. A key reads the recorded rows: each row's freshness (fresh,
+# stale, …) and observedAt say how old it is. Cache-Control changes nothing.
 if fresh=$(tetrafi GET "$path&limit=20&read=live" 2>/dev/null); then
   fail LIVE_READ_WITH_KEY
 fi
-[[ $(jq -r '.error // empty' <<<"$fresh") == VENUE_PAYMENT_ACTION_MEMBER_SESSION_REQUIRED ]] \
+refusal=$(jq -r '.error // empty' <<<"$fresh")
+[[ $refusal == VENUE_PAYMENT_ACTION_MEMBER_SESSION_REQUIRED ]] \
   || fail LIVE_READ_KEY_REFUSAL
-jq -c '{accounts: [.accounts[] | {accountId, asOf: .freshness.asOf,
-  refreshing: .freshness.refreshing}]}' <<<"$balances" >&2
 fresh=$balances
 # endregion
 
 # region venue-deposit-history
-# GET …/deposit-history lists the deposits the venue credited, every asset and network in one request:
-# omit asset and network for the whole account, or pass comma lists (asset=USDC,USDT&network=eip155:1).
-# Each credit names its asset and network (null for an asset the venue declares no network for, read by
-# asset only). An empty items is a read that found none only for pairs absent from unreachable; a pair
-# that was not read has an unreachable entry whose id is the pair and whose reason says why.
-# include=observation returns each pair's own window and status, keyed by the same pair id.
-history=$(tetrafi GET "/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/venue-accounts/$account/deposit-history?include=observation")
+# GET …/deposit-history lists the deposits the venue credited, every asset
+# and network in one request: omit asset and network for the whole account,
+# or pass comma lists (asset=USDC,USDT&network=eip155:1). Each credit names
+# its asset and network (null for an asset the venue declares no network
+# for, read by asset only). An empty items is a read that found none only
+# for pairs absent from unreachable; a pair that was not read has an
+# unreachable entry whose id is the pair and whose reason says why.
+# include=observation returns each pair's own window and status, keyed by
+# the same pair id. An account linked by a wallet only (no venue API
+# connection) has no venue deposit history: 404 VENUE_CONNECTION_NOT_FOUND.
+deposits="/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/venue-accounts/$venue"
+deposits+="/deposit-history?include=observation"
+if ! history=$(tetrafi GET "$deposits" 2>/dev/null); then
+  [[ $(jq -r '.error // empty' <<<"$history") == VENUE_CONNECTION_NOT_FOUND ]] \
+    || { printf '%s\n' "$history" >&2; exit 1; }
+  jq -c '{depositHistory: .error, message}' <<<"$history" >&2
+  history='{"items":[],"unreachable":[{"id":"depositHistory",
+    "reason":"VENUE_CONNECTION_NOT_FOUND"}]}'
+else
 jq -c '{deposits: (.items | length),
-  pairs: [.included.observation | to_entries[] | {pair: .key, status: .value.value.status,
-    since: .value.value.since}],
+  pairs: [.included.observation | to_entries[]
+    | {pair: .key, status: .value.value.status, since: .value.value.since}],
   unreachable: [.unreachable[] | {id, reason}]}' <<<"$history" >&2
+fi
+# endregion
+
+# region venue-connection
+# GET …/venue-connections/{connectionId} shows what the venue reported about
+# a connection's key: each permission, and the grants on the key. Take the
+# id from an account's connections[].connectionId.
+workspace="/api/v1/workspaces/$TETRAFI_WORKSPACE_ID"
+listed=$(tetrafi GET "$workspace/accounts?kind=venueAccount&limit=100")
+jq -r '.items[] | .displayName as $account | .connections[]?
+  | [.connectionId, .executionTypeId, $account] | @tsv' <<<"$listed" >&2
+connection=$(jq -r 'first(.items[].connections[]?.connectionId) // empty' \
+  <<<"$listed")
+if [[ -n $connection ]]; then
+  tetrafi GET "$workspace/venue-connections/$connection" \
+    | jq -c '{venue: .executionTypeId, lifecycle, tradingStatus,
+        permissions: [.capabilities[]
+          | select(.capability | endswith("permission"))
+          | {capability, status, reasonCode}],
+        grants: [.capabilities[] | (.grants // [])[]
+          | (.words // .value)]}' >&2
+fi
 # endregion
 
 jq -e 'has("items") and has("nextCursor") and has("unreachable")' <<<"$balances" \
@@ -129,6 +170,5 @@ fi
 [[ $(jq -r '.error // empty' <<<"$foreign") == CURSOR_INVALID ]] || fail FOREIGN_CURSOR_REFUSAL
 
 jq -cn --argjson b "$fresh" --argjson h "$history" '{assets: ($b.items | length),
-  unreachable: ($b.unreachable | length), noCacheWithoutAccount: "INVALID_REQUEST",
-  foreignCursor: "CURSOR_INVALID",
+  unreachable: ($b.unreachable | length), foreignCursor: "CURSOR_INVALID",
   depositHistory: (if ($h.unreachable | length) > 0 then "unavailable" else ($h.items | length) end)}'

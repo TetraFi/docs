@@ -42,6 +42,10 @@ test('jq follows arrays, pipes, select, aliases, interpolation and shorthand key
   const aliases = jqReads('.quotes[] as $q | $q.bindingOptions[] | .candidates[] | {id: $q.id, label}').map((read) => read.parts.join('.'));
   assert.ok(aliases.includes('quotes.[].id'));
   assert.ok(aliases.includes('quotes.[].bindingOptions.[].candidates.[].label'));
+  // The stage after `E as $v` reads E's input, not E's result.
+  const bound = jqReads('.items[] | .displayName as $account | .connections[]? | [.connectionId, $account]').map((read) => read.parts.join('.'));
+  assert.ok(bound.includes('items.[].connections.[].connectionId'), `${bound}`);
+  assert.ok(!bound.some((field) => field.startsWith('items.[].displayName.connections')), `${bound}`);
 });
 
 test('request builders and reads of local output are not API readers', () => {
@@ -222,9 +226,38 @@ test('a block showing a spec schema fragment is not a response; a response besid
 
 // Catches an SDK-added discriminant (`unknownKind`, never on the wire) read as an undocumented field.
 test('a field the SDK client adds is not a response read; a read beside it still is', () => {
-  const source = "const read = await client.getOrder(id);\nconst a = read.unknownKind !== true ? read.madeUp : null;\n";
+  const source = "const read = await client.getOrder(id);\nconst a = read.unknownMode !== true ? read.madeUp : null;\n"
+    + "const done = await client.cancelOrder(id);\nconst k = { key: done.idempotencyKey, again: done.replayed, s: done.status };\n";
   const reads = tsReads(source, new Map([['getOrder', 'GET /orders/{id}']])).map((r) => r.parts.join('.'));
-  assert.deepEqual(reads, ['madeUp']);
+  assert.deepEqual(reads, ['madeUp', 'status']);
+});
+
+test('an SDK view is read through the wire paths it copies; its own fields are not reads', () => {
+  const source = [
+    'const answer = await client.getTradeOptions(request);',
+    "const best = answer.best.find((option) => option.next.kind === 'order' && option.kind === 'market');",
+    'const ids = answer.options.map((option) => option.id);',
+    'const set = answer.set; const sent = answer.set.quoteRequestId; const madeUp = answer.madeUp;',
+  ].join('\n');
+  const reads = tsReads(source, new Map([['quote', 'POST /quotes']]));
+  const next = reads.find((read) => read.parts.join('.') === 'best.[].next.kind');
+  assert.equal(next.operation, 'POST /quotes');
+  assert.deepEqual(next.paths, [['quotes', '[]', 'next', 'kind'], ['marketQuotes', '[]', 'next', 'kind']]);
+  assert.ok(!reads.some((read) => read.parts.join('.') === 'best.[].kind'), 'kind is the SDK\'s own');
+  assert.deepEqual(reads.find((read) => read.parts.join('.') === 'options.[].id').paths, [['quotes', '[]', 'quoteId'], ['marketQuotes', '[]', 'marketQuoteId']]);
+  assert.deepEqual(reads.find((read) => read.parts.join('.') === 'set.quoteRequestId').paths, [['quoteRequestId']]);
+  assert.equal(reads.find((read) => read.parts.join('.') === 'madeUp').paths, undefined, 'a field the view lacks is read as is');
+});
+
+test('a WebSocket upgrade is rooted at the frame schemas its 101 names; a named schema the spec lacks fails', () => {
+  const ws = (description) => ({ paths: { '/ws': { get: { responses: { 101: { description }, 401: { content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiError' } } } } } } } },
+    components: { schemas: { ApiError: { properties: { error: { type: 'string' } } }, Frame: { properties: { seq: { type: 'integer' }, data: { properties: { orderId: { type: 'string' } } } } } } } });
+  const documented = responseSchemas(ws('Switching Protocols: the server sends `Frame`; `WS_TICKET_REQUIRED` refuses.'));
+  assert.equal(documented(['seq'], 'GET /ws'), true);
+  assert.equal(documented.fragment([['seq'], ['data', 'orderId']], 'GET /ws').length, 0);
+  assert.equal(documented(['madeUp'], 'GET /ws'), false);
+  assert.equal(responseSchemas(ws('Switching Protocols.'))(['seq'], 'GET /ws'), false);
+  assert.throws(() => responseSchemas(ws('the server sends `Missing`')), /unresolved reference/);
 });
 
 test('JSON blocks are scanned whatever the fence case', () => {

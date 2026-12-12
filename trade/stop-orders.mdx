@@ -1,0 +1,53 @@
+---
+title: "Stop and take-profit orders"
+description: "Wait for a trigger price, then send a market order that never rests, or a limit order: kind stop and takeProfit, trigger.price and reference, then, protection and expireAt."
+keywords: ["stop order", "stop loss", "take profit", "kind stop", "kind takeProfit", "trigger", "trigger.price", "trigger.reference", "then", "protection", "slippageBps", "expireAt", "TRIGGER_PRICE_INVALID", "TRIGGER_REFERENCE_UNSUPPORTED"]
+---
+
+import Offers from '/snippets/samples/order-types-stops-offers.mdx';
+import Place from '/snippets/samples/order-types-stops-place.mdx';
+import Read from '/snippets/samples/order-types-stops-read.mdx';
+
+A **stop** waits until the price moves against you to its trigger, then sends its order: a sell stop below the market, a buy stop above it. A **take-profit** is the mirror: a sell above the market, a buy below it. Both have the same body.
+
+<Note>
+A stop or take-profit is placed at one venue account whose route offers its kind, and that venue holds it. Anywhere else the order answers 400 `ORDER_TYPE_UNSUPPORTED`, and `details.offeredAt` lists the venues that offer it. See [Order types](/trade/order-types#where-each-is-offered).
+</Note>
+
+## Check the route
+
+<Offers />
+
+## Place one
+
+`{kind: "stop", sell, buy, sellAmount | buyAmount, venues, trigger, then}`, the instrument fields as on a [direct market order](/trade/market-orders).
+
+- `trigger.price`: the trigger, quote per base of the route. A price already past the market answers 422 `TRIGGER_PRICE_INVALID` with `details.currentLevel`.
+- `trigger.reference`: `bid`, `ask`, `mid` or `last`; absent, the route's first. One the route does not watch answers 422 `TRIGGER_REFERENCE_UNSUPPORTED` with `details.anyOf`.
+- `then`: `{kind: "market"}`, protected by your workspace's default slippage from the trigger price (`slippageBps` sets your own; `protection: "none"` fills at any price, never with `slippageBps`), or `{kind: "limit", limitPrice, timeInForce}`.
+- `expireAt`: when it ends if it has not triggered.
+
+<Place />
+
+A triggered market order never rests: it fills within its bound now, or ends `expired` with what filled.
+
+## Read it
+
+`GET /api/v1/orders/{orderId}`, and each row of `GET /api/v1/orders?status=waiting`, states what the order holds while it waits:
+
+- `handledBy`: `venue`, the venue holds the order and watches its own prices.
+- `trigger`: `price` and `reference` as held, `status` `waiting`, `triggered` or `expired`, `source` and `asOf`.
+- `then`: what it sends when it triggers, as held. A protected market `then` at a venue whose triggered order takes no price bound is held as `{kind: "limit", limitPrice, timeInForce: "ioc"}` at that bound.
+
+<Read />
+
+```json
+{
+  "orderId": "6f1c2b0e-3d4a-4f5b-9c8d-7e6f5a4b3c2d",
+  "kind": "stop",
+  "status": "waiting",
+  "handledBy": "venue",
+  "trigger": { "price": "50000", "reference": "last", "status": "waiting" },
+  "then": { "kind": "limit", "limitPrice": "49500", "timeInForce": "ioc" }
+}
+```

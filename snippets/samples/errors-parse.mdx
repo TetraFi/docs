@@ -3,19 +3,24 @@
 <CodeGroup>
 
 ```bash cURL
-# Every refusal is one JSON body: {error, message, requestId, timestamp, docUrl, next?, details?}.
-# Match on `error`, never on `message`. Keep `requestId` for support; docUrl links the code's entry.
-if refusal=$(tetrafi POST /api/v1/quotes \
-  '{"kind":"pair","sell":{"asset":"NOT_AN_ASSET"},"buy":{"asset":"USDT"},"sellAmount":"10"}' 2>/dev/null); then
+# Every refusal is one JSON body:
+# {error, message, requestId, timestamp, docUrl, next?, details?}.
+# Match on `error`, never on `message`. Keep `requestId` for support;
+# docUrl links the code's entry.
+unknown='{"kind":"pair","sell":{"asset":"NOT_AN_ASSET"},
+  "buy":{"asset":"USDT"},"sellAmount":"10"}'
+if refusal=$(tetrafi POST /api/v1/quotes "$unknown" 2>/dev/null); then
   echo '{"error":"EXPECTED_A_REFUSAL"}' >&2
   exit 1
 fi
 jq -c '{error, requestId, docUrl, next, details}' <<<"$refusal" >&2
 case $(jq -r '.error' <<<"$refusal") in
   ASSET_UNKNOWN | NETWORK_UNKNOWN | VENUE_UNKNOWN)
-    echo "use values from GET /api/v1/assets: $(jq -c '.details' <<<"$refusal")" >&2 ;;
+    echo "use values from GET /api/v1/assets:" \
+      "$(jq -c '.details' <<<"$refusal")" >&2 ;;
   *)
-    echo "refused: $(jq -r '.message' <<<"$refusal") (requestId $(jq -r '.requestId' <<<"$refusal"))" >&2 ;;
+    echo "refused: $(jq -r '.message' <<<"$refusal")" \
+      "(requestId $(jq -r '.requestId' <<<"$refusal"))" >&2 ;;
 esac
 ```
 
@@ -26,9 +31,10 @@ async function refusal(call: () => Promise<unknown>) {
     await call();
     return { refused: false as const };
   } catch (error) {
-    if (!isTetrafiApiError(error)) throw error; // No HTTP answer at all is a different problem: rethrow it.
-    return { refused: true as const, status: error.status, code: error.code, message: error.message,
-      next: error.next, requestId: error.requestId };
+    // No HTTP answer at all is a different problem: rethrow it.
+    if (!isTetrafiApiError(error)) throw error;
+    return { refused: true as const, status: error.status, code: error.code,
+      message: error.message, next: error.next, requestId: error.requestId };
   }
 }
 ```

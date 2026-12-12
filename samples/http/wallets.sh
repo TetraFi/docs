@@ -81,10 +81,12 @@ quote_request() {
 amount=${TETRAFI_AMOUNT:-10}
 
 # region me-organisation-wallets
-# Introspect this key, not its owner's profile. A workspace key sees its venue trading setup and
-# granted organisation wallets. A key without a workspace may omit organisationWallets or return null.
-# blockedBy, when present, is the code an organisation-wallet order would be refused with right now.
-# grantedNetworks: networks the key acts on while the wallet has them on.
+# Introspect this key, not its owner's profile. A workspace key sees its
+# venue trading setup and granted organisation wallets. A key without a
+# workspace may omit organisationWallets or return null. blockedBy, when
+# present, is the code an organisation-wallet order would be refused with
+# right now. grantedNetworks: networks the key acts on while the wallet has
+# them on.
 me=$(tetrafi GET /api/v1/me)
 jq -c '.organisationWallets | if . == null then null else
   {venueTradeScope, venueTradeEnabled, requestSigningRequired,
@@ -99,15 +101,23 @@ usdc_chains=$(tetrafi GET /api/v1/assets | jq -c '[.items[] | select(.asset == "
   | select(.kind == "native") | .deployments[].network | select(startswith("eip155:"))] | unique')
 
 # region trading-source-options
-# Every answer's sourceOptions lists, per network, the trading wallets this key may name, each by its
-# financialAccountId; isDefault marks the one used when you name none.
-first=$(quote_request "$(jq -cn --arg amount "$amount" '{kind: "pair", sell: {asset: "USDC"}, buy: {asset: "ETH"},
-  sellAmount: $amount}')") || { printf '%s\n' "$first" >&2; exit 1; }
-trading_wallets=$(jq -c --argjson chains "$usdc_chains" '[.sourceOptions[]? | select(.kind == "wallet")
+# Every answer's sourceOptions lists, per network, the trading wallets this
+# key may name, each by its financialAccountId; isDefault marks the one used
+# when you name none.
+body=$(jq -cn --arg amount "$amount" '{kind: "pair", sell: {asset: "USDC"},
+  buy: {asset: "ETH"}, sellAmount: $amount}')
+first=$(quote_request "$body") || { printf '%s\n' "$first" >&2; exit 1; }
+trading_wallets=$(jq -c --argjson chains "$usdc_chains" '[.sourceOptions[]?
+  | select(.kind == "wallet")
   | select(.network as $c | $chains | index($c))
-  | {key: .network, value: (first((.candidates[] | select(.isDefault)), .candidates[]) | .financialAccountId)}
+  | {key: .network,
+     value: (first((.candidates[] | select(.isDefault)), .candidates[])
+       | .financialAccountId)}
   | select(.value != null)] | from_entries' <<<"$first")
-jq -c '{sourceOptions: [.sourceOptions[]? | {kind, network, candidates: [.candidates[] | {financialAccountId, kind, displayName, isDefault}]}]}' <<<"$first" >&2
+jq -c '{sourceOptions: [.sourceOptions[]? | {kind, network,
+  candidates: [.candidates[]
+    | {financialAccountId, kind, displayName, isDefault}]}]}' \
+  <<<"$first" >&2
 # endregion
 
 if [[ $(jq 'length' <<<"$trading_wallets") == 0 ]]; then
@@ -119,34 +129,48 @@ if [[ $(jq 'length' <<<"$trading_wallets") == 0 ]]; then
 fi
 
 # region trading-source-request
-# Name one trading wallet per chain in source.tradingWallets, as {wallet: <financialAccountId>} from sourceOptions
-# gave: two chains move USDC between them, one chain swaps USDC for ETH on it.
-request=$(jq -cn --argjson w "$trading_wallets" --arg amount "$amount" '($w | keys) as $chains
+# Name one trading wallet per chain in source.tradingWallets, as
+# {wallet: <financialAccountId>} from what sourceOptions gave: two chains move
+# USDC between them, one chain swaps USDC for ETH on it.
+request=$(jq -cn --argjson w "$trading_wallets" --arg amount "$amount" '
+  ($w | keys) as $chains
   | (if ($chains | length) > 1
-      then {sell: {asset: "USDC", network: $chains[0]}, buy: {asset: "USDC", network: $chains[1]}}
-      else {sell: {asset: "USDC", network: $chains[0]}, buy: {asset: "ETH", network: $chains[0]}} end)
-  + {kind: "pair", sellAmount: $amount, source: {tradingWallets: ($w | with_entries(select(.key as $k | $chains[0:2] | index($k)) | .value |= {wallet: .}))}}')
+      then {sell: {asset: "USDC", network: $chains[0]},
+            buy: {asset: "USDC", network: $chains[1]}}
+      else {sell: {asset: "USDC", network: $chains[0]},
+            buy: {asset: "ETH", network: $chains[0]}} end)
+  + {kind: "pair", sellAmount: $amount,
+     source: {tradingWallets: ($w
+       | with_entries(select(.key as $k | $chains[0:2] | index($k))
+         | .value |= {wallet: .}))}}')
 # endregion
 
 # region trading-source-refusal
-# A wallet or account you may not use at all is refused before any venue is asked (for example
-# 403 SOURCE_NOT_OWNED): nothing is quoted or reserved. A trading wallet a venue account has not
-# linked is not refused: that venue reads unavailable with reason tradingSourceNotLinked.
+# A wallet or account you may not use at all is refused before any venue is
+# asked (for example 403 SOURCE_NOT_OWNED): nothing is quoted or reserved. A
+# trading wallet a venue account has not linked is not refused: that venue
+# reads unavailable with reason tradingSourceNotLinked.
 if ! quotes=$(quote_request "$request"); then
   jq -c '{refused: .error, message, next}' <<<"$quotes" >&2
   jq -cn --argjson q "$quotes" '{tradingWallets: true, refused: $q.error}'
   exit 0
 fi
-jq -c '[.sources[] | select(.reason == "tradingSourceNotLinked") | {venue: .venue.id, reason, detail}]' <<<"$quotes" >&2
+jq -c '[.sources[] | select(.reason == "tradingSourceNotLinked")
+  | {venue: .venue.id, reason, detail}]' <<<"$quotes" >&2
 # endregion
 
 # region trading-source-funding
-# Each quote names where it trades from (tradingSource), how the venue is funded (fundingModel,
-# fundingAccount) and how it settles. Read them; never assume them from the venue's name.
-jq -c '(.quotes[] | {id: .quoteId}), (.marketQuotes[] | {id: .marketQuoteId})' <<<"$quotes" >&2
-jq -c '.quotes[], .marketQuotes[] | {venue: ([.legs[].venue.id] | join(" + ")), location: .location.kind,
-  tradingSource: (.tradingSource | {kind, financialAccountId, network}), fundingModel,
-  fundingAccount: (.fundingAccount | {kind, financialAccountId}), buy: .buy.amount, next: .next.kind}' <<<"$quotes" >&2
+# Each quote names where it trades from (tradingSource), how the venue is
+# funded (fundingModel, fundingAccount) and how it settles. Read them; never
+# assume them from the venue's name.
+jq -c '(.quotes[] | {id: .quoteId}),
+  (.marketQuotes[] | {id: .marketQuoteId})' <<<"$quotes" >&2
+jq -c '.quotes[], .marketQuotes[]
+  | {venue: ([.legs[].venue.id] | join(" + ")), location: .location.kind,
+     tradingSource: (.tradingSource | {kind, financialAccountId, network}),
+     fundingModel,
+     fundingAccount: (.fundingAccount | {kind, financialAccountId}),
+     buy: .buy.amount, next: .next.kind}' <<<"$quotes" >&2
 # endregion
 
 # region wallets-deliver-to
@@ -154,19 +178,24 @@ jq -c '.quotes[], .marketQuotes[] | {venue: ([.legs[].venue.id] | join(" + ")), 
 # address is refused (REQUOTE_REFUSED, deliverToNotPermitted); a wallet not
 # linked to the venue account comes back unorderable: sourceRefusal.code
 # TRADING_SOURCE_NOT_LINKED and next.kind requote.
-target=$(jq -c 'first(.quotes[], .marketQuotes[] | select(.location.kind == "offChain")) // empty' <<<"$quotes")
+target=$(jq -c 'first(.quotes[], .marketQuotes[]
+  | select(.location.kind == "offChain")) // empty' <<<"$quotes")
 if [[ -z $target ]]; then
   echo '{"deliverTo":"no off-chain quote to try"}' >&2
   deliver_outcome=none
 else
   target_id=$(jq -r '.quoteId // empty' <<<"$target")
   [[ -n $target_id ]] || target_id=$(jq -r '.marketQuoteId' <<<"$target")
-  body=$(jq -c --argjson w "$trading_wallets" --arg id "$target_id" '{kind: "requote", requote: $id, deliverTo: {kind: "financialAccount",
-    financialAccountId: ($w | to_entries[0].value)}}' <<<"$target")
+  body=$(jq -c --argjson w "$trading_wallets" --arg id "$target_id" '
+    {kind: "requote", requote: $id,
+     deliverTo: {kind: "financialAccount",
+       financialAccountId: ($w | to_entries[0].value)}}' <<<"$target")
   if delivered=$(quote_request "$body"); then
-    deliver_outcome=$(jq -r 'first(.quotes[], .marketQuotes[]) | .next.kind' <<<"$delivered")
+    deliver_outcome=$(jq -r 'first(.quotes[], .marketQuotes[]) | .next.kind' \
+      <<<"$delivered")
   else
-    deliver_outcome=$(jq -r '[.error, .details.reason // empty] | join(":")' <<<"$delivered")
+    deliver_outcome=$(jq -r '[.error, .details.reason // empty] | join(":")' \
+      <<<"$delivered")
   fi
 fi
 # endregion

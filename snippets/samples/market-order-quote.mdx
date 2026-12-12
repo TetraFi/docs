@@ -3,36 +3,48 @@
 <CodeGroup>
 
 ```bash cURL
-# Market quotes only, their bound taken at your slippage: minReceive is the least the order
-# may deliver. risk says what can move the fill away from the estimate.
+# Market quotes only, their bound taken at your slippage: minReceive is the
+# least the order may deliver. risk says what can move the fill away from
+# the estimate.
 request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$size" \
   --argjson bps "$slippage_bps" --arg venues "${TETRAFI_VENUES:-}" '{
     kind: "pair", sell: {asset: $sell}, buy: {asset: $buy}, sellAmount: $amount,
     types: ["market"], slippageBps: $bps
-  } + (if $venues == "" then {} else {filters: {venues: {include: ($venues | split(","))}}} end)')
+  } + (if $venues == "" then {}
+    else {filters: {venues: {include: ($venues | split(","))}}} end)')
 quotes=$(tetrafi POST /api/v1/quotes "$request")
-market=$(jq -c 'first(.marketQuotes[] | select(.next.kind == "order")) // empty' <<<"$quotes")
+market=$(jq -c 'first(.marketQuotes[] | select(.next.kind == "order"))
+  // empty' <<<"$quotes")
 if [[ -z $market ]]; then
   # sources says why each venue gave none.
   jq -c '{error: "NO_ORDERABLE_MARKET_QUOTE",
-    sources: [.sources[] | {venue: .venue.id, offer, status, reason}]}' <<<"$quotes" >&2
+    sources: [.sources[] | {venue: .venue.id, offer, status, reason}]}' \
+    <<<"$quotes" >&2
   exit 1
 fi
-jq -c '{marketQuoteId, venue: .legs[0].venue.id, sell: .sell.amount, estimate: .buy.amount,
-  minReceive, risk, orderableUntil}' <<<"$market" >&2
+jq -c '{marketQuoteId, venue: .legs[0].venue.id, sell: .sell.amount,
+  estimate: .buy.amount, minReceive, risk, orderableUntil}' <<<"$market" >&2
 ```
 
 ```typescript TypeScript SDK
 // Market quotes only, their bound taken at your slippage.
 const request: QuoteRequest = {
-  sell: { asset: process.env.TETRAFI_SELL ?? 'USDT' }, buy: { asset: process.env.TETRAFI_BUY ?? 'BTC' },
-  sellAmount: process.env.TETRAFI_SELL_AMOUNT ?? '20', types: ['market'], slippageBps,
+  sell: { asset: process.env.TETRAFI_SELL ?? 'USDT' },
+  buy: { asset: process.env.TETRAFI_BUY ?? 'BTC' },
+  sellAmount: process.env.TETRAFI_SELL_AMOUNT ?? '20',
+  types: ['market'], slippageBps,
   ...(venue ? { filters: { venues: { include: [venue] } } } : {}),
 };
 const answer = await client.getTradeOptions(request);
-const option = answer.options.find((candidate): candidate is MarketTradeOption => candidate.kind === 'market'
-  && candidate.next.kind === 'order' && candidate.legs.every(onTestNetwork));
-if (!option) throw new Error(`No sandbox or testnet venue offered a market quote that can be ordered now. Not quoted: ${notQuoted(answer.set).join('; ')}`);
+const option = answer.options.find(
+  (candidate): candidate is MarketTradeOption =>
+    candidate.kind === 'market' && candidate.next.kind === 'order'
+    && candidate.legs.every(onTestNetwork));
+if (!option) {
+  throw new Error('No sandbox or testnet venue offered a market quote'
+    + ' that can be ordered now. Not quoted: '
+    + notQuoted(answer.set).join('; '));
+}
 ```
 
 </CodeGroup>

@@ -1,0 +1,50 @@
+---
+title: "Order types"
+description: "Orders that wait for a price or a time: stop, take-profit, trailing stop, TWAP, the lists OCO, OTO and bracket, and good-till-date limits. Which venues offer each, and who holds it."
+keywords: ["order types", "stop", "takeProfit", "trailingStop", "twap", "oco", "oto", "bracket", "good till date", "expireAt", "handledBy", "orderTypes.offers", "ORDER_TYPE_UNSUPPORTED", "offeredAt", "waiting"]
+---
+
+import OrderHistory from '/snippets/samples/order-history.mdx';
+
+An order can wait: for a trigger price, its next slice, or another order in its list. Each is placed with [`POST /api/v1/orders`](/api-reference/orders/place-order) and its own `kind`.
+
+| `kind` | What it does | Page |
+| --- | --- | --- |
+| `stop`, `takeProfit` | Waits for a trigger price, then sends a market or limit order | [Stop and take-profit](/trade/stop-orders) |
+| `trailingStop` | A stop whose trigger follows the best price | [Trailing stop](/trade/trailing-stop) |
+| `oco`, `oto`, `bracket` | Orders that cancel or place each other | [Order lists](/trade/order-lists) |
+| `twap` | Equal slices over a set time | [TWAP](/trade/twap) |
+| `limit` with `expireAt` | A limit order that ends at a set time | [Good till date](/trade/good-till-date) |
+
+## Where each is offered
+
+Each route on [`GET /api/v1/pairs`](/api-reference/trading/list-pairs) lists the waiting types it takes in `orderTypes.offers`, one entry per type:
+
+- `handledBy`: `venue` (the venue holds the order and triggers it) or `tetrafi` (TetraFi watches the price and sends it);
+- `triggerReferences`: the prices the trigger can watch (`bid`, `ask`, `mid`, `last`);
+- `thenKinds`: what it can send when it triggers (`market`, `limit`);
+- `maxExpirySeconds`: the longest `expireAt`, when the route sets one.
+
+<Warning>
+No venue offers a waiting type yet. Until one does, every such order answers 400 `ORDER_TYPE_UNSUPPORTED` with `details.offeredAt`, the venues that offer it: an empty list today. Nothing is placed.
+</Warning>
+
+## Prices
+
+Trigger, activation and limit prices are in the route's own pair, quote per base, as `/pairs` and the order book show it, whichever side you sell. On `BTC~USDT` and `USDT~BTC` alike, `"price": "50000"` means 50,000 USDT per BTC.
+
+## Reading a waiting order
+
+The [order read](/trade/order-status) says `status: "waiting"` until it sends anything. It carries `handledBy`, `trigger` (price, reference, `status`, the level last read), `coverage` (whether the account holds what it needs), `list` and `legs` for a list, and `schedule` for a TWAP. A fill a venue later cancelled or corrected keeps its row with `voided`; `correctedBy` names its replacement. Its history is [below](#an-orders-history).
+
+## An order's history
+
+[`GET /api/v1/workspaces/{workspaceId}/events`](/api-reference/activity/list-order-history) with `subjectType=order&subjectId=<orderId>` reads every change an order went through, one event each, numbered by `data.seq` from 1 with no gaps. It needs Read orders. In the app it is the order's **History** tab.
+
+<AccordionGroup>
+  <Accordion title="Events and who acted">
+    Each event's `id` is `orderHistory:<orderId>:<seq>` and its `data` the `OrderEvent`. `sort=occurredAt` reads oldest first, in `seq` order; the default is newest first. `actor.kind` says who acted: `apiKey` with its key id, `user` (a person of your workspace, never named to an API key: no id, email or IP address), `system`, or `provider` for the venue. An order your key may not read, another workspace's included, answers 404 `ORDER_NOT_FOUND`; an order with no recorded history reads as no events. Treat an unknown `type` as another change.
+  </Accordion>
+</AccordionGroup>
+
+<OrderHistory />

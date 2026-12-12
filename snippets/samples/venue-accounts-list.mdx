@@ -4,14 +4,22 @@
 
 ```bash cURL
 # GET …/accounts?kind=venueAccount lists the workspace's exchange accounts:
-# pass nextCursor back as cursor until it is null. Each item's ref.resourceId
-# is the {venueAccountId} of the reads below.
-account=${TETRAFI_VENUE_ACCOUNT_ID:-} cursor=''
+# pass nextCursor back as cursor until it is null. Each item's accountId
+# (acct_…) is the accountId of the balances read; its ref.resourceId is the
+# {venueAccountId} of the venue-accounts reads (deposit history).
+venue=${TETRAFI_VENUE_ACCOUNT_ID:-} account='' cursor=''
+accounts="/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/accounts?kind=venueAccount"
 for _ in 1 2 3 4 5; do
-  page=$(tetrafi GET "/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/accounts?kind=venueAccount&limit=20${cursor:+&cursor=$cursor}")
-  jq -c '.items[:3][] | {venueAccountId: .ref.resourceId, provider, displayName,
-    environment, reading: .readingState.status}' <<<"$page" >&2
-  [[ -n $account ]] || account=$(jq -r '.items[0].ref.resourceId // empty' <<<"$page")
+  page=$(tetrafi GET "$accounts&limit=20${cursor:+&cursor=$cursor}")
+  jq -c '.items[:3][] | {accountId, venueAccountId: .ref.resourceId,
+    provider, displayName, environment,
+    reading: .readingState.status}' <<<"$page" >&2
+  if [[ -z $account ]]; then
+    row=$(jq -c --arg v "$venue" 'first(.items[]
+      | select($v == "" or .ref.resourceId == $v)) // empty' <<<"$page")
+    account=$(jq -r '.accountId // empty' <<<"$row")
+    venue=$(jq -r '.ref.resourceId // empty' <<<"$row")
+  fi
   cursor=$(jq -r '.nextCursor // empty' <<<"$page")
   [[ -n $account || -z $cursor ]] && break
 done

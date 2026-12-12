@@ -187,7 +187,10 @@ if [[ -z $pair ]]; then
     unreachable: (.unreachable // []), hint}' <<<"$pairs" >&2
   exit 1
 fi
-jq -c '{pair: .id, venues: [.routes[].venueId]}' <<<"$pair" >&2
+# One route per venue and network: a venue on several networks has several.
+# A route of several legs has no venue; its legs name theirs.
+jq -c '{pair: .id, routes: (.routes | length),
+  venues: ([.routes[] | .venue.id // "composite"] | unique)}' <<<"$pair" >&2
 # endregion
 
 # region quickstart-quote
@@ -238,8 +241,8 @@ if [[ ! -e $order_record && ! -L $order_record ]]; then
     # the market quote's own minReceive (maxPay on a buyAmount request). It never fills past it.
     order_body=$(jq -c --arg bps "${TETRAFI_SLIPPAGE_BPS:-}" '{kind: "market", marketQuoteId}
       + if $bps != "" then {slippageBps: ($bps | tonumber)}
-        elif .minReceive then {minReceive: .minReceive.amount}
-        else {maxPay: .maxPay.amount} end' <<<"$market")
+        elif .minReceive then {minReceive: .minReceive}
+        else {maxPay: .maxPay} end' <<<"$market")
   fi
   save_order_record "$quote_id" "$(openssl rand -hex 16)" "$order_body"
 fi

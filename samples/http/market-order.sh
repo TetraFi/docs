@@ -69,23 +69,27 @@ if [[ ! $slippage_bps =~ ^[0-9]{1,4}$ ]]; then
 fi
 
 # region market-order-quote
-# Market quotes only, their bound taken at your slippage: minReceive is the least the order
-# may deliver. risk says what can move the fill away from the estimate.
+# Market quotes only, their bound taken at your slippage: minReceive is the
+# least the order may deliver. risk says what can move the fill away from
+# the estimate.
 request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$size" \
   --argjson bps "$slippage_bps" --arg venues "${TETRAFI_VENUES:-}" '{
     kind: "pair", sell: {asset: $sell}, buy: {asset: $buy}, sellAmount: $amount,
     types: ["market"], slippageBps: $bps
-  } + (if $venues == "" then {} else {filters: {venues: {include: ($venues | split(","))}}} end)')
+  } + (if $venues == "" then {}
+    else {filters: {venues: {include: ($venues | split(","))}}} end)')
 quotes=$(tetrafi POST /api/v1/quotes "$request")
-market=$(jq -c 'first(.marketQuotes[] | select(.next.kind == "order")) // empty' <<<"$quotes")
+market=$(jq -c 'first(.marketQuotes[] | select(.next.kind == "order"))
+  // empty' <<<"$quotes")
 if [[ -z $market ]]; then
   # sources says why each venue gave none.
   jq -c '{error: "NO_ORDERABLE_MARKET_QUOTE",
-    sources: [.sources[] | {venue: .venue.id, offer, status, reason}]}' <<<"$quotes" >&2
+    sources: [.sources[] | {venue: .venue.id, offer, status, reason}]}' \
+    <<<"$quotes" >&2
   exit 1
 fi
-jq -c '{marketQuoteId, venue: .legs[0].venue.id, sell: .sell.amount, estimate: .buy.amount,
-  minReceive, risk, orderableUntil}' <<<"$market" >&2
+jq -c '{marketQuoteId, venue: .legs[0].venue.id, sell: .sell.amount,
+  estimate: .buy.amount, minReceive, risk, orderableUntil}' <<<"$market" >&2
 # endregion
 
 if [[ ${TETRAFI_PLACE_ORDER:-} != 1 ]]; then
@@ -99,8 +103,10 @@ fi
 # Exactly one protection: slippageBps against the estimate, or minReceive.
 # Fill or kill (the default): it fills whole within the bound or not at all.
 # Order before orderableUntil; a market quote orders only once.
-order_body=$(jq -nc --arg id "$(jq -r '.marketQuoteId' <<<"$market")" --argjson bps "$slippage_bps" \
-  '{kind: "market", marketQuoteId: $id, slippageBps: $bps, timeInForce: "fok"}')
+market_id=$(jq -r '.marketQuoteId' <<<"$market")
+order_body=$(jq -nc --arg id "$market_id" --argjson bps "$slippage_bps" \
+  '{kind: "market", marketQuoteId: $id, slippageBps: $bps,
+    timeInForce: "fok"}')
 # Save the key with the exact body first: a retry after a timeout
 # resends both unchanged and gets the first answer, never a 2nd order.
 key=$(openssl rand -hex 16)
@@ -116,7 +122,8 @@ for _ in $(seq 1 60); do
   sleep 2
   order=$(tetrafi GET "$status_url")
 done
-jq -c '{orderId, kind, mode, status, terminal, filledQuantity, averagePrice}' <<<"$order" >&2
+jq -c '{orderId, kind, mode, status, terminal, filledQuantity,
+  averagePrice}' <<<"$order" >&2
 # endregion
 
 jq -nc --argjson q "$market" --argjson o "$order" --arg k "$key" \

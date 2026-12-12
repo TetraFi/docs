@@ -11,10 +11,10 @@ const ACCOUNT = `${W}/venue-accounts/{venueAccountId}`;
 
 const JOURNEYS = [
   { id: 'trade', title: 'Trade', guide: '/trade/how-a-trade-runs', steps: [
-    { label: 'Assets and prices', ops: ['GET /api/v1/assets', 'GET /api/v1/pairs', 'GET /api/v1/prices', 'GET /api/v1/prices/stream', 'GET /api/v1/prices/corridors'] },
+    { label: 'Assets and prices', ops: ['GET /api/v1/assets', 'GET /api/v1/pairs', 'GET /api/v1/venues', 'GET /api/v1/venues/{venueId}', 'GET /api/v1/prices', 'GET /api/v1/prices/stream', 'GET /api/v1/prices/corridors'] },
     { label: 'Quote', ops: ['POST /api/v1/quotes', 'GET /api/v1/quotes/requests/{quoteRequestId}'] },
     { label: 'Order', ops: ['POST /api/v1/orders'] },
-    { label: 'Status', ops: ['GET /api/v1/orders/{orderId}', 'GET /api/v1/orders/by-quote/{quoteId}', 'GET /api/v1/orders'] },
+    { label: 'Status', ops: ['GET /api/v1/orders/{orderId}', 'GET /api/v1/orders/by-quote/{quoteId}', 'GET /api/v1/orders', `GET ${W}/events`] },
     { label: 'Settle', ops: [`GET ${W}/trades`, `GET ${W}/trades/{tradeId}`, `GET ${W}/trades/{tradeId}/settlement`] },
   ] },
   { id: 'own-wallet', title: 'Own wallet', guide: '/trade/sign-with-your-own-wallet', steps: [
@@ -24,7 +24,7 @@ const JOURNEYS = [
     { label: 'Status', ops: ['GET /api/v1/orders/{orderId}'] },
   ] },
   { id: 'venue-setup', title: 'Venue setup', guide: '/before-you-trade', steps: [
-    { label: 'Accounts', ops: [`GET ${W}/accounts`, `GET ${W}/capabilities`] },
+    { label: 'Accounts', ops: [`GET ${W}/accounts`, `GET ${W}/venue-connections/{connectionId}`, `GET ${W}/capabilities`] },
     { label: 'Balances', ops: [`GET ${W}/balances`] },
     { label: 'Deposit', ops: [`GET ${ACCOUNT}/deposit-instructions`, `GET ${ACCOUNT}/deposit-history`] },
   ] },
@@ -37,13 +37,14 @@ const JOURNEYS = [
 
 const STANDALONE = [
   'GET /api/v1/me', 'POST /api/v1/oauth/token', 'POST /api/v1/orders/{orderId}/cancel', 'POST /api/v1/orders/{orderId}/adjust', 'POST /api/v1/orders:cancel', 'POST /api/v1/batch',
+  'GET /api/v1/orders/{orderId}/fills', 'POST /api/v1/orders/{orderId}/retry', 'GET /api/v1/ws',
   `GET ${W}/trades/{tradeId}/settlement/obligations`, `GET ${W}/settlement/plan`,
   `GET ${W}/accounts/{accountId}`, `GET ${W}/movements`, `GET ${W}/movements/{movementId}`,
   `GET ${ACCOUNT}/settlement/obligations`, `GET ${ACCOUNT}/settlement/obligations/{obligationId}`,
   `GET ${ACCOUNT}/settlement/schedule-selection`, `GET ${ACCOUNT}/settlement/schedules`,
   `GET ${ACCOUNT}/settlement/windows`, `GET ${ACCOUNT}/settlement/windows/{windowId}`,
   `GET ${ACCOUNT}/settlement/windows/{windowId}/matches`,
-  `GET ${W}/venue-account-credit`, `GET ${ACCOUNT}/credit`, `GET ${ACCOUNT}/ledger`, `GET ${W}/fee-schedule`,
+  `GET ${W}/credit`, `GET ${W}/venue-account-credit`, `GET ${ACCOUNT}/credit`, `GET ${ACCOUNT}/ledger`, `GET ${W}/fee-schedule`,
   `GET ${W}/wallets`, `POST ${W}/wallets`, `GET ${W}/wallets/{walletId}`, `POST ${W}/wallets/{walletId}/cancel`,
   `GET ${W}/webhooks`, `GET ${W}/webhooks/{webhookId}`, `PATCH ${W}/webhooks/{webhookId}`, `DELETE ${W}/webhooks/{webhookId}`,
   `POST ${W}/webhooks/{webhookId}/rotate`,

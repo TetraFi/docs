@@ -64,39 +64,54 @@ secret_file=${TETRAFI_WEBHOOK_SECRET_FILE:-./tetrafi-webhook-secret}
 base=/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/webhooks
 
 # region webhook-create
-# Create the endpoint with an Idempotency-Key saved with its body before you send (0600): a lost
-# answer is replayed with both, and a replay within 24 hours returns the same endpoint with secret
-# null. The secret is shown once: it is checked, then written to a new file only you can read.
+# Create the endpoint with an Idempotency-Key saved with its body before you
+# send (0600): a lost answer is replayed with both, and a replay within 24
+# hours returns the same endpoint with secret null. The secret is shown once:
+# it is checked, then written to a new file only you can read.
 request_file=$secret_file.request
 if [[ -f $request_file ]]; then
-  saved=$(jq -cn '[inputs] | if length == 1 then .[0] else error("REQUEST_RECORD_INVALID") end' "$request_file")
-  create_key=$(jq -er '.idempotencyKey' <<<"$saved"); create_body=$(jq -er '.exactBody' <<<"$saved")
+  saved=$(jq -cn '[inputs] | if length == 1 then .[0]
+    else error("REQUEST_RECORD_INVALID") end' "$request_file")
+  create_key=$(jq -er '.idempotencyKey' <<<"$saved")
+  create_body=$(jq -er '.exactBody' <<<"$saved")
 else
   create_key=$(openssl rand -hex 16)
-  create_body=$(jq -nc --arg url "$TETRAFI_WEBHOOK_URL" '{url: $url, events: ["order.updated"]}')
-  jq -n --arg k "$create_key" --arg b "$create_body" '{idempotencyKey: $k, exactBody: $b}' \
-    | (umask 077; set -o noclobber; cat > "$request_file") || { echo "Could not save $request_file" >&2; exit 1; }
+  create_body=$(jq -nc --arg url "$TETRAFI_WEBHOOK_URL" \
+    '{url: $url, events: ["order.updated"]}')
+  jq -n --arg k "$create_key" --arg b "$create_body" \
+    '{idempotencyKey: $k, exactBody: $b}' \
+    | (umask 077; set -o noclobber; cat > "$request_file") \
+    || { echo "Could not save $request_file" >&2; exit 1; }
 fi
 created=$(tetrafi POST "$base" "$create_body" "Idempotency-Key: $create_key")
 webhook_id=$(jq -r '.webhook.id' <<<"$created")
 secret=$(jq -r '.secret // empty' <<<"$created")
-[[ -n $secret ]] || { echo '{"error":"no secret returned (a replay): rotate it to get a new one"}' >&2; exit 1; }
-# noclobber refuses an existing file, so the secret never lands in a file someone else can read.
-(umask 077; set -o noclobber; printf '%s\n' "$secret" > "$secret_file") \
-  || { echo "{\"error\":\"$secret_file exists: choose a new TETRAFI_WEBHOOK_SECRET_FILE\"}" >&2; exit 1; }
+if [[ -z $secret ]]; then
+  echo '{"error":"no secret returned (a replay): rotate it for a new one"}' >&2
+  exit 1
+fi
+# noclobber refuses an existing file, so the secret never lands in a file
+# someone else can read.
+(umask 077; set -o noclobber; printf '%s\n' "$secret" > "$secret_file") || {
+  echo "{\"error\":\"$secret_file exists: choose a new" \
+    "TETRAFI_WEBHOOK_SECRET_FILE\"}" >&2
+  exit 1
+}
 unset secret
 # endregion
 
 # region webhook-test
-# Send a test delivery with a different Idempotency-Key. Your receiver verifies its signature with
-# the secret, stores it, then answers 2xx within 10 seconds.
+# Send a test delivery with a different Idempotency-Key. Your receiver
+# verifies its signature with the secret, stores it, then answers 2xx within
+# 10 seconds.
 delivery=$(tetrafi POST "$base/$webhook_id/deliveries" '{"kind":"test"}' \
   "Idempotency-Key: $(openssl rand -hex 16)")
 jq -c '{id, test, success, httpStatus, errorMessage}' <<<"$delivery" >&2
 # endregion
 
 # region webhook-deliveries
-# Read the endpoint's deliveries: success true with your status code means it acknowledged.
+# Read the endpoint's deliveries: success true with your status code means
+# it acknowledged.
 sleep 2
 deliveries=$(tetrafi GET "$base/$webhook_id/deliveries")
 # endregion

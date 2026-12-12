@@ -8,17 +8,22 @@ set -euo pipefail
 
 # region webhook-verify
 # verify SECRET ID TIMESTAMP BODY SIGNATURES [NOW]
-# SECRET is the whsec_… signing secret. ID, TIMESTAMP and SIGNATURES are the webhook-id,
-# webhook-timestamp and webhook-signature headers; BODY is the raw request body, before any
-# parsing. Succeeds when one signature matches and the timestamp is within 5 minutes of NOW.
+# SECRET is the whsec_… signing secret. ID, TIMESTAMP and SIGNATURES are the
+# webhook-id, webhook-timestamp and webhook-signature headers; BODY is the raw
+# request body, before any parsing. Succeeds when one signature matches and
+# the timestamp is within 5 minutes of NOW.
 verify() {
-  local secret=$1 id=$2 timestamp=$3 body=$4 signatures=$5 now=${6:-$(date +%s)}
+  local secret=$1 id=$2 timestamp=$3 body=$4 signatures=$5
+  local now=${6:-$(date +%s)}
   (( timestamp > now - 300 && timestamp < now + 300 )) || return 1
   local key expected candidate
-  key=$(printf '%s' "${secret#whsec_}" | openssl base64 -d -A | od -An -v -tx1 | tr -d ' \n')
+  key=$(printf '%s' "${secret#whsec_}" | openssl base64 -d -A \
+    | od -An -v -tx1 | tr -d ' \n')
   expected=$(printf '%s.%s.%s' "$id" "$timestamp" "$body" \
-    | openssl dgst -sha256 -mac HMAC -macopt "hexkey:$key" -binary | openssl base64 -A)
-  # During a secret rotation the header holds two space-separated signatures: either may match.
+    | openssl dgst -sha256 -mac HMAC -macopt "hexkey:$key" -binary \
+    | openssl base64 -A)
+  # During a secret rotation the header holds two space-separated signatures:
+  # either may match.
   for candidate in $signatures; do
     [[ $candidate == "v1,$expected" ]] && return 0
   done

@@ -140,8 +140,9 @@ sell_chains=$(chains_of "$sell")
 shared_chains=$(jq -c --argjson r "$(chains_of "$buy")" 'map(select(. as $c | $r | index($c)))' <<<"$sell_chains")
 
 # region search-sell-exact
-# Sell exactly `amount` of the sell asset. Each quote states what you would buy: a firm quote
-# holds it until expiresAt; a market quote estimates it, never delivering less than minReceive.
+# Sell exactly `amount` of the sell asset. Each quote states what you would
+# buy: a firm quote holds it until expiresAt; a market quote estimates it,
+# never delivering less than minReceive.
 request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" '{
   kind: "pair",
   sell: {asset: $sell},
@@ -151,8 +152,9 @@ request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" '{
 sell_exact=$(quote_request "$request")
 jq -c '.quotes[] | {quoteId, venue: .legs[0].venue.id, location: .location.kind,
   sell: .sell.amount, buy: .buy.amount, expiresAt}' <<<"$sell_exact" >&2
-jq -c '.marketQuotes[] | {marketQuoteId, venue: .legs[0].venue.id, location: .location.kind,
-  sell: .sell.amount, estimate: .buy.amount, minReceive, orderableUntil}' <<<"$sell_exact" >&2
+jq -c '.marketQuotes[] | {marketQuoteId, venue: .legs[0].venue.id,
+  location: .location.kind, sell: .sell.amount, estimate: .buy.amount,
+  minReceive, orderableUntil}' <<<"$sell_exact" >&2
 # endregion
 outcome sellExact "$sell_exact"
 

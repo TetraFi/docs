@@ -1,0 +1,106 @@
+---
+title: "Slippage and protection"
+description: "What a market order does with no slippage, with your slippage and under your workspace maximum; which price slippage is measured against; venue protections, the price band, fill-or-kill and immediate-or-cancel."
+keywords: ["slippage", "slippageBps", "minReceive", "maxPay", "protection", "workspace maximum", "protectiveLimit", "sentAs", "arrival price", "previously quoted", "reference", "against", "realisedBps", "price band", "spreadWiderThanBand", "bandClamped", "fok", "ioc", "slippageReference", "mid price"]
+---
+
+**A market order fills at the venue's price when it arrives.** Slippage protection caps how far that price may be from the one you saw. Without it, the order takes whatever the book gives.
+
+| You send | TetraFi sends the venue | The order |
+| --- | --- | --- |
+| No protection, no workspace maximum | The venue's own market order, `ioc` | Fills what the book has now, at its price; the rest is cancelled |
+| No protection, a workspace maximum is set | TetraFi's limit at that maximum | Fills within the maximum (`slippage.appliedFrom` `workspaceMaximum`) |
+| `slippageBps`, `minReceive` or `maxPay` | TetraFi's limit at your bound (`children[].sentAs` `protectiveLimit`), `fok` unless you send `ioc` | Fills within your bound, or not at all |
+
+Send at most one protection. `slippageBps` is 1 to 9999; `0` answers `400 INVALID_REQUEST`: omit it for no protection. The workspace maximum is set in **Settings › Trading settings › Slippage**; none is set by default.
+
+## Which price slippage is measured against
+
+| The price your order names (`marketQuoteId`, a pushed id) | Slippage is measured from | `slippage.against` |
+| --- | --- | --- |
+| Observed at most 5 seconds before TetraFi admits the order | That price | `quoted` |
+| Older, or the order names none | The venue's price on arrival | `arrival` |
+
+The order read records both: `reference` (what it was priced against) and `slippage`. To measure `slippageBps` from the pair's mid price instead, send `slippageReference: "mid"` where the route's `orderTypes.market.slippageFromMid` is `true` (`GET /api/v1/pairs`); elsewhere it answers `400 PROTECTION_NOT_ACCEPTED` ([Your bound](/trade/market-orders#your-bound)).
+
+<AccordionGroup>
+  <Accordion title="How each venue protects a market order">
+
+| Venue | Its own protection | What TetraFi does with your bound |
+| --- | --- | --- |
+| Binance (order book) | None on a market order, beyond its percent-price filter | Sends its limit at your bound |
+| Bybit (order book) | `slippageTolerance`, measured from the best ask or bid when the order matches | Sends its limit at your bound: the venue's tolerance moves with the book, your bound does not |
+| Kraken (order book) | Market price protection, fixed by Kraken; it can refuse a market order in a wide spread | Sends its limit at your bound |
+| A pool (Uniswap, Curve) | The swap's minimum out | Your `minReceive` is the swap's minimum out |
+| A desk | Its firm price when the order runs | Accepts that price only within your bound |
+
+With no protection, only the venue's own guards apply.
+  </Accordion>
+  <Accordion title="What protection costs">
+    A protected order is sent sized in the base asset, so it lands within one lot of your exact amount (`residual.reason` `lotRounding`, see [Exact amounts](/trade/exact-amounts)). With `fok`, a price that moves past your bound fills nothing and spends nothing.
+  </Accordion>
+  <Accordion title="The venue's price band">
+    An order book takes orders only within a band around its price (`GET /api/v1/pairs` `routes[].constraints.priceBand`). TetraFi keeps your protective price inside it. If that cut book levels your order needed, it fills less and reads `residual.reason` `bandClamped`. If the venue's spread is wider than its band, no protective price can reach the best price: `422 PRICE_OUTSIDE_VENUE_BAND` with `details.band` and `details.cause` `spreadWiderThanBand`, nothing sent. Try again when the book is tighter, or place a limit order inside the band. The band applies only to protection you asked for.
+  </Accordion>
+  <Accordion title="Fill-or-kill or immediate-or-cancel">
+    - `fok`: all of it within your bound, or nothing. An order sent as `fok` never ends partly filled, and it takes one venue (a sweep is `ioc` only).
+    - `ioc`: what the book fills now within your bound; the rest is cancelled (`residual.reason` `notFilled`).
+    - With no protection, `ioc` is the default. An explicit `fok` where the venue's market order is not fill-or-kill answers `422 TIME_IN_FORCE_UNSUPPORTED`, with `details.anyOf`.
+  </Accordion>
+  <Accordion title="Example: order the price you just saw">
+    Subscribe ([Subscribe to quotes](/trade/quote-subscriptions)), then order the latest pushed `marketQuoteId` with your slippage:
+
+```bash cURL
+curl -X POST "$TETRAFI_BASE_URL/api/v1/orders" \
+  -H "X-API-Key: $TETRAFI_API_KEY" \
+  -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
+  -d '{"kind":"market","marketQuoteId":"mq_…","slippageBps":30}'
+```
+
+```typescript TypeScript SDK
+let latest: string | undefined;
+const request = {
+  kind: 'pair', sell: { asset: 'USDT' }, buy: { asset: 'USDC' },
+  sellAmount: '5.1', subscribe: 'PT60S',
+} as const;
+for await (const frame of client.subscribeQuotes(request, { signal })) {
+  if (frame.type !== 'event') continue;
+  const data = frame.data as { marketQuoteId?: string };
+  const pushed = ['marketQuote', 'pushedMarketQuote'].includes(frame.event);
+  if (pushed) latest = data.marketQuoteId;
+  if (latest && readyToOrder()) break;
+}
+const placed = await client.order({
+  kind: 'market', marketQuoteId: latest!, slippageBps: 30,
+});
+```
+
+    The order read (`GET /api/v1/orders/{orderId}`), shortened:
+
+```json Response
+{ "kind": "market", "status": "filled", "timeInForce": "fok",
+  "reference": { "kind": "marketQuote", "id": "mq_…",
+                 "price": { "amount": "0.99886",
+                            "base": "USDT", "quote": "USDC" },
+                 "observedAt": "2026-12-04T12:00:03.101Z" },
+  "slippage": { "requestedBps": 30, "appliedBps": 30,
+                "appliedFrom": "order", "realisedBps": 1,
+                "against": "quoted" },
+  "children": [{ "sentAs": "protectiveLimit", "timeInForce": "fok",
+                 "status": "filled" }] }
+```
+
+    `realisedBps` is signed: negative is better than the reference. It is absent when the order is measured against `arrival`.
+  </Accordion>
+</AccordionGroup>
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Exact amounts" icon="scale-balanced" href="/trade/exact-amounts">
+    Which side is exact, and what `residual` says.
+  </Card>
+  <Card title="Market orders" icon="bolt" href="/trade/market-orders">
+    Order a market quote, or a venue directly.
+  </Card>
+</CardGroup>
