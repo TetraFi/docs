@@ -435,7 +435,7 @@
             "key": "Idempotency-Key",
             "value": "<Idempotency-Key>",
             "disabled": false,
-            "description": "Makes a retry safe: the order is durably claimed before any venue is called, so a dropped connection loses nothing; send the same request again with this key, or read the order back by its clientOrderId. A refusal's details.placementEffect says whether an order may exist. Required for every caller, member session or API key (a missing key answers 400 IDEMPOTENCY_KEY_REQUIRED). 1 to 255 bytes, unique per order you mean to place; a UUID is a good choice. A retry with the same key and the same body, from the same principal in the same workspace within 24 hours, returns the first answer and never places a second order. The same key with a different body answers 409 IDEMPOTENCY_CONFLICT; another principal's key answers 403 IDEMPOTENCY_AUTHORITY_REQUIRED. A replay answers only the credential and person that placed the order; any other caller gets 404 ORDER_NOT_FOUND. A retry that arrives while the first request is still running waits for it before any other check (an expired quote or price included), answers what the first request answered, and answers 409 ORDER_IN_PROGRESS (with Retry-After) if it is still running after 30 seconds. The key is read only after the request passes its credential, IP allowlist, scopes, request signing and rate limits. A refusal by one of those gates answers for this request alone, binds nothing to the key and says details.idempotencyKeyUse notRead: an earlier request under the same key is unaffected and may have placed an order, so after a timeout recover it (read it by its clientOrderId, or send it again with the same key once the refusal is fixed) before using a new key. Once the key is read, a retry after a first request that may have placed an order (it stopped without an answer, or was refused with placementEffect uncertain) answers 409 IDEMPOTENCY_OUTCOME_UNKNOWN before any check of the order itself, with no Retry-After: retrying that key can never settle it, so read the orders back (GET /api/v1/orders, details.readTarget) and use a new key only once the order is not there. One uncertain refusal releases its key: a source transaction's registration refused while its receipt is pending or unreadable; send the same request again once the transaction is readable (the quote still places at most one order). A definite refusal of the order itself (marked noOrder, answered after the key was read) placed nothing and binds the key to its body for 24 hours: the same body with that key is tried again afresh, and a changed body needs a new key (with the same key it answers 409 IDEMPOTENCY_CONFLICT). A refusal of the body's shape and a temporary refusal (a rate limit, a busy or capacity refusal) bind nothing. Two different bodies sent at once with one key end with one answered and the other 409 IDEMPOTENCY_CONFLICT."
+            "description": "Makes a retry safe: the order is durably claimed before any venue is called, so a dropped connection loses nothing; send the same request again with this key, or read the order back by its clientOrderId. A refusal's details.placementEffect says whether an order may exist. Required for every caller, member session or API key (a missing key answers 400 IDEMPOTENCY_KEY_REQUIRED). 1 to 255 bytes, unique per order you mean to place; a UUID is a good choice. A retry with the same key and the same body, from the same principal in the same workspace within 24 hours, returns the first answer and never places a second order. The same key with a different body answers 409 IDEMPOTENCY_CONFLICT; another principal's key answers 403 IDEMPOTENCY_AUTHORITY_REQUIRED. A replay answers only the credential and person that placed the order; any other caller gets 404 ORDER_NOT_FOUND. A retry that arrives while the first request is still running waits for it before any other check (an expired quote or price included), answers what the first request answered, and answers 409 ORDER_IN_PROGRESS (with Retry-After) if it is still running after 30 seconds. The key is read only after the request passes its credential, IP allowlist, scopes, request signing and rate limits. A refusal by one of those gates answers for this request alone, binds nothing to the key and says details.idempotencyKeyUse notRead: an earlier request under the same key is unaffected and may have placed an order, so after a timeout recover it (read it by its clientOrderId, or send it again with the same key once the refusal is fixed) before using a new key. Once the key is read, a retry after a first request that may have placed an order (it stopped without an answer, or was refused with placementEffect uncertain) answers 409 IDEMPOTENCY_OUTCOME_UNKNOWN before any check of the order itself, with no Retry-After: retrying that key can never settle it, so read the orders back (GET /api/v1/orders, details.readTarget) and use a new key only once the order is not there. One uncertain refusal releases its key: a source transaction's registration refused while its receipt is pending or unreadable; send the same request again once the transaction is readable (the quote still places at most one order). A definite refusal of the order itself, answered after the key was read, binds the key to its body for 24 hours: the same body with that key is tried again afresh, and a changed body needs a new key (with the same key it answers 409 IDEMPOTENCY_CONFLICT). Marked noOrder, it placed nothing; marked uncertain, its body names a source transaction whose funds may already have left on chain, and details.remedy names that transaction: check it, and recover any order it funded, before placing another order. A missing or malformed key answers by the body's own effect too. A field named twice anywhere in the body answers 400 INVALID_REQUEST naming its path (details.field), uncertain. A refusal of the body's shape and a temporary refusal (a rate limit, a busy or capacity refusal) bind nothing. Two different bodies sent at once with one key end with one answered and the other 409 IDEMPOTENCY_CONFLICT."
           },
           {
             "key": "X-Step-Up-Proof",
@@ -1847,6 +1847,78 @@
             "workspaces",
             ":workspaceId",
             "credit"
+          ],
+          "variable": [
+            {
+              "key": "workspaceId",
+              "value": "<workspaceId>",
+              "description": "Workspace ID"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "List order history",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "description": "Read an order's history\n\nOne order's history, with `subjectType=order` and `subjectId=<orderId>`: every change the order went through, one event each, numbered by `data.seq` from 1 with no gaps. `sort=occurredAt` reads it oldest first. An order the key may not read answers 404 `ORDER_NOT_FOUND`.",
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/workspaces/:workspaceId/events",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "workspaces",
+            ":workspaceId",
+            "events"
+          ],
+          "query": [
+            {
+              "key": "source",
+              "value": "<source>",
+              "disabled": true,
+              "description": "orderHistory, or leave it out: subjectType=order selects the order's history."
+            },
+            {
+              "key": "sort",
+              "value": "<sort>",
+              "disabled": true,
+              "description": "occurredAt reads the history oldest first, in seq order; -occurredAt (the default) newest first."
+            },
+            {
+              "key": "subjectType",
+              "value": "<subjectType>",
+              "disabled": true,
+              "description": "order."
+            },
+            {
+              "key": "subjectId",
+              "value": "<subjectId>",
+              "disabled": true,
+              "description": "The order's id (`orderId`)."
+            },
+            {
+              "key": "limit",
+              "value": "0",
+              "disabled": true,
+              "description": "Page size from 1 to 100, default 25"
+            },
+            {
+              "key": "cursor",
+              "value": "<cursor>",
+              "disabled": true,
+              "description": "The previous page's nextCursor, with the same filters"
+            }
           ],
           "variable": [
             {

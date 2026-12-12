@@ -14,7 +14,7 @@ const JOURNEYS = [
     { label: 'Assets and prices', ops: ['GET /api/v1/assets', 'GET /api/v1/pairs', 'GET /api/v1/venues', 'GET /api/v1/venues/{venueId}', 'GET /api/v1/prices', 'GET /api/v1/prices/stream', 'GET /api/v1/prices/corridors'] },
     { label: 'Quote', ops: ['POST /api/v1/quotes', 'GET /api/v1/quotes/requests/{quoteRequestId}'] },
     { label: 'Order', ops: ['POST /api/v1/orders'] },
-    { label: 'Status', ops: ['GET /api/v1/orders/{orderId}', 'GET /api/v1/orders/by-quote/{quoteId}', 'GET /api/v1/orders'] },
+    { label: 'Status', ops: ['GET /api/v1/orders/{orderId}', 'GET /api/v1/orders/by-quote/{quoteId}', 'GET /api/v1/orders', `GET ${W}/events`] },
     { label: 'Settle', ops: [`GET ${W}/trades`, `GET ${W}/trades/{tradeId}`, `GET ${W}/trades/{tradeId}/settlement`] },
   ] },
   { id: 'own-wallet', title: 'Own wallet', guide: '/trade/sign-with-your-own-wallet', steps: [

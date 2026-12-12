@@ -108,6 +108,19 @@ else
 fi
 # endregion
 
+# region order-types-stops-read
+# The order read (and each row of GET /api/v1/orders?status=waiting) states
+# the terms its holder keeps: trigger {price, reference, status} and then,
+# what it sends when it triggers (a protected market then at a venue that
+# takes no bound on it reads as the limit, ioc, it is held as).
+order_id=$(jq -r '.orderId // empty' <<<"$placed")
+if [[ -n $order_id ]]; then
+  order=$(tetrafi GET "/api/v1/orders/$order_id")
+  jq -c '{orderId, kind, status, handledBy,
+    trigger: (.trigger | {price, reference, status}), then}' <<<"$order" >&2
+fi
+# endregion
+
 jq -nc --arg kind "$kind" --argjson answer "$placed" \
   '{ok: true, kind: $kind, ordered: ($answer.orderId != null),
     orderId: $answer.orderId, refusal: $answer.error, offeredAt: $answer.details.offeredAt}'

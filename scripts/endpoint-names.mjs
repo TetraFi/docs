@@ -25,6 +25,7 @@ const NAMES = {
   'GET /api/v1/quotes/requests/{quoteRequestId}': 'Get quote request',
 
   'GET /api/v1/orders': 'List orders',
+  'GET /api/v1/workspaces/{workspaceId}/events': 'List order history',
   'POST /api/v1/orders': 'Place order',
   'GET /api/v1/orders/by-quote/{quoteId}': 'Get order by quote',
   'GET /api/v1/orders/{orderId}': 'Get order',

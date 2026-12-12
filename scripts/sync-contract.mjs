@@ -226,7 +226,7 @@ function errorCodesPage() {
   // (ERROR_CODE_AREA_UNMAPPED): name it here, never let it fall into a catch-all.
   const STATUS = {
     400: 'Bad request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not found', 405: 'Method not allowed',
-    408: 'Request timeout', 409: 'Conflict', 410: 'Gone', 412: 'Precondition failed', 413: 'Payload too large',
+    408: 'Request timeout', 409: 'Conflict', 410: 'Gone', 412: 'Precondition failed', 413: 'Payload too large', 414: 'URI too long',
     415: 'Unsupported media type', 422: 'Unprocessable', 423: 'Locked', 428: 'Precondition required',
     429: 'Too many requests', 500: 'Internal error', 501: 'Not implemented', 502: 'Bad gateway',
     503: 'Unavailable', 504: 'Gateway timeout',
@@ -269,7 +269,7 @@ function errorCodesPage() {
       'ADDRESS', 'CAPABILITIES', 'CAPABILITY', 'COMPLIANCE', 'PLATFORM_JURISDICTION', 'PLATFORM_POLICY', 'POLICY', 'SCREENING',
       'WORKSPACE_COMPLIANCE', 'WORKFLOW']],
     ['Availability', 'TetraFi or an upstream provider could not answer: retry as each row says.', [
-      'CLOCK', 'COHORT', 'DATABASE', 'INTEGRITY', 'INTERNAL', 'PAUSED', 'PLATFORM_PROVIDER', 'PROVIDER', 'REQUEST_TIMEOUT', 'RESPONSE', 'SERIALIZATION', 'SERVER',
+      'CLOCK', 'COHORT', 'DATABASE', 'EVENTS', 'INTEGRITY', 'INTERNAL', 'PAUSED', 'PLATFORM_PROVIDER', 'PROVIDER', 'REQUEST_TIMEOUT', 'RESPONSE', 'SERIALIZATION', 'SERVER',
       'RPC', 'SERVICE_BUSY', 'SERVICE_UNAVAILABLE', 'STORAGE', 'SYNC', 'UPSTREAM']],
     ['Other execution', 'Route continuations, server-side source execution and escrow settlement, mostly Advanced, which is not open yet.', [
       'CONTINUATION', 'COUNTERPARTY_ROUTER', 'DELEGATED', 'DEPLOYMENT', 'PROGRAMMABLE', 'ROUTER', 'SOLANA']],
@@ -580,7 +580,7 @@ const ENDPOINT_GROUPS = [
   { group: 'Authentication', tags: ['auth'], guide: '/authentication', purpose: 'Check the credential you call with, or exchange service-account credentials for a token.' },
   { group: 'Assets and prices', tags: ['trading', 'venues'], guide: '/search/prices', purpose: 'Discover the assets and venues you can trade and read indicative prices before you ask for a quote.' },
   { group: 'Quotes', tags: ['quotes'], guide: '/search/how-it-works', purpose: 'Ask every venue your workspace can use for a quote in one request, and read a request back.' },
-  { group: 'Orders', tags: ['orders'], guide: '/trade/orders', purpose: 'Order a quote by its id, follow the order, recover it by quote and cancel it.' },
+  { group: 'Orders', tags: ['orders', 'activity'], guide: '/trade/orders', purpose: 'Order a quote by its id, follow the order, recover it by quote and cancel it.' },
   { group: 'Trades and settlement', tags: ['trades', 'settlements'], guide: '/trade/settlement-and-credit', purpose: 'Read your trades, how each settles, and the settlement plan, windows and movements per venue account.' },
   { group: 'Balances and accounts', tags: ['treasury', 'venue-accounts', 'venue-connections', 'credit', 'workspaces'], guide: '/trade/balances', purpose: 'Read balances, venue accounts and their connections, credit, deposits and ledger, your fee schedule and what your workspace can do.' },
   { group: 'Wallets', tags: ['wallets'], guide: '/trade/create-wallet', purpose: 'Create an organisation wallet, or a member\'s own personal wallet, with the owners who approve it, follow its creation and withdraw it.' },
