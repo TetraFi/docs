@@ -83,7 +83,9 @@ echo "orders: ${#orders[@]} across $pages pages" >&2
 # Every order also says what it actually did. done.spent and done.received
 # are each absent until measured, never the quote carried forward. A fee
 # whose amount was not reported is left out of fees and its kind listed in
-# unrecordedFees: show it as not recorded, never as 0. settlesBy is null
+# unrecordedFees: show it as not recorded, never as 0. A venue fee inside
+# its price with no amount is listed in feesInPrice: show it as included in
+# the price, never as 0. settlesBy is null
 # when no deadline is recorded, for example a same-chain DEX swap.
 filled=$(tetrafi GET "/api/v1/orders?limit=1&from=$since&status=filled" \
   | jq -r '.items[0].orderId // empty')
@@ -92,7 +94,7 @@ if [[ -n $filled ]]; then
   jq -c '{orderId, kind, settlementStatus, quotedBuyAmount, done,
     fills: [.fills[] | {side, quantity, quoteAmount, at, network}],
     fees: [.fees[] | {kind, amount, asset, includedInPrice}],
-    unrecordedFees, settlesBy}' <<<"$filled" >&2
+    unrecordedFees, feesInPrice, settlesBy}' <<<"$filled" >&2
 fi
 # endregion
 [[ -z $filled ]] || jq -e 'has("fills") and has("fees") and has("unrecordedFees") and has("settlesBy")
