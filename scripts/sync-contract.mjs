@@ -242,7 +242,7 @@ function errorCodesPage() {
       'WS']],
     ['Quotes, prices and assets', 'Asking venues for quotes, requoting, prices, assets, networks and routes.', [
       'AGGREGATION', 'ALL', 'ALLOWANCE', 'AMOUNT', 'ASSET', 'ASSETS', 'BRIDGE', 'BUDGET', 'CHAIN', 'CONVERSION', 'CORRIDOR', 'COUNTERPARTY_NOT_READY', 'DELIVER',
-      'DESK', 'ELIGIBILITY', 'EXACT', 'FOCUS', 'GAS', 'MORE', 'NETWORK', 'NO', 'PAIR', 'PRICES', 'PRODUCT', 'QUOTE', 'REFERENCE', 'REQUOTE', 'RFQ', 'ROUTING', 'SAME',
+      'DESK', 'DISPLAY', 'ELIGIBILITY', 'EXACT', 'FOCUS', 'GAS', 'HOT_CAP', 'MORE', 'NETWORK', 'NO', 'PAIR', 'PRICES', 'PRODUCT', 'QUOTE', 'REFERENCE', 'REQUOTE', 'RFQ', 'ROUTING', 'SAME',
       'UNKNOWN', 'USABLE', 'VENUE_QUOTE_RATE_LIMITED']],
     ['Orders', 'Placing, following and cancelling an order: protection, slippage, time in force, limits, caps, the source it trades from and its execution.', [
       'ABOVE', 'ACCEPT', 'ADJUST', 'ADVANCED', 'ARCHIVED_ATTEMPT', 'AUTOMATION', 'BELOW', 'BROWSER', 'CANCEL', 'CLIENT', 'DEFAULT_SLIPPAGE', 'DEV_MAINNET', 'DIRECT', 'END', 'EXECUTION', 'EXPIRE',
@@ -255,13 +255,13 @@ function errorCodesPage() {
       'EIP712', 'EXPIRED', 'FUNDER', 'GRANT', 'NATIVE', 'OWNER', 'PERMIT', 'RELEASE', 'SIGNATURE', 'SIGNED', 'SIGNER', 'SIGNING',
       'PREPARATION', 'STEP', 'TRADER']],
     ['Venues and accounts', 'Connecting and reading venue and LP accounts, onboarding and company details.', [
-      'ACCOUNT', 'ACTIVATION', 'AGENT', 'BASE', 'COMPANY', 'CONNECTION', 'COUNTERPARTY_STANDING', 'EDD', 'INVENTORY', 'KYC', 'LP', 'OBSERVATION',
-      'ONBOARDED', 'PROFILE', 'TAKER', 'VENUE']],
+      'ACCOUNT', 'ACTIVATION', 'AGENT', 'BASE', 'COMPANY', 'CONNECTION', 'COUNTERPARTY_STANDING', 'EDD', 'INVENTORY', 'KYC', 'LP', 'NONCE', 'OBSERVATION',
+      'ONBOARDED', 'PERMISSION_NOT_REPORTED', 'PERMISSION_REPORTED', 'PERMISSION_UNSCOPED', 'PROFILE', 'TAKER', 'VENUE']],
     ['Wallets and custody', 'Organisation, personal and custody wallets, and which wallet a key may trade from.', [
       'API_KEY_ORGANISATION_WALLET', 'API_KEY_WALLET', 'AUTO', 'CUSTODIAN', 'CUSTODY', 'DELEGATION', 'DESTINATION', 'ONCHAIN', 'PERSONAL', 'TARGET',
       'WALLET']],
     ['Funding, balances and treasury', 'Funding shortfalls, pay-ins, deposits, withdrawals, bank and fiat legs, and fees.', [
-      'BALANCE', 'BANK', 'DEPOSIT', 'FEE', 'FIAT', 'FUNDING', 'MOVEMENT', 'MOVEMENTS', 'PAY', 'PAYOUT', 'TESTNET', 'TREASURY', 'WHITELIST', 'WITHDRAWAL']],
+      'BALANCE', 'BANK', 'DEPOSIT', 'FEE', 'FIAT', 'FUNDING', 'LINKED_BANK', 'MOVEMENT', 'MOVEMENTS', 'PAY', 'PAYOUT', 'TESTNET', 'TREASURY', 'WHITELIST', 'WITHDRAWAL']],
     ['Settlement, credit and trades', 'Settlement windows and obligations, credit, the ledger and trade records.', [
       'CREDIT', 'DEFERRED', 'LEDGER', 'RECORDS', 'RUN', 'SETTLEMENT', 'TRADE', 'VIEW_CREDIT']],
     ['Webhooks', 'Creating, testing and redelivering webhook endpoints.', ['MAX_WEBHOOKS', 'WEBHOOK']],
@@ -269,7 +269,7 @@ function errorCodesPage() {
       'ADDRESS', 'CAPABILITIES', 'CAPABILITY', 'COMPLIANCE', 'PLATFORM_JURISDICTION', 'PLATFORM_POLICY', 'POLICY', 'SCREENING',
       'WORKSPACE_COMPLIANCE', 'WORKFLOW']],
     ['Availability', 'TetraFi or an upstream provider could not answer: retry as each row says.', [
-      'CLOCK', 'COHORT', 'DATABASE', 'EVENTS', 'INTEGRITY', 'INTERNAL', 'PAUSED', 'PLATFORM_PROVIDER', 'PROVIDER', 'REQUEST_TIMEOUT', 'RESPONSE', 'SERIALIZATION', 'SERVER',
+      'CLOCK', 'COHORT', 'DATABASE', 'EGRESS', 'EVENTS', 'INTEGRITY', 'INTERNAL', 'PAUSED', 'PLATFORM_PROVIDER', 'PROVIDER', 'REQUEST_TIMEOUT', 'RESPONSE', 'SERIALIZATION', 'SERVER',
       'RPC', 'SERVICE_BUSY', 'SERVICE_UNAVAILABLE', 'STORAGE', 'SYNC', 'UPSTREAM']],
     ['Other execution', 'Route continuations, server-side source execution and escrow settlement, mostly Advanced, which is not open yet.', [
       'CONTINUATION', 'COUNTERPARTY_ROUTER', 'DELEGATED', 'DEPLOYMENT', 'PROGRAMMABLE', 'ROUTER', 'SOLANA']],
