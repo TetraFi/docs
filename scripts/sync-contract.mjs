@@ -242,7 +242,7 @@ function errorCodesPage() {
       'WS']],
     ['Quotes, prices and assets', 'Asking venues for quotes, requoting, prices, assets, networks and routes.', [
       'AGGREGATION', 'ALL', 'ALLOWANCE', 'AMOUNT', 'ASSET', 'ASSETS', 'BRIDGE', 'BUDGET', 'CHAIN', 'CONVERSION', 'CORRIDOR', 'COUNTERPARTY_NOT_READY', 'DELIVER',
-      'DESK', 'ELIGIBILITY', 'EXACT', 'GAS', 'MORE', 'NETWORK', 'NO', 'PAIR', 'PRICES', 'PRODUCT', 'QUOTE', 'REFERENCE', 'REQUOTE', 'RFQ', 'ROUTING', 'SAME',
+      'DESK', 'ELIGIBILITY', 'EXACT', 'FOCUS', 'GAS', 'MORE', 'NETWORK', 'NO', 'PAIR', 'PRICES', 'PRODUCT', 'QUOTE', 'REFERENCE', 'REQUOTE', 'RFQ', 'ROUTING', 'SAME',
       'UNKNOWN', 'USABLE', 'VENUE_QUOTE_RATE_LIMITED']],
     ['Orders', 'Placing, following and cancelling an order: protection, slippage, time in force, limits, caps, the source it trades from and its execution.', [
       'ABOVE', 'ACCEPT', 'ADJUST', 'ADVANCED', 'ARCHIVED_ATTEMPT', 'AUTOMATION', 'BELOW', 'BROWSER', 'CANCEL', 'CLIENT', 'DEFAULT_SLIPPAGE', 'DEV_MAINNET', 'DIRECT', 'END', 'EXECUTION', 'EXPIRE',
