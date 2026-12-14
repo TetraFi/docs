@@ -37,6 +37,23 @@
 //      scheme text before they were shortened. Each must stay on the site, or be listed under `removed`
 //      with a reason. --without-spec-descriptions strips those descriptions from the spec first, so a cut
 //      is proved lossless before the rfq commit.
+//   6. Shape (the 2026-12-14 Guides restructure: one tree by topic, a hub first in each group). Why: the guides read
+//      as overwhelming with two topic trees (Concepts and How-to), 62 sidebar lines on load, pages of 7-10 sections
+//      and the same label twice. Each rule keeps one of those from coming back:
+//        NAV_TOO_DEEP            a section holds groups, a group holds pages: at most one nested level
+//        GROUP_TOO_BIG           at most GROUP_PAGE_LIMIT pages in one group
+//        HUB_MISSING / HUB_NOT_FIRST / HUB_CHOOSER_INCOMPLETE
+//                                a nested group of HUB_FROM pages or more opens with its hub (HUBS), and the hub's
+//                                text before its first section links every page of its group
+//        LABEL_DUPLICATE         every sidebar label (sidebarTitle, else title) and group name in the tab is unique
+//        SIDEBAR_TITLE_LONG      a sidebar label holds at most LABEL_WORDS words; a bracketed acronym does not count
+//        TOO_MANY_SECTIONS       visible sections (##) per view, Next and Related not counted: SECTION_LIMITS
+//        GUIDE_LEAD_LONG         the lead (first paragraph) is at most 2 sentences and GUIDE_LEAD_WORDS words
+//        WHAT_YOU_NEED_HEADING   prerequisites are one "**Needs:**" line, not a section
+//        WARNING_FOLDED          a <Warning> never sits inside an <Accordion>: what can lose money is never folded
+//      scripts/shape-baseline.json lists the problems found when the rules began. A listed problem prints as
+//      SHAPE_PENDING and passes; a new one fails. The list may only shrink: --update-baseline drops what is fixed
+//      and never adds.
 //
 //   node scripts/page-shape.mjs            check (exit 1 with PAGE_OVER_BUDGET, FACT_LOST, SAMPLE_LINES_TOO_WIDE,
 //                                          ENDPOINT_OVER_BUDGET, LEAD_TOO_LONG, INTRO_OVER_BUDGET, SPEC_FACT_LOST)
@@ -52,8 +69,29 @@ const root = process.env.TETRAFI_DOCS_ROOT ?? path.resolve(import.meta.dirname, 
 const update = process.argv.includes('--update');
 const PAGE_BUDGET = 350;
 const TYPE_BUDGETS = { quickstart: 600, 'how-to': 600, concept: 900, recipe: 900 };
-const GROUP_TYPES = { 'Get started': 'how-to', Concepts: 'concept', 'How-to': 'how-to', Recipes: 'recipe' };
-const PAGE_TYPES = { quickstart: 'quickstart', overview: 'concept' };
+const GROUP_TYPES = { 'Get started': 'how-to', Concepts: 'concept', 'How-to': 'how-to', Trade: 'how-to', Recipes: 'recipe' };
+// Each topic group's first page: what the group's pages are, when to choose each, and the rules they share.
+export const HUBS = {
+  'Prices and quotes': 'search/firmness-and-lifetime',
+  'Place orders': 'trade/order-types',
+  'Manage orders': 'trade/order-status',
+  Wallets: 'trade/wallets-and-accounts',
+  'Balances and settlement': 'trade/settlement-and-credit',
+  'Stay in sync': 'trade/websocket',
+};
+// A page of rules other pages link to reads concept first; its type is concept wherever it sits.
+const PAGE_TYPES = {
+  quickstart: 'quickstart', overview: 'concept', 'trade/errors': 'concept', 'trade/slippage': 'concept',
+  'search/price-books': 'concept', 'search/quote-sources': 'concept', 'trade/signing-steps': 'concept',
+  ...Object.fromEntries(Object.values(HUBS).map((page) => [page, 'concept'])),
+};
+const GROUP_PAGE_LIMIT = 9;
+const HUB_FROM = 5;
+const LABEL_WORDS = 3;
+const GUIDE_LEAD_WORDS = 50;
+const SECTION_LIMITS = { quickstart: 6, 'how-to': 5, concept: 6, recipe: 4 };
+const UNCOUNTED_SECTIONS = new Set(['Next', 'Related']);
+const baselineFile = path.join(root, 'scripts', 'shape-baseline.json');
 const ACCORDION_LIMIT = 4;
 const ENDPOINT_BUDGET = 110;
 const LEAD_LIMIT = 50;
@@ -157,6 +195,84 @@ export function facts(text) {
   return found;
 }
 
+const frontmatter = (text, key) => ((text.match(/^---[\s\S]*?---/) ?? [''])[0].match(new RegExp(`^${key}:\\s*"([^"]*)"`, 'm')) ?? [])[1];
+// What the sidebar shows for a page.
+export const sidebarLabel = (text) => frontmatter(text, 'sidebarTitle') ?? frontmatter(text, 'title') ?? '';
+// "Stop and trailing (SL/TP)" is three words: a bracketed acronym names the same thing again.
+export const labelWords = (label) => label.replace(/\([^)]*\)/g, ' ').split(/\s+/).filter(Boolean).length;
+
+const prose = (text) => body(text).replace(/```[\s\S]*?```/g, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '');
+
+// The lead: the first paragraph of prose before the first section (not a table, list, component or Needs line).
+export function guideLead(text) {
+  for (const block of prose(text).split(/^## /m)[0].split(/\n\s*\n/)) {
+    const para = block.trim();
+    if (!para || /^(<|\||#|- |\* |\d+\. |>|\*\*Needs)/.test(para)) continue;
+    return para;
+  }
+  return '';
+}
+export const sentences = (text) => text.replace(/`[^`]*`/g, 'x').replace(/\]\([^)]*\)/g, ']').replace(/\b(e\.g|i\.e|etc|vs)\./g, '$1')
+  .split(/[.!?](?=\s|$)/).filter((part) => part.trim().length > 2).length;
+
+// Sections a reader sees at once: the shared ones plus the view with the most, Next and Related not counted.
+export function visibleSections(text) {
+  const views = [];
+  const shared = prose(text).replace(/<View\b[^>]*>([\s\S]*?)<\/View>/g, (_, inner) => { views.push(inner); return ' '; });
+  const count = (part) => [...part.matchAll(/^## (.+)$/gm)].filter(([, name]) => !UNCOUNTED_SECTIONS.has(name.trim())).length;
+  return count(shared) + Math.max(0, ...views.map(count));
+}
+export const foldedWarnings = (text) => [...prose(text).matchAll(/<Accordion\b[\s\S]*?<\/Accordion>/g)].filter(([inner]) => /<Warning\b/.test(inner)).length;
+
+// The tab's structure: depth, group size, hubs and labels. labelOf(page) and textOf(page) read the page.
+export function navShape(groups, { labelOf, textOf }) {
+  const found = [];
+  const labels = new Map();
+  const seen = (label, where) => { const key = label.toLowerCase(); labels.set(key, [...(labels.get(key) ?? []), where]); };
+  const walk = (group, depth) => {
+    seen(group.group, `group ${group.group}`);
+    if (depth > 1) found.push([`NAV_TOO_DEEP ${group.group}`, `NAV_TOO_DEEP ${group.group}: a section holds groups and a group holds pages, one nested level at most`]);
+    const pages = (group.pages ?? []).filter((page) => typeof page === 'string');
+    if (pages.length > GROUP_PAGE_LIMIT) found.push([`GROUP_TOO_BIG ${group.group}`, `GROUP_TOO_BIG ${group.group} ${pages.length} pages, limit ${GROUP_PAGE_LIMIT}: split it by task`]);
+    if (depth >= 1) {
+      const hub = HUBS[group.group];
+      if (!hub && pages.length >= HUB_FROM) found.push([`HUB_MISSING ${group.group}`, `HUB_MISSING ${group.group} ${pages.length} pages: name its hub in HUBS and list it first`]);
+      if (hub && pages[0] !== hub) found.push([`HUB_NOT_FIRST ${group.group}`, `HUB_NOT_FIRST ${group.group}: ${hub} opens the group`]);
+      if (hub && pages.includes(hub)) {
+        const chooser = prose(textOf(hub)).split(/^## /m)[0];
+        const missing = pages.filter((page) => page !== hub && !new RegExp(`\\]\\(/${page.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[)#]`).test(chooser));
+        if (missing.length) found.push([`HUB_CHOOSER_INCOMPLETE ${group.group}`, `HUB_CHOOSER_INCOMPLETE ${group.group}: ${hub} links before its first section miss ${missing.join(', ')}`]);
+      }
+    }
+    for (const page of group.pages ?? []) {
+      if (typeof page !== 'string') { walk(page, depth + 1); continue; }
+      const label = labelOf(page);
+      if (!label) continue;
+      seen(label, page);
+      if (labelWords(label) > LABEL_WORDS) found.push([`SIDEBAR_TITLE_LONG ${page}`, `SIDEBAR_TITLE_LONG ${page} "${label}" ${labelWords(label)} words, limit ${LABEL_WORDS}`]);
+    }
+  };
+  for (const group of groups) walk(group, 0);
+  for (const [label, where] of labels) if (where.length > 1) found.push([`LABEL_DUPLICATE ${label}`, `LABEL_DUPLICATE "${label}" on ${where.join(', ')}: a sidebar label names one thing`]);
+  return found;
+}
+
+// One guide page's shape: sections, lead, prerequisites heading and folded warnings.
+export function pageShape(page, text, type) {
+  const found = [];
+  const sections = visibleSections(text);
+  const limit = SECTION_LIMITS[type];
+  if (limit && sections > limit) found.push([`TOO_MANY_SECTIONS ${page}`, `TOO_MANY_SECTIONS ${page} ${sections} visible sections in one view, ${type} limit ${limit}`]);
+  const lead = guideLead(text);
+  const leadWords = words(lead);
+  const leadSentences = sentences(lead);
+  if (leadWords > GUIDE_LEAD_WORDS || leadSentences > 2) found.push([`GUIDE_LEAD_LONG ${page}`, `GUIDE_LEAD_LONG ${page} ${leadWords} words, ${leadSentences} sentences: a lead is at most 2 sentences and ${GUIDE_LEAD_WORDS} words`]);
+  if (/^## What you need\s*$/m.test(prose(text))) found.push([`WHAT_YOU_NEED_HEADING ${page}`, `WHAT_YOU_NEED_HEADING ${page}: prerequisites are one "**Needs:**" line`]);
+  const folded = foldedWarnings(text);
+  if (folded) found.push([`WARNING_FOLDED ${page}`, `WARNING_FOLDED ${page} ${folded}: a <Warning> stays out of every <Accordion>`]);
+  return found;
+}
+
 export function wideLines(snippet) {
   let fenced = false;
   let count = 0;
@@ -201,6 +317,26 @@ function main() {
     if (count > budget) problems.push(`PAGE_OVER_BUDGET ${page} ${count} visible words, budget ${budget}${reason ? ` (${reason})` : ''}`);
   }
   for (const page of Object.keys(PENDING_TRIM)) if (!guidePages.includes(page)) problems.push(`PENDING_TRIM_STALE ${page} is not in the Guides tab: remove it from PENDING_TRIM`);
+
+  // Shape: the tab's structure and each guide's sections, lead and folds, against the shrink-only baseline.
+  const exists = (page) => existsSync(path.join(root, `${page}.mdx`));
+  const shape = [
+    ...navShape(guides.groups, { labelOf: (page) => (exists(page) ? sidebarLabel(read(`${page}.mdx`)) : ''), textOf: (page) => (exists(page) ? read(`${page}.mdx`) : '') }),
+    ...typed.filter(([page]) => exists(page)).flatMap(([page, type]) => pageShape(page, read(`${page}.mdx`), type)),
+  ];
+  const baseline = existsSync(baselineFile) ? JSON.parse(readFileSync(baselineFile, 'utf8')).pending : null;
+  if (process.argv.includes('--update-baseline')) {
+    const keys = shape.map(([key]) => key).filter((key) => !baseline || baseline.includes(key)).sort();
+    writeFileSync(baselineFile, `${JSON.stringify({ about: 'Shape problems the Guides had when the shape rules began (2026-12-14). Listed ones pass as SHAPE_PENDING; the list only shrinks: page-shape --update-baseline drops fixed entries and never adds.', pending: keys }, null, 1)}\n`);
+    console.log(`page-shape --update-baseline: ${keys.length} pending${baseline ? `, ${baseline.length - keys.length} fixed` : ' (first baseline)'}`);
+    process.exit(0);
+  }
+  const shapeKeys = new Set(shape.map(([key]) => key));
+  for (const [key, message] of shape) {
+    if (baseline?.includes(key)) console.log(`SHAPE_PENDING ${message}`);
+    else problems.push(message);
+  }
+  for (const key of baseline ?? []) if (!shapeKeys.has(key)) console.log(`SHAPE_PENDING_DONE ${key}: fixed (page-shape --update-baseline drops it)`);
 
   // The whole site counts as "somewhere": a fact may move to any page, or into the spec.
   const spec = existsSync(specFile) ? JSON.parse(readFileSync(specFile, 'utf8')) : null;

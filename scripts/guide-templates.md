@@ -1,14 +1,16 @@
 # Guide page templates
 
-The Guides tab is organised by job (2026-12-14): **Get started**, **Concepts**, **How-to** (by task area),
-**Recipes**. Every page is one of four types, and `scripts/page-shape.mjs` holds each to its budget of prose
-words (everything a reader can open, accordion bodies included; code blocks excluded):
+The Guides tab is one tree by topic (2026-12-14): **Get started**, **Trade** (closed groups, each opening with its
+hub), **Recipes**. Every page reads concept first, then task: what it is, when to choose it and the rules it
+owns, then the steps. Every page is one of these types, and `scripts/page-shape.mjs` holds each to its budget of
+prose words (everything a reader can open, accordion bodies included; code blocks excluded), its section limit
+and its lead (at most 2 sentences, 50 words):
 
 | Type | Budget | One page is |
 | --- | --- | --- |
 | quickstart | 600 | one runnable path: key, price, quote, order, status |
 | how-to | 600 | one task, start to finish |
-| concept | 900 | one idea, explained once; every other page links to it |
+| concept | 900 | one idea, explained once; every other page links to it (a hub is a concept: `HUBS`) |
 | recipe | 900 | one end-to-end scenario that strings several tasks together |
 
 Worked examples: `trade/market-orders.mdx` (how-to) and `trade/order-status.mdx` (concept).
@@ -49,12 +51,12 @@ keywords: ["…"]
 
 import Sample from '/snippets/samples/<sample>.mdx';
 
-One or two sentences: what this does and when to choose it (link the concept page for the why).
+One or two sentences: what this does and when to choose it instead of a sibling (link the sibling).
 
-## What you need
+- **The rules this page owns,** as bold lead-ins or one short table. A rule another page owns is one line and a
+  link to it (`scripts/fact-homes.json` lists the owners).
 
-- **Permission:** Submit orders ([permissions](/authentication#permissions)).
-- **Before you start:** a connected venue account with funds ([Set up](/before-you-trade)).
+**Needs:** Submit orders ([permissions](/authentication#permissions)), a connected venue account with funds ([Set up](/before-you-trade)).
 
 <View title="With the API" icon="code">
 

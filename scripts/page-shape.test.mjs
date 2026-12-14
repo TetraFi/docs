@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { endpointVisibleWords, facts, guideWords, stripSpecDescriptions, totalWords, visibleWords, wideLines } from './page-shape.mjs';
+import { endpointVisibleWords, facts, foldedWarnings, guideLead, guideWords, navShape, pageShape, sentences, stripSpecDescriptions, totalWords, visibleSections, visibleWords, wideLines } from './page-shape.mjs';
 
 test('accordion bodies, code blocks and frontmatter are not visible words; tables and titles are', () => {
   const page = ['---', 'title: "T"', '---', 'import X from "/x.mdx"', 'One two three.', '| A | B |', '| --- | --- |', '| four | five |',
@@ -139,4 +139,57 @@ test('a how-to over 600 words, with field tags or too many accordions fails', ()
   assert.match(fields.output, /GUIDE_FIELD_TAG guide 1/);
   const folded = site({ lead: '', specFacts: {}, guide: '<Accordion title="a">b</Accordion>\n'.repeat(5) })();
   assert.match(folded.output, /TOO_MANY_ACCORDIONS guide 5, limit 4/);
+});
+
+// Shape (2026-12-14 Guides restructure): each test catches a way the overwhelming two-tree sidebar could come back.
+test('the lead is the first prose paragraph, never a table, list or Needs line; sentences skip code and abbreviations', () => {
+  const page = ['---', 'title: "T"', '---', "import A from '/a.mdx'", '', '| a | b |', '| --- | --- |', '', '**Needs:** a key.', '',
+    'Place a `stop` at e.g. a set price. Then follow it.', '', 'Second paragraph.', '## Steps', 'Later.'].join('\n');
+  assert.equal(guideLead(page), 'Place a `stop` at e.g. a set price. Then follow it.');
+  assert.equal(sentences(guideLead(page)), 2);
+});
+
+test('visible sections count the shared ones plus the fullest view; Next and Related are free', () => {
+  const page = ['## One', '<View title="With the API" icon="code">', '## Steps', '## Result', '</View>',
+    '<View title="In the app" icon="browser">', '## Steps', '</View>', '```md', '## Not a section', '```', '## Next', '## Related'].join('\n');
+  assert.equal(visibleSections(page), 3);
+  assert.equal(foldedWarnings('<Accordion title="a"><Warning>Loses money.</Warning></Accordion><Warning>Shown.</Warning>'), 1);
+});
+
+test('the nav: one nested level, at most 9 pages, a hub first whose chooser links its group, unique short labels', () => {
+  const texts = { 'trade/order-types': '---\ntitle: "Order types"\n---\nPick [Market](/trade/market-orders).\n## Rules\n[Limit](/trade/limit-orders)\n',
+    'trade/market-orders': '---\ntitle: "Market"\n---\n', 'trade/limit-orders': '---\ntitle: "Place a limit order"\nsidebarTitle: "Stop and trailing (SL/TP)"\n---\n',
+    a: '---\ntitle: "Market"\n---\n', b: '---\ntitle: "Some very long label"\n---\n' };
+  const found = navShape([
+    { group: 'Trade', pages: [{ group: 'Place orders', pages: ['trade/market-orders', 'trade/order-types', 'trade/limit-orders'] },
+      { group: 'Other', pages: ['a', 'b', 'c', 'd', 'e', { group: 'Deep', pages: [] }] }] },
+    { group: 'Big', pages: Array.from({ length: 10 }, (_, i) => `p${i}`) },
+  ], { labelOf: (page) => (texts[page] ?? '').match(/sidebarTitle: "([^"]*)"/)?.[1] ?? (texts[page] ?? '').match(/title: "([^"]*)"/)?.[1] ?? '', textOf: (page) => texts[page] ?? '' }).map(([key]) => key);
+  assert.deepEqual(found.sort(), ['GROUP_TOO_BIG Big', 'HUB_CHOOSER_INCOMPLETE Place orders', 'HUB_MISSING Other', 'HUB_NOT_FIRST Place orders',
+    'LABEL_DUPLICATE market', 'NAV_TOO_DEEP Deep', 'SIDEBAR_TITLE_LONG b']);
+});
+
+test('a page over its section limit, with a long lead, a What you need section or a folded warning fails', () => {
+  const page = ['---', 'title: "G"', '---', 'One. Two. Three.', '## What you need', '## A', '## B', '## C', '## D', '## E', '<Accordion title="x"><Warning>w</Warning></Accordion>'].join('\n');
+  assert.deepEqual(pageShape('g', page, 'how-to').map(([key]) => key), ['TOO_MANY_SECTIONS g', 'GUIDE_LEAD_LONG g', 'WHAT_YOU_NEED_HEADING g', 'WARNING_FOLDED g']);
+  assert.deepEqual(pageShape('g', page, 'concept').map(([key]) => key), ['GUIDE_LEAD_LONG g', 'WHAT_YOU_NEED_HEADING g', 'WARNING_FOLDED g']);
+});
+
+// Catches a baseline that grows: a listed problem passes, a new one fails, and --update-baseline only drops.
+test('the shape baseline passes listed problems, fails new ones and only shrinks', () => {
+  const guide = '---\ntitle: "G"\n---\nOne. Two. Three.\n';
+  const run = site({ lead: '', specFacts: {}, guide });
+  const fresh = run();
+  assert.notEqual(fresh.status, 0);
+  assert.match(fresh.output, /GUIDE_LEAD_LONG guide 3 words, 3 sentences/);
+  const file = path.join(run.dir, 'scripts', 'shape-baseline.json');
+  writeFileSync(file, JSON.stringify({ pending: ['GUIDE_LEAD_LONG guide', 'TOO_MANY_SECTIONS gone'] }));
+  const listed = run();
+  assert.equal(listed.status, 0, listed.output);
+  assert.match(listed.output, /SHAPE_PENDING GUIDE_LEAD_LONG guide/);
+  assert.match(listed.output, /SHAPE_PENDING_DONE TOO_MANY_SECTIONS gone/);
+  writeFileSync(path.join(run.dir, 'guide.mdx'), `${guide}## What you need\n`);
+  assert.equal(run('--update-baseline').status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).pending, ['GUIDE_LEAD_LONG guide']);
+  assert.match(run().output, /WHAT_YOU_NEED_HEADING guide/);
 });
