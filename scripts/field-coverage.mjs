@@ -810,13 +810,15 @@ const mdxFiles = (dir) => !existsSync(dir) ? [] : readdirSync(dir).sort().flatMa
 });
 
 // Every snippets/endpoints/**/*.mdx bound to its operation through the one api-reference page that
-// imports it (that page's `openapi:` method and path). A note no page imports, or two do, or whose
-// page names no operation the spec has, is unbound: never read against a guessed root.
+// imports it (that page's `openapi:` method and path, or on a split operation's generated overview, which
+// is not an OpenAPI page, its `{/* operation: METHOD /path */}` line). A note no page imports, or two do, or
+// whose page names no operation the spec has, is unbound: never read against a guessed root.
 export function endpointNotes(root, operationOf) {
   const importers = new Map();
   for (const page of mdxFiles(path.join(root, 'api-reference'))) {
     const text = readFileSync(page, 'utf8');
-    const named = text.match(/^openapi:\s*["']?(?:\S+\s+)?(GET|POST|PUT|PATCH|DELETE)\s+(\/[^\s"']*)["']?\s*$/m);
+    const named = text.match(/^openapi:\s*["']?(?:\S+\s+)?(GET|POST|PUT|PATCH|DELETE)\s+(\/[^\s"']*)["']?\s*$/m)
+      ?? text.match(/^\{\/\* operation: (GET|POST|PUT|PATCH|DELETE) (\/\S*) \*\/\}$/m);
     const operation = named ? operationOf(named[1], named[2]) : null;
     for (const match of text.matchAll(/^import\s+\w+\s+from\s+['"]\/(snippets\/endpoints\/[^'"]+\.mdx)['"]/gm)) {
       if (!importers.has(match[1])) importers.set(match[1], []);

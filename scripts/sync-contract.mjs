@@ -16,7 +16,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { changelogPage } from './changelog-page.mjs';
-import { checkEndpointNames, endpointGuide, endpointName, referenceNav } from './endpoint-names.mjs';
+import { checkEndpointNames, checkSplit, endpointGuide, endpointName, endpointSplit, referenceNav, splitSlug } from './endpoint-names.mjs';
 import { allowedInternalNames, rulesFor, scanText } from './leak-rules.mjs';
 import { listedValues } from './open-enum.mjs';
 import { specView } from './spec-view.mjs';
@@ -710,6 +710,91 @@ const frontmatterOf = (page) => {
   if (text === null) throw new Error(`REFERENCE_PAGE_MISSING ${page}`);
   return (text.match(/^---\n([\s\S]*?)\n---/) ?? [])[1] ?? '';
 };
+// A split operation's choices, read from the published view of the spec: the union its JSON body names, each
+// tag value's schema (the discriminator's mapping, else each option's constant tag), checked against the
+// declaration, and for each value a pruned spec that holds only this operation with that value's schema as its
+// body, its description as the operation's, its example, and only the components it reaches. The responses,
+// parameters and security stay the operation's own.
+const refTarget = (ref) => (typeof ref === 'string' && ref.startsWith('#/components/') ? ref.slice('#/components/'.length).split('/') : null);
+function splitOf(doc, op, stub) {
+  const split = endpointSplit(op.method, op.route);
+  if (!split) return null;
+  const key = `${op.method} ${op.route}`;
+  const method = op.method.toLowerCase();
+  const operation = doc.paths?.[op.route]?.[method];
+  const media = operation?.requestBody?.content?.['application/json'];
+  if (media?.schema?.$ref !== `#/components/schemas/${split.schema}`) throw new Error(`ENDPOINT_SPLIT_SCHEMA_MISMATCH ${key} (its JSON body is not ${split.schema})`);
+  const schemas = doc.components?.schemas ?? {};
+  const union = schemas[split.schema];
+  const components = new Map();
+  const mapping = union?.discriminator?.propertyName === split.by ? union.discriminator.mapping : null;
+  if (mapping) for (const [value, ref] of Object.entries(mapping)) components.set(value, refTarget(ref)?.[1]);
+  else {
+    for (const option of union?.oneOf ?? union?.anyOf ?? []) {
+      const name = refTarget(option.$ref)?.[1];
+      const tag = schemas[name]?.properties?.[split.by];
+      const value = typeof tag?.const === 'string' ? tag.const : tag?.enum?.length === 1 ? tag.enum[0] : null;
+      if (!name || typeof value !== 'string') throw new Error(`ENDPOINT_SPLIT_UNTAGGED ${key} an option of ${split.schema} has no constant ${split.by}`);
+      components.set(value, name);
+    }
+  }
+  if (!components.size) throw new Error(`ENDPOINT_SPLIT_UNTAGGED ${key} ${split.schema} is not a ${split.by}-tagged union`);
+  for (const [value, name] of components) if (!schemas[name]) throw new Error(`ENDPOINT_SPLIT_SCHEMA_MISSING ${key} ${split.by} ${value} (${name})`);
+  checkSplit(key, split, [...components.keys()]);
+  const dir = path.posix.dirname(stub);
+  const verb = pageSlug(endpointName(op.method, op.route).split(' ')[0]);
+  const entries = split.kinds.map((declared) => {
+    const component = components.get(declared.kind);
+    const schema = schemas[component];
+    const example = schema.example !== undefined ? schema.example
+      : Array.isArray(schema.examples) && schema.examples.length ? schema.examples[0]
+        : Object.values(media.examples ?? {}).find((named) => named?.value?.[split.by] === declared.kind)?.value
+          ?? (media.example?.[split.by] === declared.kind ? media.example : undefined);
+    const slug = splitSlug(declared.kind);
+    const body = { schema: { $ref: `#/components/schemas/${component}` }, ...(example !== undefined ? { example } : {}) };
+    const narrowed = { ...structuredClone(operation), requestBody: { ...(operation.requestBody.required !== undefined ? { required: operation.requestBody.required } : {}), content: { 'application/json': body } } };
+    if (schema.description) narrowed.description = schema.description;
+    else delete narrowed.description;
+    // Only the components this operation reaches, following every $ref and discriminator mapping.
+    const kept = new Map();
+    const visit = (node) => {
+      if (Array.isArray(node)) { node.forEach(visit); return; }
+      if (!node || typeof node !== 'object') return;
+      const refs = [node.$ref, ...(node.discriminator?.mapping ? Object.values(node.discriminator.mapping) : [])];
+      for (const ref of refs) {
+        const target = refTarget(ref);
+        if (!target) continue;
+        const id = target.join('/');
+        if (kept.has(id)) continue;
+        const value = doc.components?.[target[0]]?.[target[1]];
+        if (value === undefined) throw new Error(`ENDPOINT_SPLIT_REF_UNRESOLVED ${key} ${ref}`);
+        kept.set(id, target);
+        visit(value);
+      }
+      for (const [k, value] of Object.entries(node)) if (k !== 'example' && k !== 'examples') visit(value);
+    };
+    visit(narrowed);
+    visit(doc.paths[op.route].parameters);
+    const pruned = {};
+    for (const [section, name] of kept.values()) (pruned[section] ??= {})[name] = doc.components[section][name];
+    if (doc.components?.securitySchemes) pruned.securitySchemes = doc.components.securitySchemes;
+    const sorted = Object.fromEntries(Object.keys(doc.components ?? {}).filter((section) => pruned[section])
+      .map((section) => [section, Object.fromEntries(Object.keys(doc.components[section]).filter((name) => pruned[section][name] !== undefined).map((name) => [name, pruned[section][name]]))]));
+    const spec = {
+      openapi: doc.openapi,
+      info: doc.info,
+      ...(doc.servers ? { servers: doc.servers } : {}),
+      ...(doc.security ? { security: doc.security } : {}),
+      ...(doc.tags ? { tags: doc.tags.filter((tag) => (operation.tags ?? []).includes(tag.name)) } : {}),
+      paths: { [op.route]: { ...(doc.paths[op.route].parameters ? { parameters: doc.paths[op.route].parameters } : {}), [method]: narrowed } },
+      components: sorted,
+    };
+    return { ...declared, component, pitch: schema.description ?? null, example, spec,
+      page: `${dir}/${verb}-${slug}`, specFile: `api-reference/${path.posix.basename(stub)}/${slug}.json` };
+  });
+  return { ...split, entries };
+}
+
 function endpointMap() {
   if (!permissions.operations) return { page: null, nav: null };
   const ops = permissions.operations;
@@ -717,7 +802,8 @@ function endpointMap() {
   const declared = referenceNav();
   const key = (op) => `${op.method} ${op.route}`;
   const byKey = new Map(ops.map((op) => [key(op), op]));
-  const specPaths = JSON.parse(reference.spec ?? '{}').paths ?? {};
+  const specDoc = JSON.parse(reference.spec ?? '{}');
+  const specPaths = specDoc.paths ?? {};
   // One stub page per operation, so the sidebar, the links below and `mint broken-links` all see a
   // real page; Mintlify renders it from the spec.
   const stubPath = (op) => `api-reference/${pageSlug(op.tag)}/${pageSlug(endpointName(op.method, op.route))}`;
@@ -746,14 +832,15 @@ function endpointMap() {
   };
   // The fact row under the method box: what the call needs, whether a retry is safe, whether it pages,
   // and where it is explained. Every endpoint page has the same row, read from the spec.
-  const facts = (op) => {
+  const facts = (op, guide = guideFor(op), more = []) => {
     const params = specPaths[op.route]?.[op.method.toLowerCase()]?.parameters ?? [];
     const has = (where, name) => params.some((p) => p.in === where && p.name?.toLowerCase() === name.toLowerCase());
     return [
       `**Needs** ${needs(op)}`,
       ...(has('header', 'Idempotency-Key') ? ['**Retry-safe** with `Idempotency-Key`'] : []),
       ...(has('query', 'cursor') ? ['**Paged** by `cursor`'] : []),
-      ...(guideFor(op) ? [`**Guide** [${guideTitle(guideFor(op))}](${guideFor(op)})`] : []),
+      ...(guide ? [`**Guide** [${guideTitle(guide)}](${guide})`] : []),
+      ...more,
     ].join(' · ');
   };
   // The errors an operation answers with: every catalogued code its 4xx/5xx responses name, in their
@@ -791,12 +878,58 @@ function endpointMap() {
         '']),
       '</Accordion>'];
   };
-  const stubs = ops.map((op) => {
+  // The overview of a split operation: its purpose, a table of its choices (each one's pitch is its schema's own
+  // description, budgeted by spec-budget), then what every choice shares: the fact row, the endpoint notes and
+  // every error the operation answers. The table sits between markers so page-shape can tell spec text from notes.
+  const splitOverview = (op, split, { notes, snippet, facts: row, errors: errorLines }) => {
+    const name = endpointName(op.method, op.route);
+    const operation = specPaths[op.route][op.method.toLowerCase()];
+    const noun = split.noun.charAt(0).toUpperCase() + split.noun.slice(1);
+    const oneLine = (text) => String(text ?? '').replace(/\s*\n+\s*/g, ' ').replace(/\|/g, '\\|').trim();
+    return [
+      ...frontmatter({
+        title: name,
+        sidebarTitle: 'Overview',
+        description: `Pick the ${split.noun} you want: its page shows only its fields and an example. What every ${split.noun} shares is below.`,
+        keywords: [name.toLowerCase(), `${split.noun}s`, split.by, ...split.entries.map((entry) => entry.name)],
+      }),
+      '',
+      ...(notes ? [`import Notes from '/${snippet}'`, ''] : []),
+      `{/* Generated by scripts/sync-contract.mjs from tetrafi-rfq docs/api/integrator/openapi.json (${split.schema}) and scripts/endpoint-names.mjs. Edit the source, then run npm run sync. */}`,
+      `{/* operation: ${op.method} ${op.route} */}`,
+      '',
+      `**\`${op.method} ${op.route}\`** · ${oneLine(operation.description ?? operation.summary)}`,
+      '',
+      '{/* split-table */}',
+      // Two columns, so the table fits a 375 px phone: the choice's reference page, with its guide under it.
+      `| ${noun} | What it does |`,
+      '| :--- | :--- |',
+      ...split.entries.map((entry) => `| [${entry.name}](/${entry.page})${entry.guide ? `<br />[Guide](${entry.guide})` : ''} | ${oneLine(entry.pitch)} |`),
+      '{/* /split-table */}',
+      '',
+      `## What every ${split.noun} shares`,
+      '',
+      row,
+      ...(notes ? ['', '<Notes />'] : []),
+      ...errorLines,
+      '',
+    ].join('\n');
+  };
+  // A split operation (endpoint-names.mjs ORDER_KINDS): each tag value gets a reference page drawn from its own
+  // pruned spec, and the operation's page becomes the overview.
+  const splits = new Map(ops.map((op) => [key(op), splitOf(specDoc, op, stubPath(op))]).filter(([, split]) => split));
+  const stubs = ops.flatMap((op) => {
     const notes = existsSync(path.join(root, snippetPath(op)));
-    return [`${stubPath(op)}.mdx`, ['---', `title: "${endpointName(op.method, op.route)}"`, `openapi: "api-reference/openapi.json ${op.method} ${op.route}"`, '---', '',
+    const split = splits.get(key(op));
+    if (split) return [[`${stubPath(op)}.mdx`, splitOverview(op, split, { notes, snippet: snippetPath(op), facts: facts(op), errors: errors(op) })],
+      ...split.entries.map((entry) => [`${entry.page}.mdx`, ['---', `title: "${entry.title}"`, `sidebarTitle: "${entry.name}"`,
+        `openapi: "${entry.specFile} ${op.method} ${op.route}"`, '---', '',
+        facts(op, entry.guide ?? null, [`**Every ${split.noun}** [${endpointName(op.method, op.route)}](/${stubPath(op)})`]), ''].join('\n')])];
+    return [[`${stubPath(op)}.mdx`, ['---', `title: "${endpointName(op.method, op.route)}"`, `openapi: "api-reference/openapi.json ${op.method} ${op.route}"`, '---', '',
       ...(notes ? [`import Notes from '/${snippetPath(op)}'`, ''] : []),
-      facts(op), ...(notes ? ['', '<Notes />'] : []), ...errors(op), ''].join('\n')];
+      facts(op), ...(notes ? ['', '<Notes />'] : []), ...errors(op), ''].join('\n')]];
   });
+  const splitSpecs = [...splits.values()].flatMap((split) => split.entries.map((entry) => [entry.specFile, `${JSON.stringify(entry.spec, null, 2)}\n`]));
   const seen = new Set();
   for (const [file] of stubs) {
     if (seen.has(file)) throw new Error(`ENDPOINT_PAGE_DUPLICATE ${file}`);
@@ -817,9 +950,15 @@ function endpointMap() {
     const want = errorCodes.pages.map(([file]) => file.replace(/\.mdx$/, ''));
     if (JSON.stringify(errorGroup.pages ?? []) !== JSON.stringify(want)) throw new Error(`REFERENCE_ERROR_PAGES_MISMATCH list these in endpoint-names.mjs, in order: ${want.join(', ')}`);
   }
-  const resourcePages = (r) => [...(r.intro ? [r.intro] : []), ...r.ops.map(([k]) => stubPath(byKey.get(k))), ...(r.pages ?? [])];
+  // A split operation is a group of its own: the overview, then one page per tag value in declared order.
+  const opPages = (k) => {
+    const split = splits.get(k);
+    const stub = stubPath(byKey.get(k));
+    return split ? { group: endpointName(byKey.get(k).method, byKey.get(k).route), pages: [stub, ...split.entries.map((entry) => entry.page)] } : stub;
+  };
+  const resourcePages = (r) => [...(r.intro ? [r.intro] : []), ...r.ops.map(([k]) => opPages(k)), ...(r.pages ?? [])];
   // Under a fixture spec each tag is one flat group of its stubs.
-  const nav = !declared ? sections.map((s) => ({ group: s.section, pages: s.items[0].ops.map(([k]) => stubPath(byKey.get(k))) })) : sections.map((s) => ({
+  const nav = !declared ? sections.map((s) => ({ group: s.section, pages: s.items[0].ops.map(([k]) => opPages(k)) })) : sections.map((s) => ({
     group: s.section,
     pages: [...(s.overview ? [s.overview] : []), ...s.items.flatMap((item) => {
       if (typeof item === 'string') { frontmatterOf(item); return [item]; }
@@ -856,7 +995,11 @@ function endpointMap() {
       '',
     ]),
   ].join('\n');
-  return { page, nav, stubs, declared: Boolean(declared) };
+  const splitGaps = [...splits.entries()].flatMap(([k, split]) => split.entries.flatMap((entry) => [
+    ...(entry.pitch ? [] : [`SPLIT_PITCH_MISSING ${k} ${split.by} ${entry.kind} (${entry.component} has no description)`]),
+    ...(entry.example === undefined ? [`SPLIT_EXAMPLE_MISSING ${k} ${split.by} ${entry.kind} (${entry.component} has no example; the page shows one Mintlify draws from the schema)`] : []),
+  ]));
+  return { page, nav, stubs, splitSpecs, splitGaps, declared: Boolean(declared) };
 }
 const endpoints = endpointMap();
 // The Guides tab is skimmed by its sidebar: a group that holds subgroups has at most one page of its own,
@@ -892,7 +1035,7 @@ function docsJson() {
     tab.groups = endpoints.nav;
   } else {
     // A fixture spec: its tag groups replace the generated groups among the hand-written ones.
-    const generated = (g) => g.openapi || (g.pages?.length && g.pages.every((p) => typeof p === 'string' && p.startsWith('api-reference/')));
+    const generated = (g) => g.openapi || (g.pages?.length && g.pages.every((p) => (typeof p === 'string' ? p.startsWith('api-reference/') : generated(p))));
     const first = tab.groups.findIndex(generated);
     if (first < 0) throw new Error('DOCS_JSON_ENDPOINT_GROUPS_MISSING');
     const kept = tab.groups.filter((g) => !generated(g));
@@ -992,12 +1135,12 @@ if (changelogSource && existsSync(path.join(root, 'changelog.mdx'))) {
 if (errorCodes.page) outputs.push([path.join('reference', 'error-codes.mdx'), errorCodes.page], ...errorCodes.pages, ['error-anchor.js', errorAnchorScript()]);
 if (webhookEvents.page) outputs.push([path.join('reference', 'webhook-events.mdx'), webhookEvents.page]);
 if (permissions.page) outputs.push([path.join('reference', 'permissions.mdx'), permissions.page]);
-if (endpoints.page) outputs.push([path.join('reference', 'endpoints.mdx'), endpoints.page], ['docs.json', docsJson()], ...endpoints.stubs);
-// An operation page the spec no longer has is stale: archive it.
+if (endpoints.page) outputs.push([path.join('reference', 'endpoints.mdx'), endpoints.page], ['docs.json', docsJson()], ...endpoints.stubs, ...endpoints.splitSpecs);
+// An operation page (or a split page's spec) the spec no longer has is stale: archive it.
 const apiPages = () => (existsSync(path.join(root, 'api-reference')) ? readdirSync(path.join(root, 'api-reference'), { withFileTypes: true }) : [])
   .filter((entry) => entry.isDirectory() && entry.name !== 'intros')
-  .flatMap((dir) => readdirSync(path.join(root, 'api-reference', dir.name)).filter((f) => f.endsWith('.mdx')).map((f) => `api-reference/${dir.name}/${f}`));
-const staleEndpointPages = endpoints.stubs ? apiPages().filter((f) => !endpoints.stubs.some(([stub]) => stub === f)) : [];
+  .flatMap((dir) => readdirSync(path.join(root, 'api-reference', dir.name)).filter((f) => f.endsWith('.mdx') || f.endsWith('.json')).map((f) => `api-reference/${dir.name}/${f}`));
+const staleEndpointPages = endpoints.stubs ? apiPages().filter((f) => ![...endpoints.stubs, ...endpoints.splitSpecs].some(([stub]) => stub === f)) : [];
 // An area page AREAS no longer names (renamed or merged) is stale too.
 const staleErrorPages = errorCodes.pages && existsSync(path.join(root, 'reference', 'errors'))
   ? readdirSync(path.join(root, 'reference', 'errors')).filter((f) => f.endsWith('.mdx')).map((f) => `reference/errors/${f}`)
@@ -1017,6 +1160,8 @@ function reportWithheld() {
   for (const row of webhookEvents.unexplained ?? []) console.log(`WEBHOOK_EVENT_ROW_UNEXPLAINED ${row} (record why in samples/withheld-rows.json, or fix the API text)`);
   if (permissions.withheld) console.log(`PERMISSIONS_WITHHELD ${permissions.withheld}`);
   if (permissions.scopesNotExported) console.log('SCOPES_NOT_EXPORTED permission matrix is not yet available');
+  // A split choice without its own pitch or example is the spec's gap: reported, never filled in here.
+  for (const gap of endpoints.splitGaps ?? []) console.log(gap);
   for (const scope of permissions.missingLabels) console.log(`SCOPE_LABEL_MISSING ${scope}`);
 }
 // --only <file> (repeatable) writes or checks just the named outputs and leaves every other generated

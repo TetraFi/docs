@@ -294,7 +294,7 @@ test('no reads at all is a failure, never a pass', () => {
 });
 
 // Endpoint notes (snippets/endpoints/**) are read against the operation of the one page importing them.
-function noteSite({ note, importers = 1, openapi = 'GET /orders' } = {}) {
+function noteSite({ note, importers = 1, openapi = 'GET /orders', overview = false } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'field-coverage-'));
   for (const dir of ['samples/http', 'contract/integrator', 'snippets/endpoints/orders', 'api-reference/orders']) mkdirSync(path.join(root, dir), { recursive: true });
   writeFileSync(path.join(root, 'docs.json'), JSON.stringify({ navigation: { pages: ['response'] } }));
@@ -302,7 +302,7 @@ function noteSite({ note, importers = 1, openapi = 'GET /orders' } = {}) {
   writeFileSync(path.join(root, 'snippets/endpoints/orders/list-orders.mdx'), note);
   for (let i = 0; i < importers; i++) {
     writeFileSync(path.join(root, `api-reference/orders/page-${i}.mdx`),
-      `---\nopenapi: "api-reference/openapi.json ${openapi}"\n---\n\nimport Notes from '/snippets/endpoints/orders/list-orders.mdx'\n\n<Notes />\n`);
+      `---\n${overview ? 'title: "Overview"' : `openapi: "api-reference/openapi.json ${openapi}"`}\n---\n\nimport Notes from '/snippets/endpoints/orders/list-orders.mdx'\n\n${overview ? `{/* operation: ${openapi} */}\n\n` : ''}<Notes />\n`);
   }
   writeFileSync(path.join(root, 'contract/integrator/openapi.json'), JSON.stringify(twoOperations));
   const output = [];
@@ -334,4 +334,14 @@ test('an endpoint note no page imports, two pages import, or whose page names no
     assert.equal(run.status, 1, run.output);
     assert.match(run.output, /FIELD_NOTE_UNBOUND snippets\/endpoints\/orders\/list-orders.mdx/);
   }
+});
+
+// Catches a split operation's overview (not an OpenAPI page) leaving its notes unbound: its generated
+// `{/* operation: METHOD /path */}` line binds them.
+test('an endpoint note on a split overview binds through its operation line', () => {
+  const bound = noteSite({ note: 'Example:\n\n```json\n{ "dispatch": { "venueOrderId": "v-1" } }\n```\n', overview: true });
+  assert.equal(bound.status, 0, bound.output);
+  assert.match(bound.output, /1 endpoint notes/);
+  const wrong = noteSite({ note: '# Note\n', overview: true, openapi: 'GET /nowhere' });
+  assert.match(wrong.output, /FIELD_NOTE_UNBOUND snippets\/endpoints\/orders\/list-orders.mdx/);
 });

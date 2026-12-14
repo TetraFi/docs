@@ -237,13 +237,21 @@ function main() {
         if (count > INTRO_BUDGET) problems.push(`INTRO_OVER_BUDGET ${page} ${count} visible words, budget ${INTRO_BUDGET}`);
         continue;
       }
-      const op = (text.match(/^openapi:\s*"api-reference\/openapi\.json (\w+) ([^"]+)"/m) ?? []).slice(1).join(' ');
-      const lead = leads.get(op) ?? '';
+      // A split operation's choice page names its own pruned spec (api-reference/<operation>/<choice>.json), whose
+      // operation description is that choice's pitch; every other page names the published spec.
+      const [, specPath, ...named] = text.match(/^openapi:\s*"(api-reference\/[^" ]+\.json) (\w+) ([^"]+)"/m) ?? [];
+      const op = named.join(' ');
+      const lead = !specPath ? '' : specPath === 'api-reference/openapi.json' ? leads.get(op) ?? ''
+        : new Map(specDescriptions(JSON.parse(read(specPath)))).get(op) ?? '';
       const snippet = (text.match(/^import Notes from '\/(snippets\/[^']+)'/m) ?? [])[1];
       const leadWords = words(lead);
       if (!snippet && leadWords > LEAD_LIMIT) { pendingEndpoints += 1; continue; }
       if (leadWords > LEAD_LIMIT) problems.push(`LEAD_TOO_LONG ${op} ${leadWords} words, limit ${LEAD_LIMIT} (shorten its rfq description)`);
-      const count = endpointVisibleWords(text, lead, snippet && existsSync(path.join(root, snippet)) ? read(snippet) : '');
+      // A split operation's overview (generated, no openapi frontmatter) shows its lead in its own text. Its table of
+      // choices is spec text, each pitch budgeted by spec-budget, so the budget here counts the lead, fact row and
+      // notes; MDX comments are never shown.
+      const shown = text.replace(/\{\/\* split-table \*\/\}[\s\S]*?\{\/\* \/split-table \*\/\}/g, ' ').replace(/\{\/\*[\s\S]*?\*\/\}/g, ' ');
+      const count = endpointVisibleWords(shown, lead, snippet && existsSync(path.join(root, snippet)) ? read(snippet) : '');
       if (count > ENDPOINT_BUDGET) problems.push(`ENDPOINT_OVER_BUDGET ${page} ${count} visible words, budget ${ENDPOINT_BUDGET}`);
     }
   }

@@ -25,6 +25,26 @@ const W = '/api/v1/workspaces/{workspaceId}';
 const ACCOUNT = `${W}/venue-accounts/{venueAccountId}`;
 const SUB = { sub: true };
 
+// Split pages. An operation whose request body is a choice tagged by one field (`by`, such as `kind`) can be
+// split: its page becomes an overview (a table of the choices, then what every choice shares) and each choice
+// gets its own reference page whose body shows only that choice's fields, pitch and example. `schema` names the
+// union in the spec; `noun` is what the overview calls a choice. Each entry names the tag value, its sidebar name
+// (as the guide's sidebar names it), its page title and its guide. Every value the spec's union has must be
+// declared here, and every declared value must still be in the spec (sync-contract checks both), so a new
+// choice can never vanish from the reference.
+const ORDER_KINDS = { by: 'kind', schema: 'OrderRequestBody', noun: 'order type', kinds: [
+  { kind: 'market', name: 'Market', title: 'Place a market order', guide: '/trade/market-orders' },
+  { kind: 'quote', name: 'Firm quote (RFQ)', title: 'Order a firm quote', guide: '/trade/request-for-quote' },
+  { kind: 'limit', name: 'Limit', title: 'Place a limit order', guide: '/trade/limit-orders' },
+  { kind: 'stop', name: 'Stop', title: 'Place a stop order', guide: '/trade/stop-orders' },
+  { kind: 'takeProfit', name: 'Take profit', title: 'Place a take-profit order', guide: '/trade/stop-orders' },
+  { kind: 'trailingStop', name: 'Trailing stop', title: 'Place a trailing stop', guide: '/trade/trailing-stop' },
+  { kind: 'twap', name: 'TWAP', title: 'Place a TWAP order', guide: '/trade/twap' },
+  { kind: 'oco', name: 'OCO', title: 'Place an OCO order list', guide: '/trade/order-lists' },
+  { kind: 'oto', name: 'OTO', title: 'Place an OTO order list', guide: '/trade/order-lists' },
+  { kind: 'bracket', name: 'Bracket', title: 'Place a bracket order', guide: '/trade/order-lists' },
+] };
+
 export const REFERENCE = [
   { section: 'Get started', overview: 'reference/introduction', purpose: 'How to call the API, and the rules every call follows.', items: [
     { resource: 'Authentication', intro: 'api-reference/intros/authentication', guide: '/authentication', ops: [
@@ -69,7 +89,7 @@ export const REFERENCE = [
       ['GET /api/v1/quotes/requests/{quoteRequestId}', 'Get quote request'],
     ] },
     { resource: 'Orders', intro: 'api-reference/intros/orders', guide: '/trade/orders', ops: [
-      ['POST /api/v1/orders', 'Place order', { guide: '/trade/market-orders' }],
+      ['POST /api/v1/orders', 'Place order', { guide: '/trade/orders', split: ORDER_KINDS }],
       ['GET /api/v1/orders/{orderId}', 'Get order', { guide: '/trade/read-orders' }],
       ['GET /api/v1/orders/by-quote/{quoteId}', 'Get order by quote'],
       ['GET /api/v1/orders', 'List orders', { guide: '/trade/read-orders' }],
@@ -164,10 +184,15 @@ const SUB_RANK = 7;
 const FORM = new RegExp(`^(${Object.keys(RANK).join('|')}) [A-Za-z]+( [A-Za-z]+){0,2}$`);
 
 // Generator tests point TETRAFI_ENDPOINT_NAMES at a JSON map that names their fixture spec; the
-// reference tab is then grouped by spec tag (referenceNav returns null).
-function testNames() {
+// reference tab is then grouped by spec tag (referenceNav returns null). A value is the name, or
+// `{ name, split }` for an operation the fixture splits.
+function testFile() {
   const file = process.env.TETRAFI_ENDPOINT_NAMES;
   return file ? JSON.parse(readFileSync(file, 'utf8')) : null;
+}
+function testNames() {
+  const map = testFile();
+  return map ? Object.fromEntries(Object.entries(map).map(([key, value]) => [key, typeof value === 'string' ? value : value.name])) : null;
 }
 
 const resources = (reference = REFERENCE) => reference.flatMap((s) => s.items.filter((item) => typeof item === 'object').map((r) => ({ ...r, section: s.section })));
@@ -188,6 +213,40 @@ export function endpointGuide(method, route) {
   return op ? (op.guide ?? op.resource.guide) : null;
 }
 
+// The split an operation declares (see ORDER_KINDS), or null.
+export function endpointSplit(method, route) {
+  const key = `${method.toUpperCase()} ${route}`;
+  const fixture = testFile();
+  if (fixture) return typeof fixture[key] === 'object' ? fixture[key].split ?? null : null;
+  return placed().find((op) => op.key === key)?.split ?? null;
+}
+
+// A split's page slug for one tag value: `takeProfit` → `take-profit`.
+export const splitSlug = (value) => String(value).replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+// A split declaration against the tag values the spec's union has: every value declared once, none missing,
+// none left over. Throws ENDPOINT_SPLIT_UNDECLARED for a value the spec has and the declaration lacks.
+export function checkSplit(key, split, specValues) {
+  const declared = split.kinds.map((entry) => entry.kind);
+  const missing = specValues.filter((value) => !declared.includes(value));
+  if (missing.length) throw new Error(`ENDPOINT_SPLIT_UNDECLARED ${key} ${split.by} ${missing.join(', ')} (declare each in scripts/endpoint-names.mjs with its sidebar name, title and guide)`);
+  const stale = declared.filter((value) => !specValues.includes(value));
+  if (stale.length) throw new Error(`ENDPOINT_SPLIT_STALE ${key} ${split.by} ${stale.join(', ')} (the spec no longer has it)`);
+}
+
+function checkSplitShape(key, split) {
+  if (!split) return;
+  if (typeof split.by !== 'string' || typeof split.schema !== 'string' || typeof split.noun !== 'string' || !Array.isArray(split.kinds) || !split.kinds.length) {
+    throw new Error(`ENDPOINT_SPLIT_INVALID ${key} (needs by, schema, noun and kinds)`);
+  }
+  for (const field of ['kind', 'name', 'title']) {
+    for (const entry of split.kinds) if (typeof entry[field] !== 'string' || !entry[field]) throw new Error(`ENDPOINT_SPLIT_INVALID ${key} an entry lacks ${field}`);
+    const values = split.kinds.map((entry) => (field === 'kind' ? splitSlug(entry.kind) : entry[field]));
+    const twice = values.find((value, i) => values.indexOf(value) !== i);
+    if (twice) throw new Error(`ENDPOINT_SPLIT_DUPLICATE ${key} ${field} ${twice}`);
+  }
+}
+
 export function endpointName(method, route) {
   const name = names()[`${method.toUpperCase()} ${route}`];
   if (!name) throw new Error(`ENDPOINT_NAME_MISSING ${method.toUpperCase()} ${route} (place it in scripts/endpoint-names.mjs)`);
@@ -197,9 +256,11 @@ export function endpointName(method, route) {
 // Every operation is placed once, every placed operation exists, each name fits the form and none
 // repeats, and each resource lists its operations in the canonical order.
 export function checkEndpointNames(operations) {
-  const fixture = testNames();
-  if (fixture) checkNames(fixture, operations);
-  else checkReference(REFERENCE, operations);
+  const fixture = testFile();
+  if (fixture) {
+    checkNames(testNames(), operations);
+    for (const [key, value] of Object.entries(fixture)) if (typeof value === 'object') checkSplitShape(key, value.split);
+  } else checkReference(REFERENCE, operations);
 }
 
 function checkNames(ENDPOINT_NAMES, operations) {
@@ -217,6 +278,7 @@ function checkNames(ENDPOINT_NAMES, operations) {
 // The declaration's own checks, on any declaration shaped like REFERENCE (the tests pass a small one).
 export function checkReference(reference, operations) {
   checkNames(Object.fromEntries(placed(reference).map(({ key, name }) => [key, name])), operations);
+  for (const { key, split } of placed(reference)) checkSplitShape(key, split);
   // A lone page beside collapsible groups reads as a stray: every resource is a group, so a section with
   // one may hold no other top-level page; its overview goes in `overview`.
   for (const s of reference) {

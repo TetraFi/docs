@@ -513,3 +513,134 @@ test('a snippet is imported into its stub; a stub without one still renders', ()
   const assets = readFileSync(path.join(site, 'api-reference/quotes/list-assets.mdx'), 'utf8');
   assert.ok(!assets.includes('import Notes') && !assets.includes('<Notes'));
 });
+
+// A kind-tagged request body split into one page per kind (endpoint-names.mjs ORDER_KINDS).
+const SPLIT = { by: 'kind', schema: 'OrderRequestBody', noun: 'order type', kinds: [
+  { kind: 'market', name: 'Market', title: 'Place a market order', guide: '/trade/market-orders' },
+  { kind: 'takeProfit', name: 'Take profit', title: 'Place a take-profit order' },
+] };
+const splitSpec = (extraKind = false) => ({
+  openapi: '3.1.0',
+  security: [{ api_key: ['orders:write'] }],
+  paths: { '/api/v1/orders': { post: {
+    summary: 'Place an order', description: 'Places an order.', tags: ['orders'],
+    parameters: [{ name: 'Idempotency-Key', in: 'header', required: true, schema: { type: 'string' } }],
+    requestBody: { required: true, description: 'Every kind, at length.', content: { 'application/json': {
+      schema: { $ref: '#/components/schemas/OrderRequestBody' },
+      example: { kind: 'takeProfit', trigger: { price: '1.01' } },
+    } } },
+    responses: { 200: { description: 'The order.', content: { 'application/json': { schema: { $ref: '#/components/schemas/Order' } } } } },
+  } } },
+  components: {
+    securitySchemes: { api_key: { type: 'apiKey', in: 'header', name: 'X-API-Key', 'x-tetrafi-scopes': { 'orders:write': { label: 'Write orders' } } } },
+    schemas: {
+      OrderRequestBody: {
+        oneOf: [{ $ref: '#/components/schemas/OrderRequestBodyMarket' }, { $ref: '#/components/schemas/OrderRequestBodyTakeProfit' },
+          ...(extraKind ? [{ $ref: '#/components/schemas/OrderRequestBodyIceberg' }] : [])],
+        discriminator: { propertyName: 'kind', mapping: {
+          market: '#/components/schemas/OrderRequestBodyMarket', takeProfit: '#/components/schemas/OrderRequestBodyTakeProfit',
+          ...(extraKind ? { iceberg: '#/components/schemas/OrderRequestBodyIceberg' } : {}),
+        } },
+      },
+      OrderRequestBodyMarket: { type: 'object', description: 'Trade now at the best price.', example: { kind: 'market', marketQuoteId: 'mq_1' },
+        properties: { kind: { type: 'string', enum: ['market'] }, marketQuoteId: { $ref: '#/components/schemas/MarketQuoteId' } } },
+      OrderRequestBodyTakeProfit: { type: 'object', description: 'Sell when the price rises to | your trigger.',
+        properties: { kind: { type: 'string', enum: ['takeProfit'] }, trigger: { $ref: '#/components/schemas/Trigger' } } },
+      OrderRequestBodyIceberg: { type: 'object', properties: { kind: { type: 'string', enum: ['iceberg'] } } },
+      MarketQuoteId: { type: 'string' },
+      Trigger: { type: 'object', properties: { price: { type: 'string' } } },
+      Order: { type: 'object', properties: { id: { type: 'string' } } },
+      Unrelated: { type: 'string' },
+    },
+  },
+});
+const splitNames = (split = SPLIT) => ({ 'POST /api/v1/orders': { name: 'Place order', split } });
+const SPLIT_FILES = { 'trade/market-orders.mdx': '---\ntitle: "Place a market order"\n---\n' };
+
+// Catches a choice page that shows every kind's fields, an example invented for a kind the spec gives none,
+// a component the page does not reach, and a nav that loses the group.
+test('a split operation gets an overview and one page and one pruned spec per kind', () => {
+  const files = { ...SPLIT_FILES, 'snippets/endpoints/orders/place-order.mdx': '| | |\n| --- | --- |\n| **Once** | A rule. |\n' };
+  const { run, site } = fixture(splitSpec(), splitNames(), AUTH_CODES, { files });
+  const synced = run();
+  assert.equal(synced.status, 0, synced.output);
+  const overview = readFileSync(path.join(site, 'api-reference/orders/place-order.mdx'), 'utf8');
+  assert.doesNotMatch(overview, /^openapi:/m, 'the overview is not an OpenAPI page');
+  assert.match(overview, /^sidebarTitle: "Overview"$/m);
+  assert.match(overview, /^\{\/\* operation: POST \/api\/v1\/orders \*\/\}$/m);
+  assert.ok(overview.includes('**`POST /api/v1/orders`** · Places an order.'));
+  assert.ok(overview.includes('| Order type | What it does |\n| :--- | :--- |'));
+  assert.ok(overview.includes('| [Market](/api-reference/orders/place-market)<br />[Guide](/trade/market-orders) | Trade now at the best price. |'));
+  assert.ok(overview.includes('| [Take profit](/api-reference/orders/place-take-profit) | Sell when the price rises to \\| your trigger. |'));
+  assert.match(overview, /^## What every order type shares$/m);
+  assert.ok(overview.indexOf('{/* /split-table */}') < overview.indexOf('<Notes />'));
+  const market = readFileSync(path.join(site, 'api-reference/orders/place-market.mdx'), 'utf8');
+  assert.match(market, /^title: "Place a market order"$/m);
+  assert.match(market, /^sidebarTitle: "Market"$/m);
+  assert.match(market, /^openapi: "api-reference\/place-order\/market\.json POST \/api\/v1\/orders"$/m);
+  assert.ok(market.includes('**Guide** [Place a market order](/trade/market-orders) · **Every order type** [Place order](/api-reference/orders/place-order)'));
+  const spec = JSON.parse(readFileSync(path.join(site, 'api-reference/place-order/market.json'), 'utf8'));
+  const op = spec.paths['/api/v1/orders'].post;
+  assert.deepEqual(Object.keys(spec.paths), ['/api/v1/orders']);
+  assert.equal(op.description, 'Trade now at the best price.');
+  assert.deepEqual(op.requestBody, { required: true, content: { 'application/json': {
+    schema: { $ref: '#/components/schemas/OrderRequestBodyMarket' }, example: { kind: 'market', marketQuoteId: 'mq_1' } } } });
+  assert.deepEqual(Object.keys(spec.components.schemas).sort(), ['MarketQuoteId', 'Order', 'OrderRequestBodyMarket']);
+  assert.deepEqual(op.responses, splitSpec().paths['/api/v1/orders'].post.responses);
+  assert.deepEqual(spec.security, [{ api_key: ['orders:write'] }]);
+  assert.ok(spec.components.securitySchemes.api_key);
+  // The body's own example is a take-profit, so that kind takes it; the market kind keeps its schema example.
+  const takeProfit = JSON.parse(readFileSync(path.join(site, 'api-reference/place-order/take-profit.json'), 'utf8'));
+  assert.deepEqual(takeProfit.paths['/api/v1/orders'].post.requestBody.content['application/json'].example, { kind: 'takeProfit', trigger: { price: '1.01' } });
+  // The nav nests the kinds under the operation, overview first.
+  const nav = JSON.stringify(JSON.parse(readFileSync(path.join(site, 'docs.json'), 'utf8')).navigation);
+  assert.ok(nav.includes('{"group":"Place order","pages":["api-reference/orders/place-order","api-reference/orders/place-market","api-reference/orders/place-take-profit"]}'), nav);
+  assert.equal(run('--check').status, 0);
+});
+
+// Catches an invented example: a kind whose schema and body name none is reported, and its spec carries none.
+test('a kind with no example in the spec is reported and gets none', () => {
+  const spec = splitSpec();
+  delete spec.paths['/api/v1/orders'].post.requestBody.content['application/json'].example;
+  const { run, site } = fixture(spec, splitNames(), AUTH_CODES, { files: SPLIT_FILES });
+  const synced = run();
+  assert.equal(synced.status, 0, synced.output);
+  assert.match(synced.output, /^SPLIT_EXAMPLE_MISSING POST \/api\/v1\/orders kind takeProfit\b/m);
+  assert.doesNotMatch(synced.output, /SPLIT_EXAMPLE_MISSING POST \/api\/v1\/orders kind market\b/);
+  const takeProfit = JSON.parse(readFileSync(path.join(site, 'api-reference/place-order/take-profit.json'), 'utf8'));
+  assert.equal(takeProfit.paths['/api/v1/orders'].post.requestBody.content['application/json'].example, undefined);
+});
+
+// Catches a new kind that silently vanishes from the reference, and a declared kind the spec dropped.
+test('a kind the spec has and the declaration lacks fails the sync; so does a declared kind the spec dropped', () => {
+  const undeclared = fixture(splitSpec(true), splitNames(), AUTH_CODES, { files: SPLIT_FILES }).run();
+  assert.notEqual(undeclared.status, 0);
+  assert.match(undeclared.output, /ENDPOINT_SPLIT_UNDECLARED POST \/api\/v1\/orders kind iceberg/);
+  const stale = fixture(splitSpec(), splitNames({ ...SPLIT, kinds: [...SPLIT.kinds, { kind: 'twap', name: 'TWAP', title: 'Place a TWAP order' }] })).run();
+  assert.notEqual(stale.status, 0);
+  assert.match(stale.output, /ENDPOINT_SPLIT_STALE POST \/api\/v1\/orders kind twap/);
+  const wrongSchema = fixture(splitSpec(), splitNames({ ...SPLIT, schema: 'OrderBody' })).run();
+  assert.notEqual(wrongSchema.status, 0);
+  assert.match(wrongSchema.output, /ENDPOINT_SPLIT_SCHEMA_MISMATCH POST \/api\/v1\/orders/);
+});
+
+// Catches a kind page or spec left behind when its kind leaves the declaration and the spec.
+test('a split page or spec no current kind produces is stale on --check', () => {
+  const { run, site } = fixture(splitSpec(), splitNames(), AUTH_CODES, { files: SPLIT_FILES });
+  assert.equal(run().status, 0);
+  writeFileSync(path.join(site, 'api-reference/place-order/iceberg.json'), '{}\n');
+  writeFileSync(path.join(site, 'api-reference/orders/place-iceberg.mdx'), '---\ntitle: "Old"\n---\n');
+  const checked = run('--check');
+  assert.equal(checked.status, 1);
+  assert.match(checked.output, /^CONTRACT_DRIFT api-reference\/place-order\/iceberg\.json \(no current operation/m);
+  assert.match(checked.output, /^CONTRACT_DRIFT api-reference\/orders\/place-iceberg\.mdx \(no current operation/m);
+});
+
+// Catches a declaration that names one kind twice or leaves out what a page needs.
+test('the declaration refuses a split with a repeated or incomplete kind', () => {
+  const ops = [{ method: 'POST', route: '/api/v1/orders' }];
+  const declare = (split) => [{ section: 'Trading', items: [{ resource: 'Orders', ops: [['POST /api/v1/orders', 'Place order', { split }]] }] }];
+  assert.doesNotThrow(() => checkReference(declare(SPLIT), ops));
+  assert.throws(() => checkReference(declare({ ...SPLIT, kinds: [...SPLIT.kinds, { kind: 'market', name: 'Again', title: 'Again' }] }), ops), /ENDPOINT_SPLIT_DUPLICATE POST \/api\/v1\/orders kind market/);
+  assert.throws(() => checkReference(declare({ ...SPLIT, kinds: [{ kind: 'market', name: 'Market' }] }), ops), /ENDPOINT_SPLIT_INVALID POST \/api\/v1\/orders an entry lacks title/);
+});
