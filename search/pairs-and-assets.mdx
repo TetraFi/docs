@@ -1,36 +1,44 @@
 ---
 title: "Find pairs and assets"
 sidebarTitle: "Pairs and assets"
-description: "Read which pairs your venues trade, on which networks, and the asset ids to send in a quote request, from the API instead of a hardcoded list."
+description: "List the pairs your venues trade, on which networks, and the asset ids to send in a quote request."
 keywords: ["pairs", "assets", "GET /api/v1/pairs", "GET /api/v1/assets", "discovery", "asset id", "network", "CAIP-2", "constraints", "minBaseSize", "variants", "venueCode"]
 ---
 
 import QuickstartPairs from '/snippets/samples/quickstart-pairs.mdx'
 import QuickstartAssets from '/snippets/samples/quickstart-assets.mdx'
 
-List the pairs and assets your workspace can trade before you read a [price](/search/prices) or [request quotes](/search/how-it-works). Never hardcode this list: what your workspace can reach changes as venues connect.
+You check that a pair trades, see which venues and networks carry it, and take the asset ids for a [price](/search/prices) or a [quote request](/search/how-it-works).
+
+**In short**
+
+- Read the list from the API every time. Never hardcode it: what your workspace can reach changes as venues connect.
+- A pair is directed: you sell one asset and buy the other.
+- Send the exact asset id, never the display symbol.
 
 **Needs:** Read quotes ([permissions](/authentication#permissions)), and a connected venue account for its pairs to show ([Set up your workspace](/before-you-trade#connect-a-venue-account)).
 
-## Steps
+## List the pairs you can trade
 
 <Steps>
   <Step title="Check a pair">
-    [`GET /api/v1/pairs`](/api-reference/trading/list-pairs) lists the directed pairs (`sell` → `buy`) your enabled venues trade. Name your sell asset (`sellAsset=USDC`), and the buy asset too to check one pair; without `buyAsset`, `GET /api/v1/pairs?sellAsset=USDC&limit=1000` lists every asset your venues buy for USDC.
+    Call [`GET /api/v1/pairs`](/api-reference/trading/list-pairs) to list the directed pairs (`sell` → `buy`) your enabled venues trade. Name your sell asset, such as `sellAsset=USDC`. To check one pair, name the buy asset too. Without `buyAsset`, `GET /api/v1/pairs?sellAsset=USDC&limit=1000` lists every asset your venues buy for USDC.
 
     <QuickstartPairs />
   </Step>
   <Step title="Read its routes">
-    Each pair carries its `routes`: the venue, its `location`, and for an on-chain leg the `sellNetwork` and `buyNetwork` to pin in a quote request.
+    Each pair carries its `routes`. A route names the venue and its `location`. For an on-chain leg, it also names the networks to pin in a quote request, `sellNetwork` and `buyNetwork`.
   </Step>
   <Step title="Take the asset ids">
-    [`GET /api/v1/assets`](/api-reference/trading/list-assets) is the asset catalogue of your enabled venues: each asset's variants, networks and decimals. Send `asset` (the exact registry id; `assetSymbol` is display only) as `sell.asset` and `buy.asset`, and a deployment's `network` to pin a side.
+    Call [`GET /api/v1/assets`](/api-reference/trading/list-assets) for the asset catalogue of your enabled venues. It lists each asset's variants, networks and decimals. Send `asset` as `sell.asset` and `buy.asset`: it is the exact registry id, and `assetSymbol` is for display only. To pin a side to a network, send a deployment's `network`.
 
     <QuickstartAssets />
   </Step>
 </Steps>
 
-## Result
+## Check it worked
+
+Your sell and buy assets appear in `items`, and `unreachable` is empty:
 
 ```json GET /api/v1/assets (shortened)
 {
@@ -53,16 +61,42 @@ List the pairs and assets your workspace can trade before you read a [price](/se
 }
 ```
 
-- **One issued asset each:** USD, USDC, USDT, EUR and EURC are separate assets and never stand in for each other.
-- **`offChainVenues`:** the eligible off-chain venues that offer that variant. Take venue ids from `sources[].venue.id`.
-- **`issuer` and `externalIds.coingecko`:** who issues it (such as `circle`), and its CoinGecko id, verified from a deployment address.
-- **`unreachable`:** when not empty, the list is partial; its entry (source `venueEligibility`) names in `reason` what could not be read. Read again shortly. A venue whose market list could not be read carries `details.ownerCode` `DISCOVERY_FAILED`, or `DISCOVERY_NOT_SCHEDULED` when no read is pending: reconnect the venue if it persists.
-- **A pair that is not listed** cannot be quoted yet: `hint` says what to connect, and a source still being read (`notReadYet`) lists its pairs a few seconds later.
-- **A route's `constraints`** are what the venue publishes about the market: sizes in its `base` asset (`minBaseSize`, `maxBaseSize`, `baseIncrement`, `maxMarketBaseSize`, `maxPostOnlyBaseSize`), steps in its `quote` asset (`quoteIncrement`, `priceTick`), `priceBand` (`up` and `down`, ratios of its reference price) and `endsAt`. They are never your account's limits; an absent figure is unknown.
+- USD, USDC, USDT, EUR and EURC are separate assets. One never stands in for another.
+- When `unreachable` is not empty, the list is partial. Read it again shortly.
+- A pair that is not listed cannot be quoted yet. Its `hint` says what to connect.
+
+<Accordion title="What else an asset and a pair carry">
+
+- **`offChainVenues`** lists the eligible off-chain venues that offer that variant. Take venue ids from `sources[].venue.id`.
+- **`issuer` and `externalIds.coingecko`** say who issues the asset, such as `circle`, and give its CoinGecko id. TetraFi verifies both from a deployment address.
+- A source still being read (`notReadYet`) lists its pairs a few seconds later.
+
+</Accordion>
+
+<Accordion title="Why the list can be partial: unreachable entries">
+
+- Each `unreachable` entry has the source `venueEligibility`, and its `reason` names what could not be read.
+- A venue whose market list could not be read carries `details.ownerCode` `DISCOVERY_FAILED`.
+- When no read is pending, it carries `DISCOVERY_NOT_SCHEDULED` instead. If it persists, reconnect the venue.
+
+</Accordion>
+
+<Accordion title="A route's constraints: the venue's published sizes and steps">
+
+A route's `constraints` are what the venue publishes about the market. They are never your account's limits, and an absent figure is unknown.
+
+| Group | Fields |
+| --- | --- |
+| Sizes, in the market's `base` asset | `minBaseSize`, `maxBaseSize`, `baseIncrement`, `maxMarketBaseSize`, `maxPostOnlyBaseSize` |
+| Steps, in its `quote` asset | `quoteIncrement`, `priceTick` |
+| Price band | `priceBand`, with `up` and `down` as ratios of its reference price |
+| End of the market | `endsAt` |
+
+</Accordion>
 
 ## Find one asset
 
-Optional queries on `GET /api/v1/assets`; the filters narrow the list, never widen it:
+Add optional queries to `GET /api/v1/assets`. Filters narrow the list and never widen it.
 
 | Query | Returns |
 | --- | --- |
@@ -72,16 +106,16 @@ Optional queries on `GET /api/v1/assets`; the filters narrow the list, never wid
 | `network` and `address` | The asset deployed at that address. A token the registry does not list matches nothing, whatever its symbol. |
 | `include=registry` | Adds `included.registry[<version>].value`: the registry snapshot (`version`, `snapshotHash`) the list was built from. |
 
-A filter that matches nothing answers `200` with `items: []`.
+A filter that matches nothing returns `200` with `items: []`.
 
-## Errors you may see
+## If it fails
 
-| Code | What it means and what to do |
-| --- | --- |
-| `400 INVALID_REQUEST` | `venueCode` without `venueId`, or `address` without `network`: `details.field` names it and `details.reason` is `ASSET_FILTER_INCOMPLETE`. Send both. |
-| `403 INSUFFICIENT_SCOPE` | The key lacks Read quotes. |
+| Code | What it means | What to do |
+| --- | --- | --- |
+| `400 INVALID_REQUEST` | You sent `venueCode` without `venueId`, or `address` without `network`. `details.field` names it, and `details.reason` is `ASSET_FILTER_INCOMPLETE`. | Send both. |
+| `403 INSUFFICIENT_SCOPE` | The key lacks Read quotes. | Use a key with Read quotes. |
 
-Every other code: [Error codes](/reference/error-codes).
+Every other code is in [Error codes](/reference/error-codes).
 
 ## Next
 
