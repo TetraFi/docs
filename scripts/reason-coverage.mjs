@@ -115,12 +115,21 @@ export function main() {
   const spec = JSON.parse(readFileSync(path.join(path.dirname(from), 'openapi.json'), 'utf8'));
   const declared = new Set([...declaredReasons(JSON.parse(readFileSync(from, 'utf8'))), ...specReasonEnums(spec)]);
   OUTCOMES = outcomesFrom(spec);
+  // A value listed in the same spec enum as a source outcome is that enum's sibling (a compared corridor's
+  // `timedOut`, `notSent`), never a reason: a generated page lists such values side by side.
+  const siblings = new Set();
+  for (const schema of Object.values(spec?.components?.schemas ?? {})) {
+    for (const node of [schema, ...Object.values(schema?.properties ?? {})]) {
+      const values = listed(node);
+      if (values.some((value) => OUTCOMES.has(value))) values.forEach((value) => siblings.add(value));
+    }
+  }
   let seen = 0;
   let undeclared = 0;
   for (const file of publishedPages()) {
     for (const { line, token } of reasonsIn(readFileSync(path.join(root, file), 'utf8'))) {
       seen += 1;
-      if (!declared.has(token)) { undeclared += 1; console.log(`REASON_UNDECLARED ${file}:${line} ${token}`); }
+      if (!declared.has(token) && !siblings.has(token)) { undeclared += 1; console.log(`REASON_UNDECLARED ${file}:${line} ${token}`); }
     }
   }
   if (!seen) { console.log('REASON_NONE_FOUND no source reason found on any page'); return 1; }
