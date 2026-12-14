@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { endpointVisibleWords, facts, stripSpecDescriptions, totalWords, visibleWords, wideLines } from './page-shape.mjs';
+import { endpointVisibleWords, facts, guideWords, stripSpecDescriptions, totalWords, visibleWords, wideLines } from './page-shape.mjs';
 
 test('accordion bodies, code blocks and frontmatter are not visible words; tables and titles are', () => {
   const page = ['---', 'title: "T"', '---', 'import X from "/x.mdx"', 'One two three.', '| A | B |', '| --- | --- |', '| four | five |',
@@ -47,15 +47,17 @@ test('stripping the spec descriptions removes operation and API-key text only', 
 });
 
 // Catches a spec description cut that drops a fact no page holds.
-function site({ lead, snippet = null, specFacts }) {
+function site({ lead, snippet = null, specFacts, guide = '---\ntitle: "G"\n---\nA short guide.\n' }) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'page-shape-')));
   mkdirSync(path.join(dir, 'scripts'));
   mkdirSync(path.join(dir, 'samples'));
   mkdirSync(path.join(dir, 'snippets', 'samples'), { recursive: true });
   mkdirSync(path.join(dir, 'api-reference', 'orders'), { recursive: true });
-  copyFileSync(path.join(import.meta.dirname, 'page-shape.mjs'), path.join(dir, 'scripts', 'page-shape.mjs'));
-  writeFileSync(path.join(dir, 'docs.json'), JSON.stringify({ navigation: { tabs: [{ tab: 'Guides', groups: [{ group: 'G', pages: ['guide'] }] }] } }));
-  writeFileSync(path.join(dir, 'guide.mdx'), '---\ntitle: "G"\n---\nA short guide.\n');
+  // The fixture site has none of the real guides, so the real pending list would read as stale.
+  writeFileSync(path.join(dir, 'scripts', 'page-shape.mjs'), readFileSync(path.join(import.meta.dirname, 'page-shape.mjs'), 'utf8')
+    .replace(/const PENDING_TRIM = \{[^}]*\};/, 'const PENDING_TRIM = {};'));
+  writeFileSync(path.join(dir, 'docs.json'), JSON.stringify({ navigation: { tabs: [{ tab: 'Guides', groups: [{ group: 'How-to', pages: ['guide'] }] }] } }));
+  writeFileSync(path.join(dir, 'guide.mdx'), guide);
   writeFileSync(path.join(dir, 'scripts', 'page-facts.json'), JSON.stringify({ facts: {} }));
   writeFileSync(path.join(dir, 'samples', 'wide-lines.json'), JSON.stringify({ snippets: {} }));
   writeFileSync(path.join(dir, 'scripts', 'spec-facts.json'), JSON.stringify({ facts: specFacts, removed: {} }));
@@ -97,4 +99,21 @@ test('without the spec descriptions, a fact only the description held is lost; a
 test('total words count toggle bodies but not code', () => {
   const page = ['---', 'title: "T"', '---', 'One two.', '<Accordion title="Three">', 'four five', '</Accordion>', '```bash', 'no code words', '```'].join('\n');
   assert.equal(totalWords(page), 4);
+});
+
+// Catches the old loophole: folding prose into an accordion hid it from the budget.
+test('a guide counts accordion bodies and its longest view, never code', () => {
+  const page = ['---', 'title: "T"', '---', 'One two.', '<Accordion title="Three">', 'four five', '</Accordion>', '```bash', 'no code words', '```',
+    '<View title="With the API" icon="code">', 'Api six seven.', '</View>', '<View title="In the app" icon="browser">', 'App six.', '</View>'].join('\n');
+  assert.equal(guideWords(page), 4 + 3);
+});
+
+test('a how-to over 800 words, with field tags or too many accordions fails', () => {
+  const long = `---\ntitle: "G"\n---\n${Array.from({ length: 801 }, (_, i) => `w${i}`).join(' ')}\n`;
+  const over = site({ lead: '', specFacts: {}, guide: long })();
+  assert.match(over.output, /PAGE_OVER_BUDGET guide 801 words, how-to budget 800/);
+  const fields = site({ lead: '', specFacts: {}, guide: '<ParamField body="a" type="string">A.</ParamField>\n' })();
+  assert.match(fields.output, /GUIDE_FIELD_TAG guide 1/);
+  const folded = site({ lead: '', specFacts: {}, guide: '<Accordion title="a">b</Accordion>\n'.repeat(5) })();
+  assert.match(folded.output, /TOO_MANY_ACCORDIONS guide 5, limit 4/);
 });

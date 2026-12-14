@@ -21,7 +21,24 @@ Send at most one protection. `slippageBps` is 1 to 9999; `0` answers `400 INVALI
 | Observed at most 5 seconds before TetraFi admits the order | That price | `quoted` |
 | Older, or the order names none | The venue's price on arrival | `arrival` |
 
-The order read records both: `reference` (what it was priced against) and `slippage`. To measure `slippageBps` from the pair's mid price instead, send `slippageReference: "mid"` where the route's `orderTypes.market.slippageFromMid` is `true` (`GET /api/v1/pairs`); elsewhere it answers `400 PROTECTION_NOT_ACCEPTED` ([Your bound](/trade/market-orders#your-bound)).
+The order read records both: `reference` (what it was priced against) and `slippage`. To measure `slippageBps` from the pair's mid price instead, send `slippageReference: "mid"` where the route's `orderTypes.market.slippageFromMid` is `true` (`GET /api/v1/pairs`); elsewhere it answers `400 PROTECTION_NOT_ACCEPTED` naming `slippageReference`. With `mid`, the limit is fixed once, at placement, and every ask is judged against it. The mid carries no fees, so a bound from the mid is not all-in. Send it only with `slippageBps`. When the mid cannot be read just now the order answers `409 REFERENCE_PRICE_UNAVAILABLE` (send again shortly); a pair with no mid answers `409 REFERENCE_PRICE_UNSUPPORTED` (measure from the quote).
+
+## How your bound becomes the price sent
+
+- **On the quote and on the order.** `slippageBps` on the quote request sets each market quote's `minReceive` or `maxPay`; without it, your workspace's default applies. On the order, it is your bound, measured from the estimate. TetraFi rounds the bound in your favour, never looser.
+- **The price sent.** The venue's price never lets a whole fill pass your bound. Buying an exact `buyAmount`, the price is your `maxPay` over the quantity bought. Selling for an exact `buyAmount` of the quote asset, the price is that amount over the quantity sold, and `maxPay` caps the quantity, so you receive at least what you asked for at most `maxPay`.
+- **Whole lots.** At an order book, an exact `sellAmount` buys whole lots, so the market quote can pay less than you asked (its `sell.amount`, with a `residual`). Your `minReceive` is then also a price against that quote's own pay: each unit costs at most `sell.amount ÷ minReceive`, all in. Example: asking 6 USDT of BTC, a quote of 5.659721 USDT for 0.00012 BTC at 0.5% (`minReceive` 0.0001194 BTC) is sent at about 47,354 USDT per BTC, not 6 ÷ 0.00012 = 50,000. If the book is past that price, a `fok` order fills nothing and an `ioc` order fills only within it.
+- **A quote your wallet signs.** A swap or bridge from your own wallet signs its `minReceive` when you request the quote. The order must send that same `minReceive`; any other bound answers `409 PROTECTION_CHANGED`. To change it, request the quote again with another `slippageBps`.
+
+## At a desk
+
+A desk's market quote (`risk` includes `venueReask`) asks the desk for a firm price for exactly your size when the order runs, and accepts it only at or better than your bound. The order asks again at once, up to 3 asks in all, only after an answer that proves nothing traded: the firm price expired before it could be sent, the desk answered that the quote expired or is unknown, or the price was beyond your bound. The order's `attempts` lists each ask and why it ended.
+
+- Without a protection, each ask takes the desk's new price. With one, every ask is held to the same bound.
+- A last-look decline is not asked again: the order ends with the desk's cause. So does a cause like a credit limit or a refused key.
+- After an outcome it cannot prove (a timeout, an unreadable answer) it never asks again: the order reads `outcomeUnknown` until the desk's own order history resolves it.
+- When the desk's firm-quote cap stops the next ask, the order ends `429 VENUE_FIRM_QUOTE_LIMITED` with when to try again. When the asks run out, it ends unfilled with the last ask's cause and nothing trades.
+- Ordered without a quote, at a desk that prices only when asked (its route's `orderTypes.market.kind` is `dealerAskThenExecute`), the order (`fok` or no `timeInForce`) answers `200` with a final order: TetraFi asks for your exact size, asks again on Execute and sends only within your bound. Nothing is sent when the first answer is already beyond your bound (`409 QUOTE_PRICE_MOVED`), the second is (`409 VENUE_QUOTE_OUTSIDE_BOUNDS`), or the cap is spent (`429 VENUE_FIRM_QUOTE_LIMITED`).
 
 <AccordionGroup>
   <Accordion title="How each venue protects a market order">

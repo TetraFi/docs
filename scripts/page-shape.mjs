@@ -1,8 +1,27 @@
 #!/usr/bin/env node
 // Keeps the guides short, keeps their facts, and keeps code samples inside the code block.
-//   1. Budget: each guide page (the Guides tab, plus the hand-written reference pages) shows at most
-//      PAGE_BUDGET words before anything is opened: code blocks and accordion bodies do not count,
-//      tables and prose do. A page over budget needs an entry in BUDGET_EXCEPTIONS with its reason.
+//   1. Budget: each guide page (the Guides tab) holds at most its type's budget of prose words, counting
+//      everything a reader can open: accordion and expandable bodies, tables, callouts and headings. Code
+//      blocks and imported samples do not count. A page with views (With the API / In the app) counts its
+//      shared text plus its longest view, because a reader sees one view at a time.
+//      The type comes from the page's top-level Guides group (GROUP_TYPES), or PAGE_TYPES for a page that
+//      differs from its group. TYPE_BUDGETS, in prose words:
+//        quickstart   600  one runnable path: key, price, quote, order, status
+//        how-to       800  one task: Goal, What you need, Steps, Result, Errors you may see, Next
+//        concept     1100  one idea, explained once; every other page links to it
+//        recipe       900  one end-to-end scenario that strings several tasks together
+//      Why total words (2026-12-14): the earlier rule counted only words visible before anything was
+//      opened, which pushed content into accordions (574 of them) instead of off the page. Folding text
+//      away now saves nothing, so an accordion holds only optional depth: at most ACCORDION_LIMIT per page.
+//      A guide never re-documents the API: no <ParamField> or <ResponseField> (GUIDE_FIELD_TAG); it links
+//      the endpoint page, which owns every field.
+//      BUDGET_EXCEPTIONS: a page allowed over its budget, each with its written reason. Never raise a
+//      budget to let a long page pass: split the page or move the detail to the page that owns it.
+//      PENDING_TRIM: pages that broke these rules when the 2026-12-14 Guides IA began, at their word count
+//      then. A page there may only shrink and is exempt meanwhile; it leaves the list (by hand, in the same
+//      commit) once it passes every rule, and the gate fails until it does.
+//      The hand-written reference pages (REFERENCE_PAGES) keep the earlier rule: PAGE_BUDGET words visible
+//      before anything is opened.
 //   2. Facts: every backticked token, error code and number with a unit that scripts/page-facts.json
 //      records must still appear somewhere on the site (any page, or the published spec). Removing a
 //      fact on purpose means running --update, so the removal shows in that file's diff.
@@ -23,7 +42,7 @@
 //                                          ENDPOINT_OVER_BUDGET, LEAD_TOO_LONG, INTRO_OVER_BUDGET, SPEC_FACT_LOST)
 //   node scripts/page-shape.mjs --update   rewrite page-facts.json and wide-lines.json from the current tree
 //   node scripts/page-shape.mjs --without-spec-descriptions   the same check with the spec descriptions removed
-//   node scripts/page-shape.mjs --totals   also print every guide's total words, toggles included
+//   node scripts/page-shape.mjs --totals   also print every guide's words, type and budget
 //   node scripts/page-shape.mjs --freeze-spec-facts           write scripts/spec-facts.json once (refuses to overwrite)
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -32,18 +51,43 @@ import { pathToFileURL } from 'node:url';
 const root = process.env.TETRAFI_DOCS_ROOT ?? path.resolve(import.meta.dirname, '..');
 const update = process.argv.includes('--update');
 const PAGE_BUDGET = 350;
+const TYPE_BUDGETS = { quickstart: 600, 'how-to': 800, concept: 1100, recipe: 900 };
+const GROUP_TYPES = { 'Get started': 'how-to', Concepts: 'concept', 'How-to': 'how-to', Recipes: 'recipe' };
+const PAGE_TYPES = { quickstart: 'quickstart', overview: 'concept' };
+const ACCORDION_LIMIT = 4;
 const ENDPOINT_BUDGET = 110;
 const LEAD_LIMIT = 50;
 const INTRO_BUDGET = 150;
 const WIDE = 80;
-const BUDGET_EXCEPTIONS = {
+const BUDGET_EXCEPTIONS = {};
+const REFERENCE_BUDGET_EXCEPTIONS = {
   'reference/conventions': [600, 'a reference of rule tables that other pages link into, one per section'],
-  'trade/sign-with-your-own-wallet': [700, 'the own-wallet contract draft, owned by the own-wallet work until it ships'],
-  'recipes/own-wallet-trade': [500, 'the own-wallet walk-through, owned by the own-wallet work until it ships'],
 };
-// Guides over the budget when it dropped from 450 to 350 (2026-11-19), at their visible count then.
-// A page here may only shrink; it leaves the list when it is at or under its budget.
-const PENDING_TRIM = {};
+// Guides at their word count when the 2026-12-14 Guides IA began. A page here may only shrink.
+const PENDING_TRIM = {
+  'quickstart': 996,
+  'authentication': 2341,
+  'before-you-trade': 758,
+  'trade/how-a-trade-runs': 1042,
+  'search/firmness-and-lifetime': 1779,
+  'trade/slippage': 1200, // grew 2026-12-14: took the bound and desk-ask rules from trade/market-orders
+  'trade/order-status': 3210,
+  'trade/settlement-and-credit': 2092,
+  'trade/wallets-and-accounts': 1330,
+  'trade/errors': 1487,
+  'search/prices': 2409,
+  'search/how-it-works': 3621,
+  'trade/quote-subscriptions': 1273,
+  'trade/request-for-quote': 612,
+  'trade/limit-orders': 1716,
+  'trade/orders': 2867,
+  'trade/sign-with-your-own-wallet': 2394,
+  'trade/balances': 1499,
+  'trade/trade-history': 536,
+  'trade/webhooks': 1417,
+  'recipes/cross-chain-stablecoins': 491,
+  'recipes/own-wallet-trade': 622,
+};
 const REFERENCE_PAGES = ['reference/introduction', 'reference/conventions', 'reference/rate-limits'];
 const factsFile = path.join(root, 'scripts', 'page-facts.json');
 const specFactsFile = path.join(root, 'scripts', 'spec-facts.json');
@@ -70,6 +114,17 @@ function sharedVisibleWords(text) {
   return words(text.replace(/```[\s\S]*?```/g, '')
     .replace(/<Accordion\b([^>]*)>[\s\S]*?<\/Accordion>/g, (_, attributes) => ` ${(attributes.match(/title="([^"]*)"/) ?? [])[1] ?? ''} `)
     .replace(/<Expandable\b[^>]*>[\s\S]*?<\/Expandable>/g, ' '));
+}
+
+// Every prose word a reader can open on a guide, code excluded: the shared text plus its longest view.
+export function guideWords(text) {
+  const views = [];
+  const shared = body(text).replace(/<View\b[^>]*>([\s\S]*?)<\/View>/g, (_, inner) => {
+    views.push(inner);
+    return ' ';
+  });
+  const prose = (part) => words(part.replace(/```[\s\S]*?```/g, ''));
+  return prose(shared) + Math.max(0, ...views.map(prose));
 }
 
 // What a reader sees on an endpoint page before opening anything: the spec's lead above the method box,
@@ -139,20 +194,35 @@ function main() {
   const guides = nav.navigation.tabs.find((tab) => tab.tab === 'Guides');
   if (!guides) throw new Error('PAGE_SHAPE_GUIDES_TAB_MISSING');
   const pageList = (group) => (group.pages ?? []).flatMap((page) => (typeof page === 'string' ? [page] : pageList(page)));
-  const pages = [...guides.groups.flatMap(pageList), ...REFERENCE_PAGES].filter((page) => existsSync(path.join(root, `${page}.mdx`)));
+  const typed = guides.groups.flatMap((group) => pageList(group).map((page) => [page, PAGE_TYPES[page] ?? GROUP_TYPES[group.group]]));
+  const guidePages = typed.map(([page]) => page);
+  const pages = [...guidePages, ...REFERENCE_PAGES].filter((page) => existsSync(path.join(root, `${page}.mdx`)));
 
   const problems = [];
-  for (const page of pages) {
-    const [budget, reason] = BUDGET_EXCEPTIONS[page] ?? [PAGE_BUDGET];
+  for (const [page, type] of typed) {
+    if (!existsSync(path.join(root, `${page}.mdx`))) continue;
     const text = read(`${page}.mdx`);
-    const count = visibleWords(text);
+    const count = guideWords(text);
+    if (!TYPE_BUDGETS[type]) { problems.push(`PAGE_TYPE_UNKNOWN ${page}: its group has no entry in GROUP_TYPES`); continue; }
+    const [budget, reason] = BUDGET_EXCEPTIONS[page] ?? [TYPE_BUDGETS[type]];
     const pending = PENDING_TRIM[page];
-    if (pending !== undefined) {
-      if (count > pending) problems.push(`PAGE_GREW ${page} ${count} visible words, was ${pending} (pending trim to ${budget})`);
-      else if (count <= budget) problems.push(`PENDING_TRIM_DONE ${page} ${count} visible words: remove it from PENDING_TRIM`);
-    } else if (count > budget) problems.push(`PAGE_OVER_BUDGET ${page} ${count} visible words, budget ${budget}${reason ? ` (${reason})` : ''}`);
-    if (process.argv.includes('--totals')) console.log(`TOTAL_WORDS ${page} ${totalWords(text)} (visible ${count})`);
+    if (process.argv.includes('--totals')) console.log(`WORDS ${page} ${count} of ${budget} (${type}${pending !== undefined ? ', pending' : ''})`);
+    const found = [];
+    if (count > budget) found.push(`PAGE_OVER_BUDGET ${page} ${count} words, ${type} budget ${budget}${reason ? ` (${reason})` : ''}`);
+    const accordions = (body(text).match(/<Accordion\b/g) ?? []).length;
+    if (accordions > ACCORDION_LIMIT) found.push(`TOO_MANY_ACCORDIONS ${page} ${accordions}, limit ${ACCORDION_LIMIT}: keep only optional depth folded`);
+    const fields = (body(text).match(/<(ParamField|ResponseField)\b/g) ?? []).length;
+    if (fields) found.push(`GUIDE_FIELD_TAG ${page} ${fields} ParamField/ResponseField: link the endpoint page instead`);
+    if (pending === undefined) problems.push(...found);
+    else if (count > pending) problems.push(`PAGE_GREW ${page} ${count} words, was ${pending} (pending trim to ${budget})`);
+    else if (!found.length) problems.push(`PENDING_TRIM_DONE ${page} ${count} words: remove it from PENDING_TRIM`);
   }
+  for (const page of REFERENCE_PAGES.filter((p) => existsSync(path.join(root, `${p}.mdx`)))) {
+    const [budget, reason] = REFERENCE_BUDGET_EXCEPTIONS[page] ?? [PAGE_BUDGET];
+    const count = visibleWords(read(`${page}.mdx`));
+    if (count > budget) problems.push(`PAGE_OVER_BUDGET ${page} ${count} visible words, budget ${budget}${reason ? ` (${reason})` : ''}`);
+  }
+  for (const page of Object.keys(PENDING_TRIM)) if (!guidePages.includes(page)) problems.push(`PENDING_TRIM_STALE ${page} is not in the Guides tab: remove it from PENDING_TRIM`);
 
   // The whole site counts as "somewhere": a fact may move to any page, or into the spec.
   const spec = existsSync(specFile) ? JSON.parse(readFileSync(specFile, 'utf8')) : null;

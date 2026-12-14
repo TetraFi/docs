@@ -2,10 +2,11 @@
 // Mintlify offers the views as a dropdown, which hides that the other mode exists. This shows both
 // modes side by side as a two-button switch in the dropdown's place and drives the (hidden) dropdown.
 // It also keeps the reader's choice from page to page, opens a page in the mode a link names
-// (?mode=app or ?mode=api), and opens guides in the API view for readers who come from the API reference.
+// (?mode=app or ?mode=api), and otherwise opens every guide in the API view: this is a developer site,
+// so "With the API" comes first and is the default until the reader picks "In the app".
 (function () {
   var KEY = 'tetrafi-guide-mode';
-  var MODES = ['app', 'api'];
+  var MODES = ['api', 'app'];
   var TITLES = { app: 'In the app', api: 'With the API' };
   var NATIVE = 'tf-mode-native';
   var SWITCH = 'tf-mode-switch';
@@ -108,7 +109,7 @@
       if (triesLeft > 0) setTimeout(function () { apply(triesLeft - 1); }, 100);
       return;
     }
-    var wanted = TITLES[read()];
+    var wanted = TITLES[read() || 'api'];
     if (!wanted || shown(button) === wanted) return;
     press(button);
     choose(wanted, 20);

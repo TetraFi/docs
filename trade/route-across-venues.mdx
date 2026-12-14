@@ -1,0 +1,149 @@
+---
+title: "Sweep or take the best venue"
+description: "Split one market order across the venues you trade inside your bound, or send the whole order to the venue whose quote ranks best."
+keywords: ["sweep", "smart routing", "routing smart", "routing best", "best venue", "filters.venues", "excluded", "boundBy", "SweepOrderRequest", "sweepOf", "ioc", "NO_ELIGIBLE_VENUE"]
+---
+
+import SweepPlace from '/snippets/samples/sweep-place.mdx';
+import SweepRead from '/snippets/samples/sweep-read.mdx';
+
+A market order runs at one venue unless a routing chooses for you:
+
+| `routing` | What it does | `timeInForce` |
+| --- | --- | --- |
+| `smart` (a sweep) | Splits one order across the venues you trade, inside your bound | `ioc` only |
+| `best` | Sends the whole order to the venue whose market quote ranks best among those you can execute now | `ioc` or `fok` |
+| `venues` (the default) | Runs at the one account you name by its `acct_…` id | `fok` or `ioc` |
+
+## What you need
+
+- **Permission:** Submit orders ([permissions](/authentication#permissions)).
+- **Before you start:** venue accounts connected and funded at the venues you want to include ([Set up your workspace](/before-you-trade)).
+
+## Sweep several venues
+
+<Steps>
+  <Step title="Place the sweep">
+    [Place an order](/api-reference/orders/place-order) `{kind: "market", sell, buy, sellAmount, routing: "smart", timeInForce: "ioc"}` with one of `minReceive`, `maxPay` or `slippageBps`. Choose venues with `filters.venues`: `{"include": [...]}` keeps only those, `{"exclude": [...]}` drops them. An entry is a venue id as [`GET /api/v1/prices`](/search/prices) names it (`venue.id`, one network class), or its `venue.executionTypeId` or `venue.venueId` (every class).
+
+```json Request
+{
+  "kind": "market",
+  "sell": {"asset": "USDT"},
+  "buy": {"asset": "BTC"},
+  "sellAmount": "200",
+  "minReceive": {"asset": "BTC", "amount": "0.00199"},
+  "timeInForce": "ioc",
+  "routing": "smart",
+  "filters": {"venues": {"include": ["binance", "bybit"]}}
+}
+```
+  </Step>
+  <Step title="Read what it did">
+    Read the order: `filledQuantity`, `filledQuoteAmount` (before fees), `fees`, `fills`, and each part's `limitPrice` and `boundBy`, what stopped it growing (`size`, `limit`, `depth`, `funds`, `stageCap` or `venueMaximum`). `excluded` names each venue left out and why (with `belowMinimum`, the venue's `minimum`; a venue the catalogue cannot name is `unnamedVenue`). A `GET /prices` preview row lists the same in its `excluded`.
+  </Step>
+</Steps>
+
+**Your bound is all-in and prorated to what fills.** Selling S with `minReceive` R, you receive net of fees at least R × spent ÷ S; buying B with `maxPay` M, you pay including fees at most M × received ÷ B. Selling 200 USDT with `minReceive` 0.00199 BTC, a sweep that spends 150 USDT delivers at least 0.0014925 BTC. `slippageBps` is fixed as an absolute bound at admission, measured from the sweep's own read of the book, so `slippageReference: "quote"` answers `400 INVALID_REQUEST`.
+
+- **Minimums.** A part below a venue's minimum size or notional is not sent; its share goes to the other venues, never rounded up.
+- **Caps.** Each part is capped by the account's fresh spendable balance, the stage cap, the venue's maximum and what the order still has open.
+- **Left out.** A venue whose fee rate is unknown. Without filters, venues outside the deployment's default network class; naming venues on both classes is refused.
+- **How it ends.** A sweep that fills part ends `expired` with its fills; one that fills nothing ends `unfilled`.
+
+A [limit sweep](/trade/limit-orders#sweep-several-venues) follows the same rules, each part an IOC at your `limitPrice` rounded to the venue's tick in your favour (buys down, sells up), size rounded down to the lot, fees outside the price. A buy fixed by `quoteAmount` records whole lots; what they leave is its `residual`.
+
+<Accordion title="With the TypeScript SDK">
+  A sweep is a `SweepOrderRequest` (limit or market); `sweepOf(order)` reads its parts and the venues left out.
+
+  <SweepPlace />
+
+  <SweepRead />
+</Accordion>
+
+## Take the best venue
+
+[Place an order](/api-reference/orders/place-order) `{kind: "market", sell, buy, sellAmount | buyAmount, routing: "best", timeInForce: "ioc" | "fok"}` with your bound (or none, where the venue takes its own market order). TetraFi quotes the venues `filters.venues` allows and orders the one `summary.best[].executableNow` names.
+
+- Only venues whose market orders take your `timeInForce` count: if the best price is at a venue that only takes `fok`, an `ioc` order goes to the next venue.
+- Mainnet and testnet prices are never compared.
+- The order records its choice: `routing: "best"`, the `marketQuoteId` it executed and the venue in `venues`.
+- Every `routing: "best"` order counts against your order rate limit, refused ones too.
+
+<Accordion title="Example: the answer, abridged">
+
+An `ioc` order for 50 USDT at `"slippageBps": 50` among `binance-orderbook` and `kraken-orderbook`, which spent 12 USDT on a testnet:
+
+```json
+{
+  "orderId": "a8d6e8f3-94d4-4996-9691-44b76d063239",
+  "kind": "market",
+  "routing": "best",
+  "marketQuoteId": "mq_01M922970D24BR1QN67XB7VMT8",
+  "status": "filled",
+  "terminal": true,
+  "timeInForce": "ioc",
+  "filledQuantity": "0.00027",
+  "quantityAsset": { "asset": "BTC" },
+  "averagePrice": {"amount": "44046.84", "base": "BTC", "quote": "USDT"},
+  "done": {
+    "spent": {"asset": "USDT", "amount": "11.8926468"},
+    "received": {"asset": "BTC", "amount": "0.00027"}
+  },
+  "venues": [{
+    "id": "binance-orderbook-testnet", "venueId": "binance",
+    "name": "Binance Exchange (testnet)",
+    "modality": "orderBook", "networkClass": "testnet"
+  }]
+}
+```
+
+A refusal, here an amount below the venue's minimum:
+
+```json
+{
+  "error": "NO_ELIGIBLE_VENUE",
+  "message": "No venue can execute this order now; details.excluded …",
+  "details": {
+    "reason": "noExecutableSource",
+    "placementEffect": "noOrder",
+    "excluded": [{
+      "venue": {
+        "id": "binance-orderbook-testnet",
+        "executionTypeId": "binance-orderbook", "venueId": "binance",
+        "name": "Binance Exchange (testnet)",
+        "modality": "orderBook", "networkClass": "testnet"
+      },
+      "reason": "belowVenueMinimum"
+    }]
+  }
+}
+```
+
+</Accordion>
+
+## Errors you may see
+
+None of these holds or sends anything, and the same `Idempotency-Key` is admitted afresh.
+
+| Code | What it means and what to do |
+| --- | --- |
+| `400 FOK_MULTI_VENUE_UNSUPPORTED` | A sweep sent with `fok` or no `timeInForce`, or `fok` naming several accounts in `venues`: fill-or-kill works at one venue. Send `ioc`. |
+| `400 INVALID_REQUEST` | `details.field` names it: `venues` with `smart` or `best` (use `filters.venues`), several accounts with `ioc`, or a connection id or `venueAccountId`; `routing` with a `marketQuoteId`, or `best` on a limit order; `filters` when mainnet and testnet venues both qualify. |
+| `404 VENUE_ACCOUNT_NOT_FOUND` | An `acct_…` id in `venues` that is not one of your venue accounts. |
+| `422 NO_ELIGIBLE_VENUE` | `details.reason` `noExecutableSource`: nothing can fill it now; `details.excluded` gives each venue's `reason` (such as `notExecutableNow`, with the quote's first reason, for example `noFunds`, in `detail`). `nothingWithinLimit`: none inside your bound; widen it or try again. |
+| `422 TIME_IN_FORCE_UNSUPPORTED` | `routing: "best"` with `gtd`: a market order never rests. Send `ioc` or `fok` (`gtc` is not a market order value: `400 INVALID_REQUEST`). |
+| `503 ORDER_BOOK_UNAVAILABLE` | TetraFi's order book could not be read. Retry shortly with the same `Idempotency-Key`. |
+
+Every other code: [Error codes](/reference/error-codes).
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Place a market order" icon="bolt" href="/trade/market-orders">
+    Order one market quote inside your bound.
+  </Card>
+  <Card title="Order lifecycle" icon="list-check" href="/trade/order-status">
+    Follow the order until it is final.
+  </Card>
+</CardGroup>
