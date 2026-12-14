@@ -86,13 +86,17 @@ export const RANKS = { Order: ORDER, OrderRequestBodyMarket: MARKET_BODY, OrderR
 // Objects with their own page. An answer that is one of these (or a list of them) shows its essentials and links
 // the page; the page itself lists every field by purpose. `states`: the lifecycle the page draws, from
 // trade/order-status (the status table and "Every other transition"); sync-contract checks it names every status
-// the spec's `statusSchema` lists, and nothing else. `webhooks`: the events that carry it.
+// the spec's `statusSchema` lists, and nothing else. `webhooks`: the events that carry it. `actOn`: the essentials a write's
+// answer keeps open on a page generated whole (route b).
 export const OBJECTS = {
   Order: {
     page: '/api-reference/orders/order-object',
     title: 'The Order object',
     lead: 'An order you placed, or one TetraFi saw at your venue account: what you asked, what happened, and what to do next.',
     essential: Object.entries(ORDER).filter(([, rank]) => rank.tier === 'essential').map(([field]) => field),
+    // What a caller acts on right after placing or changing an order: which order, where it stands, what to do next. A
+    // page generated whole (route b) keeps these open and folds the other essentials.
+    actOn: ['orderId', 'clientOrderId', 'status', 'terminal', 'next'],
     statusSchema: 'PublicOrderStatus',
     states: {
       start: 'pending',

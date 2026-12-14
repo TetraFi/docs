@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkStructure, fieldLines, likelyErrorsTable, objectPage, otherMoves, shapesSchema, shapesTable, stateDiagram } from './reference-pages.mjs';
+import { answerLines, checkStructure, fieldLines, likelyErrorsTable, objectPage, otherMoves, shapesSchema, shapesTable, stateDiagram } from './reference-pages.mjs';
 
 const schemas = {
   Body: { type: 'object', required: ['kind'], properties: {
@@ -63,6 +63,20 @@ test('a field says its format in words, a single value once, and toggles on thei
   const brief = fieldLines('response', 'note', schemas.Order.properties.note, { required: false, resolve, brief: true }).join('\n');
   assert.doesNotMatch(brief, /details/);
   assert.match(brief, /A note\./);
+});
+
+// Catches a long value list drawn inline (it wraps over lines) or dropped, and an answer that folds what a caller acts on.
+test('a long value list folds with every value; an answer keeps what a caller acts on open', () => {
+  const few = fieldLines('response', 'side', { type: 'string', enum: ['buy', 'sell'], description: 'The side.' }, { required: true, resolve }).join('\n');
+  assert.match(few, /One of `buy` · `sell`\./);
+  const values = Array.from({ length: 20 }, (_, i) => `v${i}`);
+  const many = fieldLines('response', 'status', { type: 'string', enum: values, description: 'The status.' }, { required: true, resolve, brief: true }).join('\n');
+  assert.match(many, /<summary>Every value \(20\)<\/summary>/);
+  assert.ok(values.every((v) => many.includes(`\`${v}\``)));
+  const flat = { properties: { orderId: {}, status: {}, fees: {}, createdAt: {} }, required: [] };
+  const lines = answerLines(flat, { actOn: ['orderId', 'status'] }, (name) => [`<F ${name}/>`]).join('\n');
+  assert.match(lines, /<F orderId\/>\n<F status\/>\n<Accordion title="Other essential fields \(2\)">[\s\S]*<F fees\/>[\s\S]*<F createdAt\/>[\s\S]*<\/Accordion>/);
+  assert.doesNotMatch(answerLines(flat, null, (name) => [name]).join(' '), /Accordion/);
 });
 
 test('likely errors say whether anything was placed only for a write, from the catalogue', () => {
