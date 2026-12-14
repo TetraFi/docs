@@ -1,0 +1,115 @@
+---
+title: "Requote a quote"
+description: "Send a quote's id to get one new quote from the same venue: another wallet, route, token version or slippage, a firm price, or a fresh quote after expiry."
+keywords: ["requote", "kind requote", "requoteOf", "refresh quote", "expired quote", "QUOTE_EXPIRED", "REQUOTE_WINDOW_CLOSED", "routeChoice", "pinned"]
+---
+
+import RequoteAgain from '/snippets/samples/requote-again.mdx';
+import RequoteProtection from '/snippets/samples/requote-protection.mdx';
+import RequoteExpired from '/snippets/samples/requote-expired.mdx';
+
+A requote asks **only the quote's own venue** for one new quote: to change `source`, `deliverTo`, `route`, `variant` or `slippageBps`, to ask for a firm quote, or after expiry. For a different pair or amount, [request quotes](/search/how-it-works) again. What a quote commits to, and for how long: [Quotes: firmness and lifetime](/search/firmness-and-lifetime).
+
+## What you need
+
+- **Permission:** Read quotes and Submit orders ([permissions](/authentication#permissions)).
+- **A quote your key requested**, `q_…` or `mq_…`, at most 10 minutes past its expiry.
+
+<View title="With the API" icon="code">
+
+## Steps
+
+<Steps>
+  <Step title="Send the quote id">
+    [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with `kind: "requote"`, `requote` set to the quote id, and only the fields you change.
+
+    <RequoteAgain />
+  </Step>
+  <Step title="Order the new id">
+    The new quote names the original in `requoteOf`. Order it by its own id ([Place a market order](/trade/market-orders)).
+  </Step>
+</Steps>
+
+| Field | What it changes |
+| --- | --- |
+| `types` | `["firm"]` asks the venue for a firm quote, on `route` when you send one. Without it, the requote asks for the same kind again. |
+| `source` | A different trading wallet per chain (`source.tradingWallets`), venue account (`source.accountId`) or funding account (`source.fundingAccountId`), each a `financialAccountId` from the answer's `sourceOptions`. |
+| `deliverTo` | Where the output goes ([Where the output goes](/trade/choose-source-and-destination#where-the-output-goes)). With an API key, a venue account's output stays on the account. |
+| `route` | `{"from": "<chain>", "to": "<chain>"}`: another chain route the original listed in `corridors`, or its own. The new quote's `routeChoice` then reads `pinned`, and so does every later refresh of it. |
+| `variant` | `{sell?, buy?}`: another token version for a side, one the original listed in `variantOptions`. |
+| `slippageBps` | For a market quote: the slippage its new `minReceive` or `maxPay` is taken at. |
+
+A field you leave out keeps the original's. The pair, amount, side and filters cannot change: sending them is `400 REQUOTE_FIELDS_CONFLICT`.
+
+## Result
+
+```json Response (shortened) expandable
+{
+  "quotes": [],
+  "marketQuotes": [
+    {
+      "marketQuoteId": "mq_01M5XJXN…",
+      "requoteOf": "mq_01M5XJXM…",
+      "buy": { "asset": "USDT", "amount": "5.00685" },
+      "minReceive": { "asset": "USDT", "amount": "4.98182" },
+      "slippageBps": 50,
+      "orderableUntil": "2026-10-27T02:27:15.792Z",
+      "next": { "kind": "order" }
+    }
+  ]
+}
+```
+
+- The answer is JSON, never a stream, and of the same kind unless you sent `types: ["firm"]`.
+- **The original stays orderable** until its own `expiresAt` or `orderableUntil`. Each quote can still be ordered once.
+- Only that venue is asked (for a route, every venue on that same route), and `sources` lists only those venues. If it declines, you get a named refusal; TetraFi never substitutes another venue.
+- A requote on the quote's own route keeps its `routeChoice` reasons and `compared` from the first request: a card the ranker chose still reads `best`.
+- A requote counts against the [quote limit](/reference/rate-limits).
+
+Here a market quote requoted at 50 basis points carries a `minReceive` 0.5% below its estimate, rounded up:
+
+<RequoteProtection />
+
+## Refresh an expired quote
+
+Up to 10 minutes after a quote lapsed, ordering it answers `410 QUOTE_EXPIRED` with `next.kind: "requote"` and sends nothing: requote the same id. `next.needs` lists what the new quote needs from you, such as a trading wallet to name; an empty list means requote it as it is.
+
+<RequoteExpired />
+
+```json Output
+{"error":"QUOTE_EXPIRED","next":{"kind":"requote","needs":[]}}
+{"marketQuoteId":"mq_01M5XJNK…","requoteOf":"mq_01M5XJNB…","buy":"5.0068","orderableUntil":"2026-10-27T02:22:49.076Z"}
+```
+
+The [full script](https://github.com/TetraFi/docs/blob/main/samples/http/orders.sh) requotes at another slippage and refreshes an expired quote.
+
+## Errors you may see
+
+| Code | What it means and what to do |
+| --- | --- |
+| `400 REQUOTE_FIELDS_CONFLICT` | A field that cannot go with `requote`, such as `sellAmount` or `filters`. Send only the requote fields, or search again. |
+| `400 ROUTE_NOT_OFFERED`, `ASSET_VARIANT_NOT_ON_NETWORK` | The original did not offer that chain route or token version. Use one from its `corridors` or `variantOptions`. |
+| `404 QUOTE_NOT_FOUND` | No quote with this id is available to you, including another key's quote. Requote only quotes your key requested. |
+| `409 REQUOTE_REFUSED` | The venue declined; `details.reason` carries a token, such as `productNotQuoted`, or `noMarketPrice` when it had no market price now (ask for a firm quote). Show `message`. The original still holds until it expires. |
+| `410 REQUOTE_WINDOW_CLOSED` | More than 10 minutes after the quote lapsed (`next.kind: "search"`). Search again. |
+| `429 RATE_LIMITED`, `VENUE_FIRM_QUOTE_LIMITED`, `BUDGET_EXHAUSTED` | A quote limit, the venue's firm-quote limit or its quote budget is used up. Wait `Retry-After` seconds; `429 VENUE_FIRM_QUOTE_LIMITED` carries `details.resetsAt`. |
+| `504 REQUOTE_TIMED_OUT` | The venue did not answer in time. Try again, or order the original while it holds. |
+
+A wallet, account or credential you named can also be refused (`WALLET_NOT_ON_NETWORK`, `SOURCE_NOT_OWNED`, `ACCOUNT_NOT_AVAILABLE`, `VENUE_NOT_AVAILABLE_TO_CREDENTIAL`, `PERSONAL_TARGET_NOT_ALLOWED`, `REQUOTE_NEEDS_WALLET`), and `503 QUOTE_STORE_UNAVAILABLE` asks you to send the same requote again after a second. Every code: [Error codes](/reference/error-codes).
+
+</View>
+
+<View title="In the app" icon="browser">
+
+## Steps
+
+An expired firm card stays greyed out with **Get new price**, which asks the venue again; nothing is ordered until you confirm. An expired market card offers **Refresh estimate**, which reads the venue's price again. On a market card, or a desk under **Price on request**, **Get firm price** turns it into a firm price with a countdown.
+
+</View>
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Quotes: firmness and lifetime" icon="clock" href="/search/firmness-and-lifetime">What a quote commits to, and until when.</Card>
+  <Card title="Place a market order" icon="bolt" href="/trade/market-orders">Order the new quote.</Card>
+</CardGroup>

@@ -1,0 +1,79 @@
+---
+title: "Quote sources and limits"
+description: "Why each venue did or did not quote: the sources list, its statuses and reasons, where a quote executes and which chain route was chosen, and each venue's size limits."
+keywords: ["sources", "source status", "source reason", "filteredOut", "unsupported", "unavailable", "priceOnRequest", "indicative", "location.kind", "routeChoice", "corridors", "modality", "sizeLimits", "minimum", "maximum", "belowVenueMinimum"]
+---
+
+Every quote request answers `sources` beside its quotes: **one row per venue it considered, once per `offer`** (`firmQuote`, `market`), with a `status`, a `reason` to match and a `detail` to show. A missing quote always comes with its reason.
+
+<Note>
+Treat a status or reason you do not recognise as a source you cannot use, and show its `detail`. `fix`, when present, names the next step.
+</Note>
+
+## Statuses
+
+| `status` | What happened |
+| --- | --- |
+| `answered` | The venue quoted; `offer` says which: `firmQuote` or `market`. A venue has one quote; its other offer can still have a row, such as a refused firm ask beside its market quote. |
+| `priceOnRequest` | The venue's firm quote was not asked on this request (reason `firmQuoteOnRequest`): [below](#unasked-short-lived-or-withdrawn-desks). |
+| `indicative` | A price for reference only, with its estimate in `buy` (or `sell`) and `observedAt`. It cannot be ordered. |
+| `filteredOut` | Your filters excluded it; it was not asked. |
+| `unsupported` | It does not serve this request. |
+| `unavailable` | It cannot quote now. |
+| `restricted` | A permission keeps it from you, such as your workspace's LP relationship (`venueRelationship`). |
+| `needsWallet` | It quotes only for a wallet you have not named ([When a quote needs a wallet](/trade/choose-source-and-destination#when-a-quote-needs-a-wallet)). |
+| `walletRefused` | The wallet it would use cannot trade there; `wallet` names it. |
+| `timedOut` | No answer before your `timeout`. On a [subscription](/trade/quote-subscriptions), an answer by `lateAnswerBy` arrives as a push, with no second ask. |
+| `refused` | The venue declined. |
+
+## Reasons
+
+Common ones; [source reasons](/reference/source-reasons) lists every reason.
+
+- `unsupported`: `pairNotServed` (this pair), `buyAmountUnsupported` (a buy-exact amount), `venueWithdrawn` (withdrawn from quotes for now). An on-chain venue that cannot deliver an exact amount reads `exactOutputDeliveryUnsupported`; a venue account can show the buy-exact limit as a `filteredOut` row, with the token in `detail`.
+- `unavailable`: `notConnected` (no account at that venue); `apiKeyOrganisationWalletScopeRequired` or `onchainWalletNotUsable` (no organisation wallet granted to the key); `advancedModeDisabled` (Advanced is not open).
+- `indicative`: `venueTradeScopeRequired`. A key without [venue trading](/authentication#trade-on-your-venue-accounts) still gets `200`; each venue that priced the pair reads `indicative` with the `enableKeyVenueTrading` fix, and an answer with no quote carries `hint.code: "KEY_VENUE_TRADING_REQUIRED"`.
+- `noMarketPrice`: the desk's stream has no fresh level for your size, so ask for a firm quote rather than retrying. An order book still starting after a restart is waited for up to about a second, then reads it too.
+
+`creditRefusal` carries a credit owner's exact refusal. An absent or `null` `creditRefusal` means no credit detail, not proof that credit is available.
+
+## Unasked, short-lived or withdrawn desks
+
+**Not asked.** A `priceOnRequest` row appears with `types: ["market"]` for a desk with no market price for your size, and with `types` unset for a venue that answered a market quote but also sells firm ones. Ask it with `{kind: "venue", request, venue, types: ["firm"]}` (**Get firm price** in the app). It sits beside a market row only where a firm quote could still price: beside one with no price now (`noMarketPrice`, `priceStreamStale`, `insufficientDepth`), never beside one refusing the pair, route, size, account or wallet (`pairNotServed`, `amountBelowMinimum`, `notConnected`), which a firm ask would meet too.
+
+**Too short-lived.** A desk's firm answer with too little life left for an order to reach the venue in time, or arriving after its own life, is not held. With `types` unset the desk's market quote prices instead (the order asks the desk again and checks your bound); with `types: ["firm"]` its row reads `unavailable`, reason `firmQuoteTooShort`.
+
+**Withdrawn.** A venue withdrawn from quotes until its fills can be matched to the quote, such as VALR's Simple Buy/Sell, is never asked: it reads `unsupported` with the reason `venueWithdrawn`.
+
+## Where a quote executes
+
+| `location.kind` | Meaning |
+| --- | --- |
+| `singleChain` | Swapped on one chain: `sell.network` and `buy.network` are the same. |
+| `crossChain` | Moved between chains by a bridge or a solver: `sell.network` and `buy.network` differ. |
+| `offChain` | Traded on one of your venue accounts: `network` is `null` on a side held on the account. |
+| `mixed` | Legs that execute in different places. Each leg has its own location. Not a filter value: sending it is `400 INVALID_REQUEST`. |
+
+Every venue has one type, in `venue.modality`: `amm` (an on-chain pool), `solver` (fills your order on-chain), `bridge` (moves an asset between chains), `rfq` (a desk that quotes on request, through your venue account), `orderBook` (an exchange book, through your venue account) or `fiat` (between bank money and digital assets). Treat a value you do not know as other ([Conventions](/reference/conventions#values)).
+
+**Which chain route.** A card with an on-chain side carries `routeChoice`: why its chains were chosen (`routeChoice.sell`, `routeChoice.buy`), such as `best` (the liquidity ranker's choice by net return) or `pinned` (you chose it with a [requote](/search/requote)). `compared` lists what each chain route asked answered; `better`, when present, names one that delivered at least 2 basis points more (`betterBps`, on `netReceived` where both carry it) but is not shown, with its `reason` (such as `notPayable`) and the `fix` that clears it; it is never a price to order. `rankedRoute` is the route ranked first, kept after you move the card. `corridors[]` lists every route the card offers, `default: true` on the one its venue account saved. Each `compared` and `corridors[]` entry carries `received` before the network fee and, where read, `networkFee` (in the asset received) and `netReceived`, which the ranker compares. Refreshes and pushes keep the card's reasons and `compared`.
+
+## Size limits and minimums
+
+Quotes and sources state each venue's limits for your amount, which depend on the venue, pair, account and execution stage; they reserve nothing. A firm quote's held credit is [`creditReservation`](/trade/settlement-and-credit).
+
+| Where | What it tells you |
+| --- | --- |
+| `quotes[].sizeLimits`, `sources[].sizeLimits` | The venue's observed bounds: `read.status` `observed` with `minimum`, `maximum`, `bands` and `observedAt`, or `unavailable` with a `code`. `fixedAmount` names the request amount they bound. |
+| `minimum`, `maximum` | A decimal `amount` with a `unit`: `kind: "asset"` names its asset, `kind: "usd"` is USD notional. A missing bound is neither zero nor unlimited. |
+| `bands` | Each mechanism's own range. An amount between the outer minimum and maximum may still fit no band. |
+| `quotes[].legs[].execution.stage` | A venue account leg's stage. `live` is Enabled, with no TetraFi cap; on a mainnet site of a development environment it carries `devMainnetCapUsd`, a USD cap per trade with real funds. `disabled` does not execute. A daily limit is your own choice, set per workspace or per venue in Settings, Trading limits. |
+
+**When the amount does not fit**, the venue stays in `sources` with a reason: `belowVenueMinimum` or `amountBelowMinimum` (raise the amount; `detail` names the venue's minimum when it is verified) or `amountAboveMaximum` (lower it). Order admission also checks your workspace's own limits: `WORKSPACE_TRADE_CAP_EXCEEDED` means nothing was sent. To find a venue's smallest amount, [probe a few sizes](/testing#find-the-smallest-amount-a-venue-takes).
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Request quotes" icon="magnifying-glass" href="/search/how-it-works">The request that returns these sources.</Card>
+  <Card title="Quotes: firmness and lifetime" icon="clock" href="/search/firmness-and-lifetime">What a quote commits to, and until when.</Card>
+</CardGroup>

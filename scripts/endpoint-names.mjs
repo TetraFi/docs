@@ -54,14 +54,14 @@ export const REFERENCE = [
     'reference/endpoints',
   ] },
   { section: 'Market data', overview: 'api-reference/intros/assets-and-prices', purpose: 'What you can trade, where, and at what indicative price, before you ask for a quote.', items: [
-    { resource: 'Assets', guide: '/search/how-it-works', ops: [['GET /api/v1/assets', 'List assets']] },
-    { resource: 'Pairs', guide: '/search/how-it-works', ops: [['GET /api/v1/pairs', 'List pairs']] },
+    { resource: 'Assets', guide: '/search/pairs-and-assets', ops: [['GET /api/v1/assets', 'List assets']] },
+    { resource: 'Pairs', guide: '/search/pairs-and-assets', ops: [['GET /api/v1/pairs', 'List pairs']] },
     { resource: 'Prices', guide: '/search/prices', ops: [
       ['GET /api/v1/prices', 'Get prices'],
       ['GET /api/v1/prices/corridors', 'Get corridor estimates'],
       ['GET /api/v1/prices/stream', 'Stream prices'],
     ] },
-    { resource: 'Venues', guide: '/search/how-it-works#filters-and-sort', ops: [
+    { resource: 'Venues', guide: '/search/filter-and-sort#venues', ops: [
       ['GET /api/v1/venues/{venueId}', 'Get venue'],
       ['GET /api/v1/venues', 'List venues'],
     ] },
