@@ -49,7 +49,13 @@ function fixture(spec, names = NAMES, codes = AUTH_CODES, { files = {}, env = {}
   const namesFile = path.join(workspace, 'endpoint-names.json');
   writeFileSync(namesFile, JSON.stringify(Object.fromEntries(keys.filter((key) => names[key]).map((key) => [key, names[key]]))));
   writeFileSync(path.join(site, 'docs.json'), JSON.stringify({ navigation: { tabs: [{ tab: 'API reference', groups: [{ group: 'Endpoints', openapi: 'api-reference/openapi.json' }] }] } }));
-  writeFileSync(path.join(source, 'integrator/openapi.json'), JSON.stringify(spec));
+  // Every published catalogue comes with the error body's schemas: the error page renders its fields from them.
+  const field = (description) => ({ type: 'string', description });
+  const errorSchemas = {
+    ApiError: { type: 'object', required: ['error'], properties: Object.fromEntries(['error', 'message', 'retryable', 'docUrl', 'requestId', 'timestamp', 'next', 'details'].map((name) => [name, field(`The ${name}.`)])) },
+    ApiErrorDetails: { type: 'object', description: 'Per code.', properties: Object.fromEntries(['field', 'value', 'reason', 'retryAfter', 'remediation', 'legId', 'stepId', 'venueId'].map((name) => [name, field(`The ${name}.`)])) },
+  };
+  writeFileSync(path.join(source, 'integrator/openapi.json'), JSON.stringify({ ...spec, components: { ...spec.components, schemas: { ...errorSchemas, ...spec.components?.schemas } } }));
   writeFileSync(path.join(source, 'integrator/error-codes.json'), JSON.stringify({
     version: '1',
     codes,
@@ -643,4 +649,29 @@ test('the declaration refuses a split with a repeated or incomplete kind', () =>
   assert.doesNotThrow(() => checkReference(declare(SPLIT), ops));
   assert.throws(() => checkReference(declare({ ...SPLIT, kinds: [...SPLIT.kinds, { kind: 'market', name: 'Again', title: 'Again' }] }), ops), /ENDPOINT_SPLIT_DUPLICATE POST \/api\/v1\/orders kind market/);
   assert.throws(() => checkReference(declare({ ...SPLIT, kinds: [{ kind: 'market', name: 'Market' }] }), ops), /ENDPOINT_SPLIT_INVALID POST \/api\/v1\/orders an entry lacks title/);
+});
+
+// Catches a hand table drifting from the spec: the error page's body fields come from ApiError and ApiErrorDetails,
+// a description on an allOf branch counts, and a field the spec leaves undescribed refuses the page.
+test('the error body table renders each ApiError field and details key from the spec, and refuses an undescribed one', () => {
+  const spec = scopedSpec();
+  spec.components.schemas = { ...spec.components.schemas,
+    ApiError: { type: 'object', required: ['error', 'message', 'retryable', 'docUrl', 'timestamp'], properties: {
+      error: { type: 'string', description: 'The machine-readable code.' }, message: { type: 'string', description: 'For people.' },
+      retryable: { type: 'boolean', description: 'Whether it may succeed later.' }, docUrl: { type: 'string', description: 'Its entry.' },
+      requestId: { type: ['string', 'null'], description: 'The X-Request-Id\nvalue.' }, timestamp: { type: 'string', description: 'RFC 3339 UTC.' },
+      next: { allOf: [{ $ref: '#/components/schemas/X', description: 'The way forward.' }] }, details: { allOf: [{ description: 'Per code.' }] } } },
+    ApiErrorDetails: { type: 'object', description: 'Keys may grow.\n\nMore.', properties: Object.fromEntries(['field', 'value', 'reason', 'retryAfter', 'remediation', 'legId', 'stepId', 'venueId']
+      .map((name) => [name, { oneOf: [{ type: 'null' }, { type: 'string', description: `The ${name}.\n\nTokens: a, b.` }] }])) } };
+  const { run, errorCodes } = fixture(spec);
+  const synced = run();
+  assert.equal(synced.status, 0, synced.output);
+  const text = readFileSync(errorCodes, 'utf8');
+  assert.ok(text.includes('| `requestId` | The X-Request-Id value. Optional. |'), text.slice(0, 1500));
+  assert.ok(text.includes('| `next` | The way forward. Optional. |'));
+  assert.ok(text.includes('- **`details.legId`:** The legId.') && !text.includes('Tokens: a, b.'));
+  delete spec.components.schemas.ApiError.properties.timestamp.description;
+  const refused = fixture(spec).run();
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.output, /ERROR_BODY_FIELD_UNDESCRIBED timestamp/);
 });
