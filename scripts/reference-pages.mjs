@@ -62,22 +62,28 @@ export function prunedSpec(doc, route, method, operation) {
 }
 
 // The body as one tab per shape: each shape is an object of the body's own field schemas, its `required` the fields
-// that shape must send. The rules every shape shares go on the body's description, lead first.
-export function shapesSchema(name, body, shapes, ranks = null) {
-  const props = body.properties ?? {};
-  const pick = (fields) => Object.fromEntries(fields.map((field) => [field, props[field]]));
+// that shape must send. The rules every shape shares go on the body's description, lead first. A body that is itself
+// a choice (a `oneOf` of components, such as a tagged request) names per shape the `option` it draws its fields and
+// ranks from: `optionOf(name)` answers that component's { properties, additionalProperties }, `ranksOf` its ranks.
+export function shapesSchema(name, body, shapes, ranks = null, { optionOf = null, ranksOf = {} } = {}) {
   return {
     description: body.description,
-    oneOf: shapes.shapes.map((shape) => ({
-      title: shape.title,
-      type: 'object',
-      description: `Send ${shape.send}.`,
-      required: shape.required,
-      // What the shape must send first, then the body's own ranks.
-      properties: orderProperties(pick([...shape.required, ...shape.fields.filter((f) => !shape.required.includes(f))]), shape.required,
-        { ...ranks, ...Object.fromEntries(shape.required.map((f) => [f, { tier: 'required', group: ranks?.[f]?.group }])) }),
-      ...(body.additionalProperties === false ? { additionalProperties: false } : {}),
-    })),
+    oneOf: shapes.shapes.map((shape) => {
+      const source = shape.option ? optionOf(shape.option) : body;
+      const own = shape.option ? ranksOf[shape.option] ?? null : ranks;
+      const props = source.properties ?? {};
+      const pick = (fields) => Object.fromEntries(fields.map((field) => [field, props[field]]));
+      return {
+        title: shape.title,
+        type: 'object',
+        description: `Send ${shape.send}.`,
+        required: shape.required,
+        // What the shape must send first, then the body's own ranks.
+        properties: orderProperties(pick([...shape.required, ...shape.fields.filter((f) => !shape.required.includes(f))]), shape.required,
+          { ...own, ...Object.fromEntries(shape.required.map((f) => [f, { tier: 'required', group: own?.[f]?.group }])) }),
+        ...(source.additionalProperties === false ? { additionalProperties: false } : {}),
+      };
+    }),
   };
 }
 
@@ -94,7 +100,9 @@ export function shapePage(spec, route, method, { facts, structure, examples = {}
   const media = operation.requestBody?.content?.['application/json'];
   const bodyName = refName(media?.schema);
   const shapes = bodyName ? structure.shapes?.[bodyName] : null;
-  if (shapes?.shapes?.length) media.schema = shapesSchema(bodyName, spec.components.schemas[bodyName], shapes, structure.ranks?.[bodyName]);
+  const optionOf = (option) => ({ ...flattenObject({ $ref: `#/components/schemas/${option}` }, resolve),
+    additionalProperties: resolve({ $ref: `#/components/schemas/${option}` })?.additionalProperties });
+  if (shapes?.shapes?.length) media.schema = shapesSchema(bodyName, spec.components.schemas[bodyName], shapes, structure.ranks?.[bodyName], { optionOf, ranksOf: structure.ranks ?? {} });
   if (media && examples.requests) {
     delete media.example;
     media.examples = Object.fromEntries(Object.entries(examples.requests).map(([title, value]) => [title, { summary: title, value }]));
@@ -208,6 +216,9 @@ function between(min, max, unit) {
   return min !== undefined ? `at least ${min}${unit}` : `up to ${max}${unit}`;
 }
 
+// Value lists up to this long read inline ("One of `a` · `b`"); a longer one folds behind "Every value (N)".
+const INLINE_VALUES = 6;
+
 // One field as a ParamField (request) or ResponseField (answer); objects open in an Expandable, two levels deep.
 export function fieldLines(where, name, schema, { required, resolve, depth = 0, maxDepth = 2, brief = false }) {
   const tag = where === 'response' ? 'ResponseField' : 'ParamField';
@@ -227,7 +238,11 @@ export function fieldLines(where, name, schema, { required, resolve, depth = 0, 
     // The view's toggles as MDX blocks: an MDX page needs <details> and <summary> on their own lines.
     // A brief field (an answer's essentials, whose object page has the rest) shows its lead and empty case only.
     (brief ? description.replace(/\s*<details>[\s\S]*?<\/details>/g, '') : description).replace(/<details><summary>/g, '<details>\n<summary>'),
-    ...(values.length === 1 ? (unlisted.length ? [`Always \`${values[0]}\`.`] : []) : unlisted.length && values.length <= 16 ? [`One of ${values.map((v) => `\`${v}\``).join(' · ')}.`] : []),
+    // A short value list reads inline; a long one (it wraps over several lines) folds, every value kept.
+    ...(values.length === 1 ? (unlisted.length ? [`Always \`${values[0]}\`.`] : [])
+      : !unlisted.length ? []
+        : values.length <= INLINE_VALUES ? [`One of ${values.map((v) => `\`${v}\``).join(' · ')}.`]
+          : [`<details>\n<summary>Every value (${values.length})</summary>\n\n${values.map((v) => `\`${v}\``).join(' · ')}\n\n</details>`]),
     ...(constraints.length && !brief ? [`Format: ${constraints.join(', ')}.`] : []),
   ].filter(Boolean).join('\n\n');
   const kids = depth < maxDepth ? childrenOf(schema, resolve) : null;
@@ -255,6 +270,15 @@ const curl = ({ method, path, title, body, idempotent }) => [
 ];
 
 const PARAMETER_SECTIONS = [['path', 'Path'], ['query', 'Query'], ['header', 'Headers']];
+
+// An answer's fields: all open, or, for an object with `actOn`, those open and the rest in one titled toggle.
+export function answerLines(flat, object, line) {
+  const names = Object.keys(flat.properties);
+  const open = object?.actOn ? names.filter((name) => object.actOn.includes(name)) : names;
+  const folded = names.filter((name) => !open.includes(name));
+  return [...open.flatMap((name) => line(name, flat.properties[name])),
+    ...(folded.length ? [`<Accordion title="Other essential fields (${folded.length})">`, '', ...folded.flatMap((name) => line(name, flat.properties[name])), '</Accordion>', ''] : [])];
+}
 
 // Route (b): the page generated whole. `title` and `sidebarTitle` name it; it sits at the operation's (or the split
 // choice's) own address. Parameters, body and answer are drawn from the page's shaped spec (shapePage) as fields.
@@ -326,8 +350,9 @@ export function generatedPage({ spec, route, method, title, sidebarTitle, facts,
       '',
       firstSentence(answered.description),
       '',
-      // The essentials alone: their nested fields and formats are on the object page the next line links.
-      ...Object.entries(answerFlat.properties).flatMap(([name, schema]) => fieldLines('response', name, schema, { required: answerFlat.required.includes(name), resolve, ...(object ? { maxDepth: 0, brief: true } : {}) })),
+      // The essentials alone: their nested fields and formats are on the object page the next line links. Of those, what
+      // a caller acts on right after the call (the object's `actOn`) stays open; the other essentials fold.
+      ...answerLines(answerFlat, object, (name, schema) => fieldLines('response', name, schema, { required: answerFlat.required.includes(name), resolve, ...(object ? { maxDepth: 0, brief: true } : {}) })),
       ...(object ? [`[${object.title}](${object.page}) has every field.`, ''] : []),
     ] : []),
     // Errors and next calls fold, as route (a) folds them: the titles say what is inside.
@@ -448,6 +473,7 @@ export function checkStructure(doc, { ranks, objects, shapes, endpoints, example
     const known = fieldsOf(name);
     for (const field of object.essential) if (!known[field]) problems.push(`FIELD_TIER_UNKNOWN ${name}.${field} (essential)`);
     if (object.essential.length > 12) problems.push(`FIELD_ESSENTIALS_TOO_MANY ${name} ${object.essential.length} (at most 12)`);
+    for (const field of object.actOn ?? []) if (!object.essential.includes(field)) problems.push(`OBJECT_ACT_ON_NOT_ESSENTIAL ${name}.${field} (actOn picks among the essentials)`);
     if (!object.states) continue;
     const values = resolve({ $ref: `#/components/schemas/${object.statusSchema}` })?.enum ?? [];
     const drawn = new Set([object.states.start, ...object.states.final, ...object.states.moves.flatMap(([from, tos]) => [from, ...tos])]);
@@ -459,12 +485,17 @@ export function checkStructure(doc, { ranks, objects, shapes, endpoints, example
     for (const v of drawn) if (!values.includes(v)) problems.push(`OBJECT_STATE_UNKNOWN ${name} ${v}`);
   }
   for (const [name, shape] of Object.entries(shapes)) {
-    const known = fieldsOf(name);
-    const used = new Set();
     // A body with rules alone (no `shapes`) places no field.
-    if (!shape.shapes?.length) continue;
-    for (const s of shape.shapes) for (const field of [...s.required, ...s.fields]) { used.add(field); if (!known[field]) problems.push(`SHAPE_FIELD_UNKNOWN ${name}.${field} (${s.title})`); }
-    for (const field of Object.keys(known)) if (!used.has(field)) problems.push(`SHAPE_FIELD_UNPLACED ${name}.${field} (every body field belongs to a shape)`);
+    if (!shape.shapes?.length) { fieldsOf(name); continue; }
+    // Each shape draws on the body, or on its `option` when the body is a choice; every field of each is placed.
+    const used = new Map();
+    for (const s of shape.shapes) {
+      const owner = s.option ?? name;
+      if (!used.has(owner)) used.set(owner, { known: fieldsOf(owner), fields: new Set() });
+      const { known, fields } = used.get(owner);
+      for (const field of [...s.required, ...s.fields]) { fields.add(field); if (!known[field]) problems.push(`SHAPE_FIELD_UNKNOWN ${owner}.${field} (${s.title})`); }
+    }
+    for (const [owner, { known, fields }] of used) for (const field of Object.keys(known)) if (!fields.has(field)) problems.push(`SHAPE_FIELD_UNPLACED ${owner}.${field} (every body field belongs to a shape)`);
   }
   for (const [key, facts] of Object.entries(endpoints)) {
     const [method, route] = key.split(' ');

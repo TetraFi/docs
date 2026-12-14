@@ -37,6 +37,21 @@ test('a body with shapes becomes one named option per shape, each with its own r
   assert.deepEqual(shapesTable(shapes).slice(2), ['| From a quote | `quoteId` |', '| Direct | `sell` and `amount` |']);
 });
 
+test('a body that is a choice takes each shape\'s fields and ranks from its own option', () => {
+  const options = { Pair: { properties: { kind: { const: 'pair' }, sell: { type: 'string' }, sellAmount: { type: 'string' }, buyAmount: { type: 'string' } }, additionalProperties: false },
+    Again: { properties: { kind: { const: 'again' }, id: { type: 'string' } } } };
+  const choice = { rules: [], shapes: [
+    { key: 's', title: 'Sell exact', option: 'Pair', send: '`sellAmount`', required: ['kind', 'sell', 'sellAmount'], fields: [] },
+    { key: 'b', title: 'Buy exact', option: 'Pair', send: '`buyAmount`', required: ['kind', 'sell', 'buyAmount'], fields: [] },
+    { key: 'a', title: 'Again', option: 'Again', send: '`id`', required: ['kind', 'id'], fields: [] },
+  ] };
+  const view = shapesSchema('Body', { oneOf: [] }, choice, null, { optionOf: (n) => options[n], ranksOf: {} });
+  assert.deepEqual(view.oneOf.map((o) => Object.keys(o.properties).sort()), [['kind', 'sell', 'sellAmount'], ['buyAmount', 'kind', 'sell'], ['id', 'kind']]);
+  assert.deepEqual(view.oneOf[2].properties.kind, { const: 'again' });
+  assert.equal(view.oneOf[0].additionalProperties, false);
+  assert.equal(view.oneOf[2].additionalProperties, undefined);
+});
+
 test('a field says its format in words, a single value once, and toggles on their own lines', () => {
   const amount = fieldLines('body', 'amount', schemas.Body.properties.amount, { required: false, resolve }).join('\n');
   assert.match(amount, /Format: a decimal number written as a string, up to 96 characters\./);
@@ -89,6 +104,10 @@ test('structure that names what the spec lacks is refused', () => {
   assert.match(bad({ objects: { Order: { ...object, states: { ...states, drawn: [['pending', ['filled']], ['working', ['cancelled']]] } } } }).join(), /OBJECT_MOVE_UNKNOWN Order pending -> filled/);
   assert.match(bad({ objects: { Order: { ...object, states: { ...states, moves: [['pending', ['working']]], drawn: [['pending', ['working']]] } } } }).join(), /OBJECT_STATE_NOT_DRAWN Order filled/);
   assert.match(bad({ shapes: { Body: { ...shapes, shapes: [shapes.shapes[0]] } } }).join(), /SHAPE_FIELD_UNPLACED Body\.sell/);
+  // A shape drawn from an option is checked against that option's fields.
+  const fromOrder = { key: 'o', title: 'An order', option: 'Order', send: '`id`', required: ['id'], fields: ['status'] };
+  assert.match(bad({ shapes: { Body: { rules: [], shapes: [fromOrder] } } }).join(), /SHAPE_FIELD_UNPLACED Order\.note/);
+  assert.match(bad({ shapes: { Body: { rules: [], shapes: [{ ...fromOrder, fields: ['sell'] }] } } }).join(), /SHAPE_FIELD_UNKNOWN Order\.sell/);
   assert.match(bad({ endpoints: { 'GET /x': { purpose: 'x', useItTo: [], next: [], webhooks: [], likely: [] } } }).join(), /ENDPOINT_FACTS_UNKNOWN GET \/x/);
   assert.match(bad({ examples: { e: { value: { id: 'o', extra: 1 }, schema: { $ref: '#/components/schemas/Order' } } } }).join(), /EXAMPLE_FIELD_UNKNOWN e\.extra/);
   // A field of a choice merged through allOf, and a map's keys, are fields of the example's schema.

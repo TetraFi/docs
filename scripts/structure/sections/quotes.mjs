@@ -82,10 +82,46 @@ const QUOTE_RECORD = ranked({
   when: { essential: ['requestedAt'] },
 });
 
+// ---- Body shapes (from the request validator: tetrafi-rfq trading/quoting/contracts/pair_validation.rs) --------------
+
+const PAIR_OPTIONAL = ['types', 'slippageBps', 'filters', 'sort', 'intent', 'timeout', 'deliverTo', 'source', 'subscribe', 'throttle', 'updates', 'trigger',
+  'composites', 'preferredWallets', 'chosenWalletNetworks', 'integrationAppId', 'onBehalfOf'];
+const SHAPES = {
+  QuotesRequestBody: {
+    rules: [
+      'A `pair` request sends exactly one of `sellAmount` and `buyAmount`.',
+      '`types` names `firm`, `market` or both, each once. Without it, each venue answers once, with its market quote when it has one.',
+      '`trigger: auto` asks market quotes only, so it never goes with `firm` in `types`.',
+      '`subscribe` needs `Accept: text/event-stream`. A window longer than 120 seconds is cut to 120 seconds.',
+      '`throttle` and `updates` go only with `subscribe`. `throttle` runs from 250 milliseconds to 60 seconds, 1 second by default.',
+      '`timeout` runs from 100 milliseconds to 10 seconds, 6 seconds by default.',
+      '`slippageBps` runs from 0 to 1000.',
+      'A requote never sends `sell`, `buy`, `sellAmount`, `buyAmount` or `filters`.',
+      'Send no `Idempotency-Key` when you ask for an event-stream answer.',
+    ],
+    shapes: [
+      { key: 'buyExact', title: 'Buy an exact amount', option: 'PairQuoteRequest', send: '`kind: pair`, `sell`, `buy` and `buyAmount`',
+        required: ['kind', 'sell', 'buy', 'buyAmount'], fields: PAIR_OPTIONAL },
+      { key: 'sellExact', title: 'Sell an exact amount', option: 'PairQuoteRequest', send: '`kind: pair`, `sell`, `buy` and `sellAmount`',
+        required: ['kind', 'sell', 'buy', 'sellAmount'], fields: PAIR_OPTIONAL },
+      { key: 'requote', title: 'Requote one quote', option: 'RequoteRequest', send: '`kind: requote` and the quote id in `requote`',
+        required: ['kind', 'requote'], fields: ['types', 'slippageBps', 'route', 'variant', 'intent', 'deliverTo', 'source', 'trigger'] },
+      { key: 'venue', title: 'Ask one venue again', option: 'VenueAskRequest', send: '`kind: venue`, the earlier `request` and the `venue`',
+        required: ['kind', 'request', 'venue'], fields: ['types', 'slippageBps', 'route', 'intent', 'source', 'subscribe', 'throttle', 'updates'] },
+    ],
+  },
+};
+
 // ---- Examples ------------------------------------------------------------------------------------------------------
 
-const QUOTE_REQUEST = { kind: 'pair', sell: { asset: 'USDT' }, buy: { asset: 'BTC' }, buyAmount: '0.00045', types: ['market'],
-  filters: { venues: { include: ['binance-orderbook-testnet'] } } };
+// One request per body shape; the first is the story's, and its answer is the one shown.
+const QUOTE_REQUESTS = {
+  'Buy an exact amount': { kind: 'pair', sell: { asset: 'USDT' }, buy: { asset: 'BTC' }, buyAmount: '0.00045', types: ['market'],
+    filters: { venues: { include: ['binance-orderbook-testnet'] } } },
+  'Sell an exact amount': { kind: 'pair', sell: { asset: 'USDT' }, buy: { asset: 'BTC' }, sellAmount: '21.567042', types: ['market'] },
+  'Requote one quote': { kind: 'requote', requote: IDS.marketQuote },
+  'Ask one venue again': { kind: 'venue', request: IDS.quoteRequest, venue: 'binance-orderbook-testnet' },
+};
 const MARKET_QUOTE_EXAMPLE = {
   marketQuoteId: IDS.marketQuote,
   sizeLimits: {
@@ -382,16 +418,17 @@ export default {
       likely: ['QUOTE_REQUEST_NOT_FOUND', 'INSUFFICIENT_SCOPE', 'AUTH_REQUIRED', 'RATE_LIMITED', 'QUOTE_REQUEST_UNAVAILABLE'],
     },
   },
+  shapes: SHAPES,
   ranks: {
     PairQuoteRequest: PAIR_REQUEST, RequoteRequest: REQUOTE_REQUEST, VenueAskRequest: VENUE_ASK_REQUEST,
     PairQuoteSet: QUOTE_SET, QuoteCommon: QUOTE_COMMON, FirmQuote: FIRM_QUOTE, MarketQuote: MARKET_QUOTE, QuoteRequestRecord: QUOTE_RECORD,
   },
   pageExamples: {
-    'POST /api/v1/quotes': { requests: { 'Buy an exact amount': QUOTE_REQUEST }, answer: QUOTE_SET_EXAMPLE, answerName: 'One market quote' },
+    'POST /api/v1/quotes': { requests: QUOTE_REQUESTS, answer: QUOTE_SET_EXAMPLE, answerName: 'One market quote' },
     'GET /api/v1/quotes/requests/{quoteRequestId}': { answer: QUOTE_RECORD_EXAMPLE, answerName: 'Ordered from' },
   },
   exampleChecks: {
-    QUOTE_REQUEST: { value: QUOTE_REQUEST, schema: { $ref: '#/components/schemas/PairQuoteRequest' } },
+    QUOTE_REQUESTS: { value: Object.values(QUOTE_REQUESTS), schema: { type: 'array', items: { $ref: '#/components/schemas/QuotesRequestBody' } } },
     QUOTE_SET_EXAMPLE: { value: QUOTE_SET_EXAMPLE, schema: { $ref: '#/components/schemas/PairQuoteSet' } },
     QUOTE_RECORD_EXAMPLE: { value: QUOTE_RECORD_EXAMPLE, schema: { $ref: '#/components/schemas/QuoteRequestRecord' } },
   },
