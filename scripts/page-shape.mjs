@@ -34,6 +34,11 @@
 //      show at most ENDPOINT_BUDGET words, and a lead at most LEAD_LIMIT. A page is held to this once it
 //      is migrated (it has a snippet, or its lead is already short); the rest are counted as pending.
 //      Group intros (api-reference/intros) show at most INTRO_BUDGET.
+//      A page generated whole (route b: `api:` frontmatter, its fields as ParamField / ResponseField) and an object page
+//      (no `openapi:` or `api:`, its fields as ResponseField) count only the words OUTSIDE their field components
+//      (ParamField, ResponseField, Expandable, and the Tabs that hold them) and outside closed toggles (an Accordion or
+//      <details> counts its title only): the fields are spec text, budgeted by spec-budget. Route (b) is held to
+//      ENDPOINT_BUDGET, an object page to OBJECT_BUDGET (director ruling, 2026-12-14).
 //   5. Spec facts: scripts/spec-facts.json froze every fact of the operation descriptions and the API-key
 //      scheme text before they were shortened. Each must stay on the site, or be listed under `removed`
 //      with a reason. --without-spec-descriptions strips those descriptions from the spec first, so a cut
@@ -57,7 +62,7 @@
 //      and never adds.
 //
 //   node scripts/page-shape.mjs            check (exit 1 with PAGE_OVER_BUDGET, FACT_LOST, SAMPLE_LINES_TOO_WIDE,
-//                                          ENDPOINT_OVER_BUDGET, LEAD_TOO_LONG, INTRO_OVER_BUDGET, SPEC_FACT_LOST)
+//                                          ENDPOINT_OVER_BUDGET, OBJECT_OVER_BUDGET, LEAD_TOO_LONG, INTRO_OVER_BUDGET, SPEC_FACT_LOST)
 //   node scripts/page-shape.mjs --update   rewrite page-facts.json and wide-lines.json from the current tree
 //   node scripts/page-shape.mjs --without-spec-descriptions   the same check with the spec descriptions removed
 //   node scripts/page-shape.mjs --totals   also print every guide's words, type and budget
@@ -96,6 +101,7 @@ const baselineFile = path.join(root, 'scripts', 'shape-baseline.json');
 const ACCORDION_LIMIT = 10;
 const ENDPOINT_BUDGET = 110;
 const LEAD_LIMIT = 50;
+const OBJECT_BUDGET = 200;
 const INTRO_BUDGET = 150;
 const WIDE = 80;
 const BUDGET_EXCEPTIONS = {};
@@ -140,6 +146,35 @@ export const guideWords = (text) => visibleWords(text);
 // then the stub's fits line and the snippet's table and toggle titles.
 export function endpointVisibleWords(stubText, lead, snippetText = '') {
   return words(lead ?? '') + visibleWords(stubText) + (snippetText ? visibleWords(snippetText) : 0);
+}
+
+// Replaces every <Tag …>…</Tag> block of the named tags, nested ones included, with what `replace` returns for it (a
+// space by default). A ParamField's Expandable holds more ParamFields, so a lazy regex would stop at the first inner close.
+export function replaceBlocks(text, tags, replace = () => ' ') {
+  const pattern = new RegExp(`<(/?)(${tags.join('|')})\\b[^>]*?(/?)>`, 'g');
+  let out = '';
+  let depth = 0;
+  let start = 0;
+  let from = 0;
+  for (const match of text.matchAll(pattern)) {
+    const [whole, closing, , selfClosing] = match;
+    const end = match.index + whole.length;
+    if (selfClosing) { if (!depth) { out += `${text.slice(from, match.index)} `; from = end; } continue; }
+    if (!closing) { if (!depth) { out += text.slice(from, match.index); start = match.index; } depth += 1; continue; }
+    if (!depth) continue;
+    depth -= 1;
+    if (!depth) { out += replace(text.slice(start, end)); from = end; }
+  }
+  return out + (depth ? '' : text.slice(from));
+}
+
+const FIELD_TAGS = ['ParamField', 'ResponseField', 'Expandable'];
+const holdsFields = (block) => new RegExp(`<(${FIELD_TAGS.join('|')})\\b`).test(block);
+// What a reader sees on a page whose fields are drawn as components (route b, object pages): everything but the
+// fields, the Tabs that hold them, and the bodies of closed toggles (a <details> shows its summary).
+export function visibleWordsOutsideFields(text) {
+  const noFields = replaceBlocks(replaceBlocks(text, ['Tabs'], (block) => (holdsFields(block) ? ' ' : block)), FIELD_TAGS);
+  return visibleWords(replaceBlocks(noFields, ['details'], (block) => ` ${(block.match(/<summary>([\s\S]*?)<\/summary>/) ?? [])[1] ?? ''} `));
 }
 
 const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
@@ -188,6 +223,7 @@ export function facts(text) {
   return found;
 }
 
+const frontmatterOf = (text) => (text.match(/^---[\s\S]*?---/) ?? [''])[0];
 const frontmatter = (text, key) => ((text.match(/^---[\s\S]*?---/) ?? [''])[0].match(new RegExp(`^${key}:\\s*"([^"]*)"`, 'm')) ?? [])[1];
 // What the sidebar shows for a page.
 export const sidebarLabel = (text) => frontmatter(text, 'sidebarTitle') ?? frontmatter(text, 'title') ?? '';
@@ -368,6 +404,15 @@ function main() {
       }
       // A split operation's choice page names its own pruned spec (api-reference/<operation>/<choice>.json), whose
       // operation description is that choice's pitch; every other page names the published spec.
+      // A page generated whole (route b) or an object page: its fields are spec text, so only what sits outside them
+      // counts, against the endpoint budget or the object budget.
+      const generatedWhole = /^api:\s*"/m.test(frontmatterOf(text));
+      if (generatedWhole || (!/^openapi:/m.test(frontmatterOf(text)) && /<ResponseField\b/.test(text))) {
+        const [budget, rule] = generatedWhole ? [ENDPOINT_BUDGET, 'ENDPOINT_OVER_BUDGET'] : [OBJECT_BUDGET, 'OBJECT_OVER_BUDGET'];
+        const count = visibleWordsOutsideFields(text.replace(/\{\/\*[\s\S]*?\*\/\}/g, ' '));
+        if (count > budget) problems.push(`${rule} ${page} ${count} visible words outside its fields, budget ${budget}`);
+        continue;
+      }
       const [, specPath, ...named] = text.match(/^openapi:\s*"(api-reference\/[^" ]+\.json) (\w+) ([^"]+)"/m) ?? [];
       const op = named.join(' ');
       const lead = !specPath ? '' : specPath === 'api-reference/openapi.json' ? leads.get(op) ?? ''

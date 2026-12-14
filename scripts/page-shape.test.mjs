@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { endpointVisibleWords, facts, foldedWarnings, guideLead, guideWords, navShape, pageShape, sentences, stripSpecDescriptions, totalWords, visibleSections, visibleWords, wideLines } from './page-shape.mjs';
+import { endpointVisibleWords, facts, replaceBlocks, visibleWordsOutsideFields, foldedWarnings, guideLead, guideWords, navShape, pageShape, sentences, stripSpecDescriptions, totalWords, visibleSections, visibleWords, wideLines } from './page-shape.mjs';
 
 test('accordion bodies, code blocks and frontmatter are not visible words; tables and titles are', () => {
   const page = ['---', 'title: "T"', '---', 'import X from "/x.mdx"', 'One two three.', '| A | B |', '| --- | --- |', '| four | five |',
@@ -37,6 +37,20 @@ test('an endpoint page counts its lead, fits line, table and toggle titles, not 
   assert.equal(endpointVisibleWords(stub, lead, snippet), 8 + visibleWords(stub) + 5 + 1);
   // The walkthrough link counts its label only: "Needs Submit orders · Walkthrough: Place an order".
   assert.equal(visibleWords(stub), 7);
+});
+
+// Catches a route (b) or object page counted with its fields (spec text) or a closed toggle's body, and a nested field
+// cut short by a lazy match.
+test('a page drawn with field components counts only what sits outside its fields and closed toggles', () => {
+  const page = ['---', 'title: "T"', 'api: "POST https://x/a"', '---', 'One two three.', '',
+    '<Tabs>', '<Tab title="Essentials">', '<ParamField body="a" type="object">', 'hidden words', '<Expandable title="fields">',
+    '<ParamField body="b" type="string">', 'nested hidden', '</ParamField>', '</Expandable>', 'after nested hidden', '</ParamField>', '</Tab>', '</Tabs>',
+    '<ResponseField name="c" type="string">', 'answer hidden', '</ResponseField>',
+    '<details>', '<summary>Four five</summary>', 'folded hidden', '</details>',
+    '<Accordion title="Six">', 'accordion hidden', '</Accordion>',
+    '<Tabs>', '<Tab title="Plain">', 'seven eight', '</Tab>', '</Tabs>'].join('\n');
+  assert.equal(visibleWordsOutsideFields(page), 3 + 2 + 1 + 2);
+  assert.equal(replaceBlocks('a <X>b <X>c</X> d</X> e', ['X']).replace(/\s+/g, ' '), 'a e');
 });
 
 test('stripping the spec descriptions removes operation and API-key text only', () => {

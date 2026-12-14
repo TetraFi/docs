@@ -10,7 +10,7 @@
 //   generatedPage   route (b): the whole page as MDX (fields as ParamField / ResponseField), from the same spec
 //   objectPage      an object's page: what it is, its states, its essentials, every field by purpose
 //   checkStructure  every name the data uses exists in the spec (FIELD_TIER_UNKNOWN, SHAPE_FIELD_UNKNOWN, …)
-import { GROUPS, GROUP_TITLES, flattenObject, orderProperties, rankOf, unfold } from './spec-view.mjs';
+import { GROUPS, GROUP_TITLES, flattenObject, orderProperties, rankOf } from './spec-view.mjs';
 
 const refName = (schema) => (typeof schema?.$ref === 'string' ? schema.$ref.split('/').pop() : null);
 const refTarget = (ref) => (typeof ref === 'string' && ref.startsWith('#/components/') ? ref.slice('#/components/'.length).split('/') : null);
@@ -288,13 +288,9 @@ export function generatedPage({ spec, route, method, title, facts, structure, ne
     needs,
     '',
     ...(facts.notThis ? [facts.notThis, ''] : []),
-    '## Headers',
-    '',
-    // One line each (T1 block 6): a header's rules live on the page its link names.
-    '| Header | What it does |',
-    '| :--- | :--- |',
-    ...headers.map((h) => `| \`${h.name}\`${h.required ? ' (required)' : ''} | ${unfold(h.description ?? '').replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|')} |`),
-    '',
+    // Headers are fields like any other (T1 block 6), drawn as route (a) draws them: a header's rules live on the page
+    // its description links.
+    ...(headers.length ? ['## Headers', '', ...headers.flatMap((h) => fieldLines('header', h.name, { ...h.schema, description: h.description }, { required: Boolean(h.required), resolve }))] : []),
     '## Body',
     '',
     ...(bodyRules.length ? ['<Accordion title="Rules every shape follows">', '', ...bodyRules.map((rule) => `- ${rule}`), '', '</Accordion>', ''] : []),
@@ -319,18 +315,22 @@ export function generatedPage({ spec, route, method, title, facts, structure, ne
     // The essentials alone: their nested fields and formats are on the object page the next line links.
     ...Object.entries(answerFields).flatMap(([name, schema]) => fieldLines('response', name, schema, { required: answerRequired.includes(name), resolve, ...(object ? { maxDepth: 0, brief: true } : {}) })),
     ...(object ? [`[${object.title}](${object.page}) has every field.`, ''] : []),
-    `## Errors`,
+    // Errors and next calls fold, as route (a) folds them: the titles say what is inside.
+    '## Errors and what next',
     '',
+    '<AccordionGroup>',
     `<Accordion title="Likely errors (${errors.filter((line) => /^\| \d{3} /.test(line)).length})">`,
     '',
     ...errors,
     '',
-    '</Accordion>',
-    '',
     ...(allErrors ? [allErrors, ''] : []),
-    '## What next',
+    '</Accordion>',
+    '<Accordion title="What next">',
     '',
     ...next,
+    '',
+    '</Accordion>',
+    '</AccordionGroup>',
     '',
     '<RequestExample>',
     '',
