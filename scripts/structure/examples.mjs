@@ -8,6 +8,8 @@
 // else is changed. sync-contract checks every key of every example against the spec (EXAMPLE_FIELD_UNKNOWN).
 
 export const IDS = {
+  // The story's workspace: every `{workspaceId}` path and `workspaceId` field in the examples.
+  workspace: '6f1c2a7e-3b4d-4c8e-9a51-2d7e0b9c4f10',
   account: 'acct_7c1e9a40b2d35f6e8a01c4d79b2e3f58',
   quoteRequest: 'rq_01JH8Z3K5M7N9P1Q3R5S7T9V1W',
   marketQuote: 'mq_01JH8Z3K6A2B4C6D8E0F2G4H6J',
