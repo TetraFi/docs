@@ -42,7 +42,46 @@ const MARKET_BODY = ranked({
   diagnostics: { common: ['travelRule'] },
 });
 
-export const RANKS = { Order: ORDER, OrderRequestBodyMarket: MARKET_BODY };
+// The other order types' bodies (draft-reference-lists §4.2 to §4.9, checked against the rfq admission rules).
+const QUOTE_BODY = ranked({
+  identity: { required: ['kind', 'quoteId'], essential: ['clientOrderId'], rare: ['continuesOrderId', 'onBehalfOf', 'tradePreparationId', 'sourceAuthorizationId'] },
+  settlement: { common: ['settlementWindowId'], rare: ['funding', 'fundingDepositId', 'wallet'] },
+  links: { common: ['signature', 'stepUpProof'], rare: ['firstStep', 'ownerAuthorization', 'sourceTransaction'] },
+  diagnostics: { common: ['travelRule'] },
+});
+const LIMIT_BODY = ranked({
+  identity: { essential: ['clientOrderId'] },
+  what: { required: ['kind', 'base', 'quote', 'side'] },
+  howMuch: { essential: ['quantity', 'quoteAmount'] },
+  price: { required: ['limitPrice'], rare: ['limitPriceBasis'] },
+  when: { essential: ['timeInForce'], common: ['expireAt'] },
+  how: { essential: ['venues'], common: ['postOnly', 'routing', 'filters'] },
+  diagnostics: { rare: ['travelRule'] },
+});
+// Stop and take-profit share one body.
+const STOP_BODY = ranked({
+  identity: { common: ['clientOrderId'] },
+  what: { required: ['kind', 'sell', 'buy'] },
+  howMuch: { essential: ['sellAmount', 'buyAmount'] },
+  price: { required: ['trigger', 'then'] },
+  when: { common: ['expireAt'] },
+  how: { essential: ['venues'], rare: ['routing'] },
+});
+const TWAP_BODY = ranked({
+  identity: { common: ['clientOrderId'] },
+  what: { required: ['kind', 'sell', 'buy'] },
+  howMuch: { essential: ['sellAmount', 'buyAmount'] },
+  price: { essential: ['slippageBps'], common: ['protection'] },
+  when: { required: ['schedule'] },
+  how: { essential: ['venues'], rare: ['routing'] },
+});
+const OCO_BODY = ranked({ what: { required: ['kind', 'legs'] } });
+const OTO_BODY = ranked({ what: { required: ['kind', 'first', 'then'] }, howMuch: { common: ['thenSizing'] } });
+const BRACKET_BODY = ranked({ what: { required: ['kind', 'entry', 'takeProfit', 'stopLoss'] } });
+
+export const RANKS = { Order: ORDER, OrderRequestBodyMarket: MARKET_BODY, OrderRequestBodyQuote: QUOTE_BODY, OrderRequestBodyLimit: LIMIT_BODY,
+  OrderRequestBodyStop: STOP_BODY, OrderRequestBodyTakeProfit: STOP_BODY, OrderRequestBodyTrailingStop: STOP_BODY, OrderRequestBodyTwap: TWAP_BODY,
+  OrderRequestBodyOco: OCO_BODY, OrderRequestBodyOto: OTO_BODY, OrderRequestBodyBracket: BRACKET_BODY };
 
 // Objects with their own page. An answer that is one of these (or a list of them) shows its essentials and links
 // the page; the page itself lists every field by purpose. `states`: the lifecycle the page draws, from
@@ -84,7 +123,96 @@ export const OBJECTS = {
 // (`send`, one line), lists what it must send (`required`) and every other field it takes; every body field belongs to at least one shape (checked), so
 // none is lost. Source: draft-reference-lists §4.1, from the market order validator's checks.
 const QUOTE_CONTEXT = ['signature', 'onBehalfOf', 'funding', 'fundingDepositId', 'stepUpProof', 'continuesOrderId', 'ownerAuthorization', 'settlementWindowId', 'sourceAuthorizationId', 'sourceTransaction', 'tradePreparationId', 'firstStep', 'wallet'];
+// Rules a waiting order (stop, take-profit, trailing stop) follows, from the rfq admission of waiting orders
+// and the spec's field texts.
+const WAITING_RULES = [
+  'Send exactly one of `sellAmount` and `buyAmount`.',
+  'Name one venue account in `venues`: a waiting order works at one account.',
+  '`trigger.reference` is `bid`, `ask`, `mid` or `last`, among those the route offers. Absent: the route\'s first.',
+  '`then.kind` is `market` or `limit`. A limit `then` also sends `limitPrice` and `timeInForce`.',
+  'A market `then` is protected by the workspace\'s default slippage, or `then.slippageBps` (1 to 9999). `then.protection: none` never goes with `slippageBps`, and is refused on a buy.',
+  '`expireAt` is at most the route\'s `maxExpirySeconds` ahead. Absent: it waits until it triggers or you cancel it.',
+];
+
+const LIMIT_TERMS = ['quantity', 'quoteAmount', 'clientOrderId', 'travelRule'];
 export const SHAPES = {
+  OrderRequestBodyQuote: {
+    rules: [
+      'Send only what the quote\'s `next` asks for: `signature` exactly when `next` was `sign`.',
+      '`ownerAuthorization` never goes with `signature`.',
+      '`onBehalfOf`, if sent, must match the quote\'s client workspace (DIRECT_USER_MISMATCH).',
+      'After 409 SETTLEMENT_WINDOW_CHANGED, send the window it names in `settlementWindowId`.',
+      '`funding: depositFirst` is for people (members), not API keys.',
+    ],
+    shapes: [
+      { key: 'venue', title: 'Venue quote', send: '`quoteId`, and only what its `next` asks for',
+        required: ['kind', 'quoteId'], fields: ['clientOrderId', 'signature', 'settlementWindowId', 'stepUpProof', 'travelRule', 'onBehalfOf', 'funding', 'fundingDepositId', 'tradePreparationId', 'wallet'] },
+      { key: 'advanced', title: 'Advanced quote', send: '`quoteId`, and the signature, approval or transaction its `next` asks for',
+        required: ['kind', 'quoteId'], fields: ['clientOrderId', 'signature', 'settlementWindowId', 'travelRule', 'onBehalfOf', 'firstStep', 'ownerAuthorization', 'sourceAuthorizationId', 'sourceTransaction', 'continuesOrderId'] },
+    ],
+  },
+  OrderRequestBodyLimit: {
+    // The rfq routing table (a limit order and a smart sweep) and the limit fields' own texts.
+    rules: [
+      'Send exactly one of `quantity` and `quoteAmount`.',
+      'With `routing: venues` (the default), `venues` names exactly one venue account.',
+      '`routing: smart` takes no `venues` and needs `timeInForce: ioc`; `fok` and `gtc` are refused with it.',
+      '`routing: smart` refuses `expireAt`, `postOnly` and `limitPriceBasis: allIn`.',
+      '`routing: best` is refused: it places a market order.',
+      '`filters` goes only with `routing: smart`.',
+      '`timeInForce` defaults to `gtc`. `postOnly` and `expireAt` (at most 30 days ahead) go only with `gtc`, where the route offers them.',
+      '`limitPrice` sits on the venue\'s price tick, `quantity` on its lot step.',
+    ],
+    shapes: [
+      { key: 'account', title: 'One account', send: '`venues` with one account id; it can rest (`gtc`)',
+        required: ['kind', 'base', 'quote', 'side', 'limitPrice', 'venues'], fields: [...LIMIT_TERMS, 'timeInForce', 'expireAt', 'postOnly', 'limitPriceBasis'] },
+      { key: 'smart', title: 'Smart sweep', send: '`routing: smart` and `timeInForce: ioc`; it sweeps venues at your price or better',
+        required: ['kind', 'base', 'quote', 'side', 'limitPrice', 'routing', 'timeInForce'], fields: [...LIMIT_TERMS, 'filters'] },
+    ],
+  },
+  OrderRequestBodyStop: { rules: ['`trigger.price` must not already be on the wrong side of the market (TRIGGER_PRICE_INVALID).', ...WAITING_RULES] },
+  OrderRequestBodyTakeProfit: { rules: ['`trigger.price` must not already be on the wrong side of the market (TRIGGER_PRICE_INVALID).', ...WAITING_RULES] },
+  OrderRequestBodyTrailingStop: {
+    rules: [
+      'Send exactly one of `trigger.trailing.offsetBps` (1 to 9999) and `offsetPrice` (TRAILING_OFFSET_INVALID). A venue may hold only a larger distance.',
+      'Without `trigger.activationPrice` it trails from placement.',
+      ...WAITING_RULES,
+    ],
+  },
+  OrderRequestBodyTwap: {
+    // The rfq TWAP admission and its schedule check.
+    rules: [
+      'Send the base asset\'s amount: `sellAmount` on a sell, `buyAmount` on a buy, never the quote asset\'s. It is the total over the schedule.',
+      '`schedule.intervalSeconds` runs from 10 to 86400 and at most `schedule.durationSeconds`, which is at most 604800 (seven days).',
+      'A schedule makes at most 10000 slices, each at or above the venue\'s minimum order (TWAP_SCHEDULE_INVALID).',
+      'Every slice is protected: `slippageBps` (1 to 9999), or the workspace\'s default. `protection: none` is refused.',
+      'Name one venue account in `venues`, at a venue whose route offers TWAP.',
+    ],
+  },
+  OrderRequestBodyOco: {
+    rules: [
+      'Send exactly two `legs`, each a `limit`, `stop`, `takeProfit` or `trailingStop` body with its own `kind` (LIST_LEGS_INVALID).',
+      'Both legs trade one pair at one venue account, on the same side and for the same amount.',
+      'The list is named by its first leg\'s `clientOrderId`: send none on the other leg.',
+    ],
+  },
+  OrderRequestBodyOto: {
+    rules: [
+      '`first` and `then` are single orders (`market`, `limit`, `stop`, `takeProfit`, `trailingStop` or `twap`), never a list, on one pair.',
+      '`thenSizing: matchFill` works only when `then` sells what `first` buys (LIST_LEGS_INVALID naming `thenSizing`).',
+      'Absent `thenSizing`: `matchFill` when `then` sells what `first` buys, else `fixed`.',
+      'The list is named by `first`\'s `clientOrderId`: send none on `then`.',
+    ],
+  },
+  OrderRequestBodyBracket: {
+    rules: [
+      '`entry` is a `limit`, `market`, `stop`, `takeProfit` or `trailingStop` body.',
+      '`takeProfit` is a take-profit body without `kind`; `stopLoss` is a `stop` or `trailingStop` body with its `kind`.',
+      'Both exits sell what the entry bought, on the same pair.',
+      'A market entry buys now at about the venue\'s ask: the take-profit must sit above that price and the stop-loss below it.',
+      'The list is named by `entry`\'s `clientOrderId`: send none on the exits.',
+    ],
+  },
   OrderRequestBodyMarket: {
     rules: [
       'Send exactly one of `sellAmount` and `buyAmount` (direct and price-level shapes).',

@@ -29,12 +29,9 @@
           "orders"
         ],
         "summary": "Place an order",
-        "description": "A limit order trades at your `limitPrice` or better on a venue account. It rests until filled or cancelled, or fills now (`ioc`, `fok`). Use it to control your price.",
+        "description": "Buy or sell at your price or better, resting until it fills or you cancel.",
         "operationId": "post_orders",
         "parameters": [
-          {
-            "$ref": "#/components/parameters/WorkspaceId"
-          },
           {
             "name": "Idempotency-Key",
             "in": "header",
@@ -42,18 +39,6 @@
             "required": true,
             "schema": {
               "type": "string"
-            }
-          },
-          {
-            "name": "X-Step-Up-Proof",
-            "in": "header",
-            "description": "Optional, signed-in members only: an `order_placement` step-up proof for this quote, when they require one for orders. Not needed if the quote request carried it.",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
             }
           },
           {
@@ -74,20 +59,194 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/OrderRequestBodyLimit"
+                "description": "A limit order trades at your `limitPrice` or better on a venue account.\n\n<details><summary>Rules</summary>\n\n- It rests until filled or cancelled, or fills now (`ioc`, `fok`).\n- Use it to control your price.\n\n</details>",
+                "oneOf": [
+                  {
+                    "title": "One account",
+                    "type": "object",
+                    "description": "Send `venues` with one account id; it can rest (`gtc`).",
+                    "required": [
+                      "kind",
+                      "base",
+                      "quote",
+                      "side",
+                      "limitPrice",
+                      "venues"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "description": "`limit`.",
+                        "enum": [
+                          "limit"
+                        ]
+                      },
+                      "base": {
+                        "type": "string",
+                        "description": "The base asset's id from `GET /assets` (`BTC`): `quantity` is in this asset."
+                      },
+                      "quote": {
+                        "type": "string",
+                        "description": "The quote asset's id from `GET /assets` (`USDT`): `limitPrice` is in this asset per base."
+                      },
+                      "side": {
+                        "$ref": "#/components/schemas/LimitOrderSide",
+                        "description": "`buy` or `sell` the base asset."
+                      },
+                      "limitPrice": {
+                        "$ref": "#/components/schemas/DecimalAmount",
+                        "description": "The worst price accepted, quote asset per base asset, on the venue's price tick."
+                      },
+                      "venues": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "With routing venues: the one venue account id (acct_…, from the accounts list) the order works at. Not with routing smart."
+                      },
+                      "clientOrderId": {
+                        "type": "string",
+                        "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens, unique in the workspace (another value answers 400 CLIENT_ORDER_ID_INVALID).",
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                      },
+                      "quantity": {
+                        "$ref": "#/components/schemas/DecimalAmount",
+                        "description": "How much base asset to buy or sell, on the venue's lot step. Send exactly one of `quantity` and `quoteAmount`."
+                      },
+                      "quoteAmount": {
+                        "$ref": "#/components/schemas/DecimalAmount",
+                        "description": "The quote asset amount to fix the order by, instead of `quantity`: a buy spends at most it, a sell receives at least it, rounded to whole lots.\n\n<details><summary>Rules</summary>\n\n[Quote amount](https://tetrafi.mintlify.app/trade/exact-amounts#limit-orders-by-quote-amount).\n\n</details>"
+                      },
+                      "timeInForce": {
+                        "$ref": "#/components/schemas/LimitTimeInForce",
+                        "description": "`gtc` (default), `ioc` or `fok`, among the values the route's `orderTypes.limit.timeInForce` lists."
+                      },
+                      "expireAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "When a `gtc` order expires, at most 30 days ahead, where `orderTypes.limit.expiry` is true. It then ends `expired`, keeping what filled. [Good till date](https://tetrafi.mintlify.app/trade/good-till-date)."
+                      },
+                      "postOnly": {
+                        "type": "boolean",
+                        "description": "Rest only, never take liquidity. Only with `gtc`, where `orderTypes.limit.postOnly` is true."
+                      },
+                      "limitPriceBasis": {
+                        "$ref": "#/components/schemas/LimitOrderPriceBasisInput",
+                        "description": "What the limit price is compared with: `venue` (default, the venue's price before fees) or `allIn`, where `orderTypes.limit.priceBasis` lists it."
+                      },
+                      "travelRule": {
+                        "$ref": "#/components/schemas/QuoteOrderTravelRule",
+                        "description": "The beneficiary to report under the Travel Rule, where the workspace's compliance policy asks for it on each order (the same field as on a quote order)."
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "title": "Smart sweep",
+                    "type": "object",
+                    "description": "Send `routing: smart` and `timeInForce: ioc`; it sweeps venues at your price or better.",
+                    "required": [
+                      "kind",
+                      "base",
+                      "quote",
+                      "side",
+                      "limitPrice",
+                      "routing",
+                      "timeInForce"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "description": "`limit`.",
+                        "enum": [
+                          "limit"
+                        ]
+                      },
+                      "base": {
+                        "type": "string",
+                        "description": "The base asset's id from `GET /assets` (`BTC`): `quantity` is in this asset."
+                      },
+                      "quote": {
+                        "type": "string",
+                        "description": "The quote asset's id from `GET /assets` (`USDT`): `limitPrice` is in this asset per base."
+                      },
+                      "side": {
+                        "$ref": "#/components/schemas/LimitOrderSide",
+                        "description": "`buy` or `sell` the base asset."
+                      },
+                      "limitPrice": {
+                        "$ref": "#/components/schemas/DecimalAmount",
+                        "description": "The worst price accepted, quote asset per base asset, on the venue's price tick."
+                      },
+                      "timeInForce": {
+                        "$ref": "#/components/schemas/LimitTimeInForce",
+                        "description": "`gtc` (default), `ioc` or `fok`, among the values the route's `orderTypes.limit.timeInForce` lists."
+                      },
+                      "routing": {
+                        "$ref": "#/components/schemas/LimitOrderRoutingInput",
+                        "description": "`venues` (default, the one account named) or `smart`: an `ioc` sweep across the venues `filters.venues` allows, each part at your limit or better. [Sweep](https://tetrafi.mintlify.app/trade/route-across-venues#result)."
+                      },
+                      "clientOrderId": {
+                        "type": "string",
+                        "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens, unique in the workspace (another value answers 400 CLIENT_ORDER_ID_INVALID).",
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                      },
+                      "quantity": {
+                        "$ref": "#/components/schemas/DecimalAmount",
+                        "description": "How much base asset to buy or sell, on the venue's lot step. Send exactly one of `quantity` and `quoteAmount`."
+                      },
+                      "quoteAmount": {
+                        "$ref": "#/components/schemas/DecimalAmount",
+                        "description": "The quote asset amount to fix the order by, instead of `quantity`: a buy spends at most it, a sell receives at least it, rounded to whole lots.\n\n<details><summary>Rules</summary>\n\n[Quote amount](https://tetrafi.mintlify.app/trade/exact-amounts#limit-orders-by-quote-amount).\n\n</details>"
+                      },
+                      "filters": {
+                        "$ref": "#/components/schemas/OrderFilters",
+                        "description": "With routing smart only: `{\"venues\": {\"include\": [...]}}` or `{\"venues\": {\"exclude\": [...]}}`, by venue id. Absent: every connected venue of one network class. [Venue ids](https://tetrafi.mintlify.app/search/filter-and-sort#venues)."
+                      },
+                      "travelRule": {
+                        "$ref": "#/components/schemas/QuoteOrderTravelRule",
+                        "description": "The beneficiary to report under the Travel Rule, where the workspace's compliance policy asks for it on each order (the same field as on a quote order)."
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                ]
               },
-              "example": {
-                "kind": "limit",
-                "base": "USDC",
-                "quote": "USDT",
-                "side": "sell",
-                "quantity": "10",
-                "limitPrice": "1.0002",
-                "timeInForce": "gtc",
-                "venues": [
-                  "acct_0123456789abcdef0123456789abcdef"
-                ],
-                "clientOrderId": "bot-0002"
+              "examples": {
+                "One account": {
+                  "summary": "One account",
+                  "value": {
+                    "kind": "limit",
+                    "base": "BTC",
+                    "quote": "USDT",
+                    "side": "buy",
+                    "limitPrice": "47000.00",
+                    "quantity": "0.00045",
+                    "venues": [
+                      "acct_7c1e9a40b2d35f6e8a01c4d79b2e3f58"
+                    ],
+                    "timeInForce": "gtc",
+                    "clientOrderId": "bot-0003"
+                  }
+                },
+                "Smart sweep": {
+                  "summary": "Smart sweep",
+                  "value": {
+                    "kind": "limit",
+                    "base": "BTC",
+                    "quote": "USDT",
+                    "side": "buy",
+                    "limitPrice": "47950.00",
+                    "quantity": "0.00045",
+                    "routing": "smart",
+                    "timeInForce": "ioc",
+                    "clientOrderId": "bot-0004"
+                  }
+                }
               }
             }
           }
@@ -393,6 +552,29 @@
                     }
                   },
                   "x-tetrafi-object": "Order"
+                },
+                "examples": {
+                  "Placed, working": {
+                    "summary": "Placed, working",
+                    "value": {
+                      "orderId": "0193c4b2-8a01-7b10-9c21-3d4e5f6a7b81",
+                      "clientOrderId": "bot-0003",
+                      "kind": "limit",
+                      "status": "pending",
+                      "terminal": false,
+                      "filledQuantity": "0",
+                      "averagePrice": null,
+                      "fees": [],
+                      "createdAt": "2026-12-13T15:50:04.118204Z",
+                      "base": "BTC",
+                      "quote": "USDT",
+                      "side": "buy",
+                      "quantity": "0.00045",
+                      "limitPrice": "47000.00",
+                      "timeInForce": "gtc",
+                      "statusUrl": "/api/v1/orders/0193c4b2-8a01-7b10-9c21-3d4e5f6a7b81"
+                    }
+                  }
                 }
               }
             }
@@ -897,18 +1079,6 @@
     }
   },
   "components": {
-    "parameters": {
-      "WorkspaceId": {
-        "name": "X-Workspace-Id",
-        "in": "header",
-        "required": false,
-        "schema": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "description": "The workspace a path-less operation acts in. Required for a member session; an API key implies its own, and a sent id must match it."
-      }
-    },
     "schemas": {
       "ApiError": {
         "type": "object",
@@ -3838,110 +4008,6 @@
           }
         },
         "title": "Account"
-      },
-      "OrderRequestBodyLimit": {
-        "type": "object",
-        "description": "A limit order trades at your `limitPrice` or better on a venue account.\n\n<details><summary>Rules</summary>\n\n- It rests until filled or cancelled, or fills now (`ioc`, `fok`).\n- Use it to control your price.\n\n</details>",
-        "required": [
-          "kind",
-          "base",
-          "quote",
-          "side",
-          "limitPrice"
-        ],
-        "properties": {
-          "base": {
-            "type": "string",
-            "description": "The base asset's id from `GET /assets` (`BTC`): `quantity` is in this asset."
-          },
-          "kind": {
-            "type": "string",
-            "description": "`limit`.",
-            "enum": [
-              "limit"
-            ]
-          },
-          "quote": {
-            "type": "string",
-            "description": "The quote asset's id from `GET /assets` (`USDT`): `limitPrice` is in this asset per base."
-          },
-          "side": {
-            "$ref": "#/components/schemas/LimitOrderSide",
-            "description": "`buy` or `sell` the base asset."
-          },
-          "limitPrice": {
-            "$ref": "#/components/schemas/DecimalAmount",
-            "description": "The worst price accepted, quote asset per base asset, on the venue's price tick."
-          },
-          "clientOrderId": {
-            "type": "string",
-            "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens, unique in the workspace (another value answers 400 CLIENT_ORDER_ID_INVALID).",
-            "maxLength": 64,
-            "minLength": 1,
-            "pattern": "^[A-Za-z0-9_-]+$"
-          },
-          "quantity": {
-            "$ref": "#/components/schemas/DecimalAmount",
-            "description": "How much base asset to buy or sell, on the venue's lot step. Send exactly one of `quantity` and `quoteAmount`."
-          },
-          "quoteAmount": {
-            "$ref": "#/components/schemas/DecimalAmount",
-            "description": "The quote asset amount to fix the order by, instead of `quantity`: a buy spends at most it, a sell receives at least it, rounded to whole lots.\n\n<details><summary>Rules</summary>\n\n[Quote amount](https://tetrafi.mintlify.app/trade/exact-amounts#limit-orders-by-quote-amount).\n\n</details>"
-          },
-          "limitPriceBasis": {
-            "$ref": "#/components/schemas/LimitOrderPriceBasisInput",
-            "description": "What the limit price is compared with: `venue` (default, the venue's price before fees) or `allIn`, where `orderTypes.limit.priceBasis` lists it."
-          },
-          "expireAt": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When a `gtc` order expires, at most 30 days ahead, where `orderTypes.limit.expiry` is true. It then ends `expired`, keeping what filled. [Good till date](https://tetrafi.mintlify.app/trade/good-till-date)."
-          },
-          "timeInForce": {
-            "$ref": "#/components/schemas/LimitTimeInForce",
-            "description": "`gtc` (default), `ioc` or `fok`, among the values the route's `orderTypes.limit.timeInForce` lists."
-          },
-          "filters": {
-            "$ref": "#/components/schemas/OrderFilters",
-            "description": "With routing smart only: `{\"venues\": {\"include\": [...]}}` or `{\"venues\": {\"exclude\": [...]}}`, by venue id. Absent: every connected venue of one network class. [Venue ids](https://tetrafi.mintlify.app/search/filter-and-sort#venues)."
-          },
-          "routing": {
-            "$ref": "#/components/schemas/LimitOrderRoutingInput",
-            "description": "`venues` (default, the one account named) or `smart`: an `ioc` sweep across the venues `filters.venues` allows, each part at your limit or better. [Sweep](https://tetrafi.mintlify.app/trade/route-across-venues#result)."
-          },
-          "venues": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "With routing venues: the one venue account id (acct_…, from the accounts list) the order works at. Not with routing smart."
-          },
-          "postOnly": {
-            "type": "boolean",
-            "description": "Rest only, never take liquidity. Only with `gtc`, where `orderTypes.limit.postOnly` is true."
-          },
-          "travelRule": {
-            "$ref": "#/components/schemas/QuoteOrderTravelRule",
-            "description": "The beneficiary to report under the Travel Rule, where the workspace's compliance policy asks for it on each order (the same field as on a quote order)."
-          }
-        },
-        "additionalProperties": false,
-        "examples": [
-          {
-            "kind": "limit",
-            "base": "USDC",
-            "quote": "USDT",
-            "side": "sell",
-            "quantity": "10",
-            "limitPrice": "1.0002",
-            "timeInForce": "gtc",
-            "venues": [
-              "acct_0123456789abcdef0123456789abcdef"
-            ],
-            "clientOrderId": "bot-0002"
-          }
-        ],
-        "title": "Limit"
       },
       "QuoteNextActionOrder": {
         "type": "object",

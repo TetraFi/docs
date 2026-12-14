@@ -65,3 +65,58 @@ export const MARKET_ORDER = {
 
 // List orders: a first page holding that order, the last page (no next cursor).
 export const ORDER_PAGE = { items: [MARKET_ORDER], nextCursor: null };
+
+// ---- The other order types (Place order pages) -----------------------------------------------------------------
+// The same workspace, account and pair (BTC/USDT on the one Binance venue account), each order its own id and
+// clientOrderId. Prices sit either side of the story's fill at 47926.76. The answers are what a placement answers
+// while the order keeps working (202, `pending`), cut to the Order's essentials: built from the spec and the rfq
+// admission rules, not captured. Read the order with Get order for everything else.
+export const KIND_IDS = {
+  firmQuote: 'q_01JH8Z3K7B3C5D7E9F1G3H5J7K',
+  limit: '0193c4b2-8a01-7b10-9c21-3d4e5f6a7b81',
+  stop: '0193c4b2-8a02-7c20-8d31-4e5f6a7b8c92',
+  takeProfit: '0193c4b2-8a03-7d30-9e41-5f6a7b8c9da3',
+  trailingStop: '0193c4b2-8a04-7e40-8f51-6a7b8c9d0eb4',
+  twap: '0193c4b2-8a05-7f50-9a61-7b8c9d0e1fc5',
+  oco: '0193c4b2-8a06-7a60-8b71-8c9d0e1f2ad6',
+  oto: '0193c4b2-8a07-7b70-9c81-9d0e1f2a3be7',
+  bracket: '0193c4b2-8a08-7c80-8d91-0e1f2a3b4cf8',
+};
+
+const SELL_BTC = { sell: { asset: 'BTC' }, buy: { asset: 'USDT' }, sellAmount: '0.00045', venues: [IDS.account] };
+const BUY_LIMIT = { kind: 'limit', base: 'BTC', quote: 'USDT', side: 'buy', limitPrice: '47000.00', quantity: '0.00045', venues: [IDS.account], timeInForce: 'gtc' };
+const SELL_LIMIT = { kind: 'limit', base: 'BTC', quote: 'USDT', side: 'sell', limitPrice: '50300.00', quantity: '0.00045', venues: [IDS.account], timeInForce: 'gtc' };
+const STOP_LOSS = { ...SELL_BTC, trigger: { price: '45500.00' }, then: { kind: 'market', slippageBps: 50 } };
+const TAKE_PROFIT = { ...SELL_BTC, trigger: { price: '50300.00' }, then: { kind: 'limit', limitPrice: '50250.00', timeInForce: 'gtc' } };
+
+// One request per order type (a limit order has two: its shapes). Keys are the example picker's names.
+export const KIND_REQUESTS = {
+  quote: { 'Take a firm quote': { kind: 'quote', quoteId: KIND_IDS.firmQuote, clientOrderId: 'bot-0002' } },
+  limit: {
+    'One account': { ...BUY_LIMIT, clientOrderId: 'bot-0003' },
+    'Smart sweep': { kind: 'limit', base: 'BTC', quote: 'USDT', side: 'buy', limitPrice: '47950.00', quantity: '0.00045', routing: 'smart', timeInForce: 'ioc', clientOrderId: 'bot-0004' },
+  },
+  stop: { 'Sell if the price falls': { kind: 'stop', ...STOP_LOSS, clientOrderId: 'bot-0005' } },
+  takeProfit: { 'Sell at your target': { kind: 'takeProfit', ...TAKE_PROFIT, clientOrderId: 'bot-0006' } },
+  trailingStop: { 'Trail 2% below the best price': { kind: 'trailingStop', ...SELL_BTC, trigger: { trailing: { offsetBps: 200 } }, then: { kind: 'market' }, clientOrderId: 'bot-0007' } },
+  twap: { 'Buy over an hour': { kind: 'twap', sell: { asset: 'USDT' }, buy: { asset: 'BTC' }, buyAmount: '0.009', venues: [IDS.account],
+    schedule: { durationSeconds: 3600, intervalSeconds: 300 }, slippageBps: 30, clientOrderId: 'bot-0008' } },
+  oco: { 'Take profit or stop the loss': { kind: 'oco', legs: [{ ...SELL_LIMIT, clientOrderId: 'bot-0009' }, { kind: 'stop', ...STOP_LOSS }] } },
+  oto: { 'Buy, then sell what filled': { kind: 'oto', first: { ...BUY_LIMIT, clientOrderId: 'bot-0010' },
+    then: { ...SELL_LIMIT, limitPrice: '49500.00' }, thenSizing: 'matchFill' } },
+  bracket: { 'Buy with both exits': { kind: 'bracket', entry: { ...BUY_LIMIT, clientOrderId: 'bot-0011' }, takeProfit: TAKE_PROFIT, stopLoss: { kind: 'stop', ...STOP_LOSS } } },
+};
+
+// What placing it answers while it works (202): the Order's essentials.
+const pending = (kind, clientOrderId, extra = {}) => ({ orderId: KIND_IDS[kind], clientOrderId, kind, status: 'pending', terminal: false,
+  filledQuantity: '0', averagePrice: null, fees: [], createdAt: '2026-12-13T15:50:04.118204Z', ...extra, statusUrl: `/api/v1/orders/${KIND_IDS[kind]}` });
+export const KIND_ANSWERS = {
+  limit: pending('limit', 'bot-0003', { base: 'BTC', quote: 'USDT', side: 'buy', quantity: '0.00045', limitPrice: '47000.00', timeInForce: 'gtc' }),
+  stop: pending('stop', 'bot-0005'),
+  takeProfit: pending('takeProfit', 'bot-0006', { limitPrice: '50250.00' }),
+  trailingStop: pending('trailingStop', 'bot-0007'),
+  twap: pending('twap', 'bot-0008'),
+  oco: pending('oco', 'bot-0009'),
+  oto: pending('oto', 'bot-0010'),
+  bracket: pending('bracket', 'bot-0011'),
+};

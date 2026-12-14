@@ -17,7 +17,7 @@
 //
 // A key two sections declare is refused (STRUCTURE_DUPLICATE): one home per operation, component and object.
 import { ENDPOINTS as ORDER_ENDPOINTS } from './endpoints.mjs';
-import { MARKET_ORDER, MARKET_REQUESTS, ORDER_PAGE } from './examples.mjs';
+import { KIND_ANSWERS, KIND_REQUESTS, MARKET_ORDER, MARKET_REQUESTS, ORDER_PAGE } from './examples.mjs';
 import { MEMBER_ONLY_HEADERS, OBJECTS as ORDER_OBJECTS, PARAMETER_ORDER as ORDER_PARAMETERS, RANKS as ORDER_RANKS, SHAPES as ORDER_SHAPES } from './fields.mjs';
 import marketData from './sections/market-data.mjs';
 import quotes from './sections/quotes.mjs';
@@ -32,6 +32,10 @@ const orders = {
     'POST /api/v1/orders kind=market': { requests: MARKET_REQUESTS, answer: MARKET_ORDER, answerName: 'Filled market order' },
     'GET /api/v1/orders/{orderId}': { answer: MARKET_ORDER, answerName: 'Filled market order' },
     'GET /api/v1/orders': { answer: ORDER_PAGE, answerName: 'One page, the last' },
+    // Every other order type: its request, and (but a firm quote, whose answer depends on its venue) what placing it
+    // answers while it works.
+    ...Object.fromEntries(Object.entries(KIND_REQUESTS).map(([kind, requests]) => [`POST /api/v1/orders kind=${kind}`,
+      { requests, ...(KIND_ANSWERS[kind] ? { answer: KIND_ANSWERS[kind], answerName: 'Placed, working', answerStatus: 202 } : {}) }])),
   },
   // Route (b): Place a market order's body works in three shapes, so its page is generated whole.
   generatedPages: { 'POST /api/v1/orders kind=market': 'three body shapes' },
@@ -39,6 +43,9 @@ const orders = {
     MARKET_REQUESTS: { value: Object.values(MARKET_REQUESTS), schema: { type: 'array', items: { $ref: '#/components/schemas/OrderRequestBodyMarket' } } },
     MARKET_ORDER: { value: MARKET_ORDER, schema: { $ref: '#/components/schemas/Order' } },
     ORDER_PAGE: { value: ORDER_PAGE, schema: { $ref: '#/components/schemas/OrderListResponse' } },
+    ...Object.fromEntries(Object.entries(KIND_REQUESTS).map(([kind, requests]) => [`KIND_REQUESTS.${kind}`,
+      { value: Object.values(requests), schema: { type: 'array', items: { $ref: `#/components/schemas/OrderRequestBody${kind[0].toUpperCase()}${kind.slice(1)}` } } }])),
+    KIND_ANSWERS: { value: Object.values(KIND_ANSWERS), schema: { type: 'array', items: { $ref: '#/components/schemas/Order' } } },
   },
 };
 

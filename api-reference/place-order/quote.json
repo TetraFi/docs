@@ -29,12 +29,9 @@
           "orders"
         ],
         "summary": "Place an order",
-        "description": "A quote order takes the firm quote you were given, by `quoteId`, on its exact terms. Send only the approval or evidence it asks for.",
+        "description": "Take a firm quote you hold, on exactly its terms.",
         "operationId": "post_orders",
         "parameters": [
-          {
-            "$ref": "#/components/parameters/WorkspaceId"
-          },
           {
             "name": "Idempotency-Key",
             "in": "header",
@@ -42,18 +39,6 @@
             "required": true,
             "schema": {
               "type": "string"
-            }
-          },
-          {
-            "name": "X-Step-Up-Proof",
-            "in": "header",
-            "description": "Optional, signed-in members only: an `order_placement` step-up proof for this quote, when they require one for orders. Not needed if the quote request carried it.",
-            "required": false,
-            "schema": {
-              "type": [
-                "string",
-                "null"
-              ]
             }
           },
           {
@@ -74,11 +59,152 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/OrderRequestBodyQuote"
+                "description": "A quote order takes the firm quote you were given, by `quoteId`, on its exact terms. Send only the approval or evidence it asks for.",
+                "oneOf": [
+                  {
+                    "title": "Venue quote",
+                    "type": "object",
+                    "description": "Send `quoteId`, and only what its `next` asks for.",
+                    "required": [
+                      "kind",
+                      "quoteId"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "description": "`quote`.",
+                        "enum": [
+                          "quote"
+                        ]
+                      },
+                      "quoteId": {
+                        "type": "string",
+                        "description": "The held quote's id (`q_` and a ULID), as `POST /quotes` returned it."
+                      },
+                      "clientOrderId": {
+                        "type": "string",
+                        "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens. Unique in this workspace while the order is non-terminal; independent of Idempotency-Key.",
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                      },
+                      "settlementWindowId": {
+                        "type": "string",
+                        "description": "The settlement window you consent to on a delayed-settlement quote; absent, the quote's own. After 409 SETTLEMENT_WINDOW_CHANGED, send its `details.currentWindow.windowId`."
+                      },
+                      "signature": {
+                        "type": "string",
+                        "description": "The taker's signature over the quote's `next.sign.typedData`; required exactly when `next` was `sign`."
+                      },
+                      "stepUpProof": {
+                        "type": "string",
+                        "description": "A `trade_authorization` step-up proof for a venue card, bound to the key the refusal's `stepUp` names; the quote stays held for this retry.\n\n<details><summary>Rules</summary>\n\nIgnored for a protocol quote.\n\n</details>",
+                        "writeOnly": true
+                      },
+                      "travelRule": {
+                        "$ref": "#/components/schemas/QuoteOrderTravelRule",
+                        "description": "Travel Rule data for this transfer: a protocol quote records it, a venue card's compliance gate reads its beneficiary.\n\n<details><summary>Rules</summary>\n\nA workspace policy may require it (COMPLIANCE_DATA_REQUIRED).\n\n</details>"
+                      },
+                      "onBehalfOf": {
+                        "type": "string",
+                        "description": "Optional: the client workspace a broker's quote was requested for. The quote already binds it; if sent, it must match, or DIRECT_USER_MISMATCH."
+                      },
+                      "tradePreparationId": {
+                        "type": "string",
+                        "description": "Your venue trade already prepared on this quote's connection (one a review approved) to continue; its bounds must cover the quote. Venue cards only."
+                      },
+                      "funding": {
+                        "$ref": "#/components/schemas/VenueTradeFunding",
+                        "description": "`depositFirst` on a fiat venue card whose balance is short: records consent to trade once your bank deposit is credited, instead of FUNDING_SHORTFALL. People only."
+                      },
+                      "fundingDepositId": {
+                        "type": "string",
+                        "description": "The completed Treasury payout (payoutId) that topped up this card's venue account in the debit asset; one deposit funds one order. Venue cards only."
+                      },
+                      "wallet": {
+                        "type": "string",
+                        "description": "Another wallet, linked to the card's venue account, to pay a venue card whose price is not bound to its wallet (named as `walletSelection[network].walletId`).\n\n<details><summary>Rules</summary>\n\nAbsent: the card's own wallet.\n\n</details>"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  {
+                    "title": "Advanced quote",
+                    "type": "object",
+                    "description": "Send `quoteId`, and the signature, approval or transaction its `next` asks for.",
+                    "required": [
+                      "kind",
+                      "quoteId"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "description": "`quote`.",
+                        "enum": [
+                          "quote"
+                        ]
+                      },
+                      "quoteId": {
+                        "type": "string",
+                        "description": "The held quote's id (`q_` and a ULID), as `POST /quotes` returned it."
+                      },
+                      "clientOrderId": {
+                        "type": "string",
+                        "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens. Unique in this workspace while the order is non-terminal; independent of Idempotency-Key.",
+                        "maxLength": 64,
+                        "minLength": 1,
+                        "pattern": "^[A-Za-z0-9_-]+$"
+                      },
+                      "settlementWindowId": {
+                        "type": "string",
+                        "description": "The settlement window you consent to on a delayed-settlement quote; absent, the quote's own. After 409 SETTLEMENT_WINDOW_CHANGED, send its `details.currentWindow.windowId`."
+                      },
+                      "signature": {
+                        "type": "string",
+                        "description": "The taker's signature over the quote's `next.sign.typedData`; required exactly when `next` was `sign`."
+                      },
+                      "travelRule": {
+                        "$ref": "#/components/schemas/QuoteOrderTravelRule",
+                        "description": "Travel Rule data for this transfer: a protocol quote records it, a venue card's compliance gate reads its beneficiary.\n\n<details><summary>Rules</summary>\n\nA workspace policy may require it (COMPLIANCE_DATA_REQUIRED).\n\n</details>"
+                      },
+                      "onBehalfOf": {
+                        "type": "string",
+                        "description": "Optional: the client workspace a broker's quote was requested for. The quote already binds it; if sent, it must match, or DIRECT_USER_MISMATCH."
+                      },
+                      "sourceAuthorizationId": {
+                        "type": "string",
+                        "description": "An authorization this server issued at preflight for this quote's source leg (a source permit on networks that need one, or a programmable execution's key).\n\n<details><summary>Rules</summary>\n\nProtocol quotes only.\n\n</details>"
+                      },
+                      "continuesOrderId": {
+                        "type": "string",
+                        "description": "The earlier multi-leg order this one finishes; that order must be asking you to finish, and this one must spend exactly what it left.\n\n<details><summary>Rules</summary>\n\nProtocol quotes only.\n\n</details>"
+                      },
+                      "firstStep": {
+                        "$ref": "#/components/schemas/ClientFirstStep",
+                        "description": "The quote's `signing.firstStep`, signed by your source wallet; only when `signing.mode` is `you`. Without it the order opens at `next: sign`. [Signing steps](https://tetrafi.mintlify.app/trade/signing-steps)."
+                      },
+                      "ownerAuthorization": {
+                        "$ref": "#/components/schemas/QuoteOrderOwnerAuthorization",
+                        "description": "The pay wallet owner's approval when the quote pays from an embedded wallet: a hosted approval's `authorizationId`, or an RPC factor.\n\n<details><summary>Rules</summary>\n\n- Not with `signature`.\n- Protocol quotes only.\n\n</details>"
+                      },
+                      "sourceTransaction": {
+                        "type": "string",
+                        "description": "A source transaction your wallet already broadcast (hash or signature); the order verifies it on chain and never rebroadcasts. Protocol quotes only."
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                ]
               },
-              "example": {
-                "kind": "quote",
-                "quoteId": "q_01JAY5EXW3MBMS1QSQJS0ZWPNQ"
+              "examples": {
+                "Take a firm quote": {
+                  "summary": "Take a firm quote",
+                  "value": {
+                    "kind": "quote",
+                    "quoteId": "q_01JH8Z3K7B3C5D7E9F1G3H5J7K",
+                    "clientOrderId": "bot-0002"
+                  }
+                }
               }
             }
           }
@@ -888,18 +1014,6 @@
     }
   },
   "components": {
-    "parameters": {
-      "WorkspaceId": {
-        "name": "X-Workspace-Id",
-        "in": "header",
-        "required": false,
-        "schema": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "description": "The workspace a path-less operation acts in. Required for a member session; an API key implies its own, and a sent id must match it."
-      }
-    },
     "schemas": {
       "ApiError": {
         "type": "object",
@@ -3881,93 +3995,6 @@
           }
         },
         "title": "Account"
-      },
-      "OrderRequestBodyQuote": {
-        "type": "object",
-        "description": "A quote order takes the firm quote you were given, by `quoteId`, on its exact terms. Send only the approval or evidence it asks for.",
-        "required": [
-          "kind",
-          "quoteId"
-        ],
-        "properties": {
-          "quoteId": {
-            "type": "string",
-            "description": "The held quote's id (`q_` and a ULID), as `POST /quotes` returned it."
-          },
-          "kind": {
-            "type": "string",
-            "description": "`quote`.",
-            "enum": [
-              "quote"
-            ]
-          },
-          "clientOrderId": {
-            "type": "string",
-            "description": "Caller reference, 1–64 ASCII letters, digits, underscores or hyphens. Unique in this workspace while the order is non-terminal; independent of Idempotency-Key.",
-            "maxLength": 64,
-            "minLength": 1,
-            "pattern": "^[A-Za-z0-9_-]+$"
-          },
-          "continuesOrderId": {
-            "type": "string",
-            "description": "The earlier multi-leg order this one finishes; that order must be asking you to finish, and this one must spend exactly what it left.\n\n<details><summary>Rules</summary>\n\nProtocol quotes only.\n\n</details>"
-          },
-          "fundingDepositId": {
-            "type": "string",
-            "description": "The completed Treasury payout (payoutId) that topped up this card's venue account in the debit asset; one deposit funds one order. Venue cards only."
-          },
-          "settlementWindowId": {
-            "type": "string",
-            "description": "The settlement window you consent to on a delayed-settlement quote; absent, the quote's own. After 409 SETTLEMENT_WINDOW_CHANGED, send its `details.currentWindow.windowId`."
-          },
-          "sourceAuthorizationId": {
-            "type": "string",
-            "description": "An authorization this server issued at preflight for this quote's source leg (a source permit on networks that need one, or a programmable execution's key).\n\n<details><summary>Rules</summary>\n\nProtocol quotes only.\n\n</details>"
-          },
-          "tradePreparationId": {
-            "type": "string",
-            "description": "Your venue trade already prepared on this quote's connection (one a review approved) to continue; its bounds must cover the quote. Venue cards only."
-          },
-          "wallet": {
-            "type": "string",
-            "description": "Another wallet, linked to the card's venue account, to pay a venue card whose price is not bound to its wallet (named as `walletSelection[network].walletId`).\n\n<details><summary>Rules</summary>\n\nAbsent: the card's own wallet.\n\n</details>"
-          },
-          "firstStep": {
-            "$ref": "#/components/schemas/ClientFirstStep",
-            "description": "The quote's `signing.firstStep`, signed by your source wallet; only when `signing.mode` is `you`. Without it the order opens at `next: sign`. [Signing steps](https://tetrafi.mintlify.app/trade/signing-steps)."
-          },
-          "funding": {
-            "$ref": "#/components/schemas/VenueTradeFunding",
-            "description": "`depositFirst` on a fiat venue card whose balance is short: records consent to trade once your bank deposit is credited, instead of FUNDING_SHORTFALL. People only."
-          },
-          "onBehalfOf": {
-            "type": "string",
-            "description": "Optional: the client workspace a broker's quote was requested for. The quote already binds it; if sent, it must match, or DIRECT_USER_MISMATCH."
-          },
-          "ownerAuthorization": {
-            "$ref": "#/components/schemas/QuoteOrderOwnerAuthorization",
-            "description": "The pay wallet owner's approval when the quote pays from an embedded wallet: a hosted approval's `authorizationId`, or an RPC factor.\n\n<details><summary>Rules</summary>\n\n- Not with `signature`.\n- Protocol quotes only.\n\n</details>"
-          },
-          "signature": {
-            "type": "string",
-            "description": "The taker's signature over the quote's `next.sign.typedData`; required exactly when `next` was `sign`."
-          },
-          "sourceTransaction": {
-            "type": "string",
-            "description": "A source transaction your wallet already broadcast (hash or signature); the order verifies it on chain and never rebroadcasts. Protocol quotes only."
-          },
-          "stepUpProof": {
-            "type": "string",
-            "description": "A `trade_authorization` step-up proof for a venue card, bound to the key the refusal's `stepUp` names; the quote stays held for this retry.\n\n<details><summary>Rules</summary>\n\nIgnored for a protocol quote.\n\n</details>",
-            "writeOnly": true
-          },
-          "travelRule": {
-            "$ref": "#/components/schemas/QuoteOrderTravelRule",
-            "description": "Travel Rule data for this transfer: a protocol quote records it, a venue card's compliance gate reads its beneficiary.\n\n<details><summary>Rules</summary>\n\nA workspace policy may require it (COMPLIANCE_DATA_REQUIRED).\n\n</details>"
-          }
-        },
-        "additionalProperties": false,
-        "title": "Quote"
       },
       "QuoteNextActionOrder": {
         "type": "object",
