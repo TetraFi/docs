@@ -8,7 +8,7 @@
 //                   request examples and the fixture answer
 //   blockAbove      route (a): what Mintlify draws above the fields of a page it renders from that spec
 //   generatedPage   route (b): the whole page as MDX (fields as ParamField / ResponseField), from the same spec
-//   objectPage      an object's page: what it is, its states, its essentials, every field by purpose
+//   objectPage      an object's page: what it is, its states (when it declares them), its essentials, every field by purpose
 //   checkStructure  every name the data uses exists in the spec (FIELD_TIER_UNKNOWN, SHAPE_FIELD_UNKNOWN, …)
 import { GROUPS, GROUP_TITLES, flattenObject, orderProperties, rankOf } from './spec-view.mjs';
 
@@ -396,21 +396,24 @@ export function objectPage({ spec, name, object, ranks, returnedBy, webhooks }) 
     '',
     `**Returned by** ${returnedBy.join(' · ')}${webhooks.length ? ` · **Sent by** ${webhooks.join(', ')}` : ''}`,
     '',
-    '## How it moves',
-    '',
-    `Act on \`terminal\`, never on a status: statuses can be skipped, and new ones can appear ([Order lifecycle](/trade/order-status)). Final: ${object.states.final.map((s) => `\`${s}\``).join(', ')}.`,
-    '',
-    ...stateDiagram(object.states),
-    '',
-    `<Accordion title="Every status (${values.length}) and every move">`,
-    '',
-    ...[resolve({ $ref: `#/components/schemas/${object.statusSchema}` })?.description ?? ''].filter(Boolean),
-    '',
-    values.map((v) => `\`${v}\``).join(' · '),
-    '',
-    ...(otherMoves(object.states).length ? ['Moves the diagram leaves out:', '', ...otherMoves(object.states), ''] : []),
-    '</Accordion>',
-    '',
+    // An object without `states` (no lifecycle the spec lists moves for) has no "How it moves" section.
+    ...(object.states ? [
+      '## How it moves',
+      '',
+      `Act on \`terminal\`, never on a status: statuses can be skipped, and new ones can appear ([Order lifecycle](/trade/order-status)). Final: ${object.states.final.map((s) => `\`${s}\``).join(', ')}.`,
+      '',
+      ...stateDiagram(object.states),
+      '',
+      `<Accordion title="Every status (${values.length}) and every move">`,
+      '',
+      ...[resolve({ $ref: `#/components/schemas/${object.statusSchema}` })?.description ?? ''].filter(Boolean),
+      '',
+      values.map((v) => `\`${v}\``).join(' · '),
+      '',
+      ...(otherMoves(object.states).length ? ['Moves the diagram leaves out:', '', ...otherMoves(object.states), ''] : []),
+      '</Accordion>',
+      '',
+    ] : []),
     `## Essentials (${object.essential.length})`,
     '',
     ...object.essential.flatMap(field),
@@ -445,6 +448,7 @@ export function checkStructure(doc, { ranks, objects, shapes, endpoints, example
     const known = fieldsOf(name);
     for (const field of object.essential) if (!known[field]) problems.push(`FIELD_TIER_UNKNOWN ${name}.${field} (essential)`);
     if (object.essential.length > 12) problems.push(`FIELD_ESSENTIALS_TOO_MANY ${name} ${object.essential.length} (at most 12)`);
+    if (!object.states) continue;
     const values = resolve({ $ref: `#/components/schemas/${object.statusSchema}` })?.enum ?? [];
     const drawn = new Set([object.states.start, ...object.states.final, ...object.states.moves.flatMap(([from, tos]) => [from, ...tos])]);
     const real = new Set(pairsOf(object.states.moves).map(([from, to]) => `${from}>${to}`));

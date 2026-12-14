@@ -70,6 +70,13 @@ test('the diagram draws the usual moves and the page lists the rest', () => {
   assert.match(page, /## Essentials \(2\)/);
   assert.match(page, /## Every field \(3\)/);
   assert.match(page, /\*\*Sent by\*\* \[`order.updated`\]/);
+  // An object with no declared states has no lifecycle section, and its structure check skips the moves.
+  const { states: _, statusSchema: __, ...flat } = object;
+  const plain = objectPage({ spec: doc(), name: 'Order', object: flat, ranks: null, returnedBy: ['[Get](/g)'], webhooks: [] });
+  assert.doesNotMatch(plain, /## How it moves|```mermaid/);
+  assert.match(plain, /## Essentials \(2\)/);
+  assert.deepEqual(checkStructure(doc(), { ranks: {}, objects: { Order: flat }, shapes: {}, endpoints: {}, examples: {}, operations: new Set(),
+    events: new Set(), codesOf: () => ({ codes: new Set(), statuses: new Set() }), catalogue: new Map() }), []);
 });
 
 test('structure that names what the spec lacks is refused', () => {
@@ -84,4 +91,9 @@ test('structure that names what the spec lacks is refused', () => {
   assert.match(bad({ shapes: { Body: { ...shapes, shapes: [shapes.shapes[0]] } } }).join(), /SHAPE_FIELD_UNPLACED Body\.sell/);
   assert.match(bad({ endpoints: { 'GET /x': { purpose: 'x', useItTo: [], next: [], webhooks: [], likely: [] } } }).join(), /ENDPOINT_FACTS_UNKNOWN GET \/x/);
   assert.match(bad({ examples: { e: { value: { id: 'o', extra: 1 }, schema: { $ref: '#/components/schemas/Order' } } } }).join(), /EXAMPLE_FIELD_UNKNOWN e\.extra/);
+  // A field of a choice merged through allOf, and a map's keys, are fields of the example's schema.
+  const merged = { allOf: [{ oneOf: [{ type: 'object', properties: { method: { type: 'string' } } }, { type: 'object', properties: { rail: { type: 'string' } } }] },
+    { type: 'object', properties: { timing: { type: 'string' }, byKind: { type: 'object', additionalProperties: { type: 'string' } } } }] };
+  assert.deepEqual(bad({ examples: { e: { value: { method: 'x', timing: 'now', byKind: { orderBook: 'mq_1' } }, schema: merged } } }), []);
+  assert.match(bad({ examples: { e: { value: { other: 1 }, schema: merged } } }).join(), /EXAMPLE_FIELD_UNKNOWN e\.other/);
 });
