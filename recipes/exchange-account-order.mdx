@@ -2,7 +2,7 @@
 title: "Trade on a connected exchange account"
 sidebarTitle: "Exchange account trade"
 keywords: ["exchange account", "CEX", "venue account", "market order", "balances"]
-description: "Trade on one of your exchange accounts, in the app or with an API key: check it holds enough, quote its venue, order and follow the order to the end."
+description: "Swap USDC for USDT on one of your connected exchange accounts, with an API key or in the app."
 ---
 
 import ExchangeVenue from '/snippets/samples/recipe-exchange-venue.mdx';
@@ -12,13 +12,32 @@ import ExchangeOrder from '/snippets/samples/recipe-exchange-order.mdx';
 import ExchangeRecover from '/snippets/samples/recipe-exchange-recover.mdx';
 import ExchangeStatus from '/snippets/samples/recipe-exchange-status.mdx';
 
-Swap 5 USDC for USDT on your connected exchange account. TetraFi trades its balance, so no wallet signs.
+At the end, you have swapped 5 USDC for USDT on your connected exchange account. TetraFi trades the account's balance, so no wallet signs.
 
 <View title="With the API" icon="code">
 
-**Result:** a settled Basic trade, with what was spent and received under `operation`. Endpoints: [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes), [`POST /api/v1/orders`](/api-reference/orders/place-order), [`GET /api/v1/orders/by-quote/{quoteId}`](/api-reference/orders/get-order-by-quote), then the order's `statusUrl`.
+```mermaid
+flowchart LR
+  A[Find your venue] --> B[Quote that venue]
+  B --> C[Check funds]
+  C --> D[Place the order]
+  D --> E[Read the status]
+  D -. answer lost .-> R[Recover by quote] --> E
+```
 
-**Needs:** `bash`, `curl`, `jq` and `openssl`; a [connected exchange account](/before-you-trade#connect-a-venue-account) holding what you sell; and an API key with Read quotes, Submit orders, Read orders, [venue trading](/authentication#trade-on-your-venue-accounts) and its request-signing secret ([Sign requests](/sign-requests)).
+**Result:** a settled Basic trade, with what was spent and received under `operation`.
+
+<Accordion title="The endpoints this recipe calls">
+
+[`POST /api/v1/quotes`](/api-reference/quotes/request-quotes), [`POST /api/v1/orders`](/api-reference/orders/place-order), [`GET /api/v1/orders/by-quote/{quoteId}`](/api-reference/orders/get-order-by-quote), then the order's `statusUrl`.
+
+</Accordion>
+
+**Needs:**
+
+- `bash`, `curl`, `jq` and `openssl`.
+- A [connected exchange account](/before-you-trade#connect-a-venue-account) holding what you sell.
+- An API key with Read quotes, Submit orders, Read orders, [venue trading](/authentication#trade-on-your-venue-accounts) and its request-signing secret ([Sign requests](/sign-requests)).
 
 Export your environment as in the [Quickstart](/quickstart), plus:
 
@@ -33,7 +52,7 @@ This recipe places a real order on your exchange account and spends its balance.
 
 <Steps>
   <Step title="Find your account's venue">
-    Search with `filters.locations: ["offChain"]`: only your connected accounts answer. Take the best Basic quote's venue id, such as `binance-orderbook`.
+    Search with `filters.locations: ["offChain"]`. Only your connected accounts answer. Take the best Basic quote's venue id, such as `binance-orderbook`.
 
     <ExchangeVenue />
 
@@ -66,11 +85,17 @@ This recipe places a real order on your exchange account and spends its balance.
     {"readiness":{"kind":"funded"}}
     ```
 
-    `shortfall` means the account is short by `readiness.amount` and `next` is `fund`: [fund it](/before-you-trade#fund-it), then get a new price. The quote's `executable` (`now`, `needsAction` or `no`, with `reasons` such as `noFunds` or `keyMissingPermission`) is advisory: the order checks again, so `now` can still be refused, and an unknown value reads as `needsAction` ([what the quote says](/overview#what-the-quote-says)). All it holds: [its balances](/trade/balances#one-exchange-account).
+    If `readiness.kind` is `shortfall`, the account is short by `readiness.amount`, and `next` is `fund`. [Fund it](/before-you-trade#fund-it), then get a new price. To see all it holds, read [its balances](/trade/balances#one-exchange-account).
+
+    <Accordion title="What the quote's executable field tells you">
+      The quote's `executable` reads `now`, `needsAction` or `no`, with `reasons` such as `noFunds` or `keyMissingPermission`. It is advisory: the order checks again, so `now` can still be refused. Read an unknown value as `needsAction` ([what the quote says](/overview#what-the-quote-says)).
+    </Accordion>
   </Step>
 
   <Step title="Place the order">
-    `POST /api/v1/orders` with the quote's id and an `Idempotency-Key` ([Retries and recovery](/trade/orders#retries-and-recovery)). A Basic quote takes no signature. **Check:** `status` is `filled`.
+    `POST /api/v1/orders` with the quote's id and an `Idempotency-Key` ([Retries and recovery](/trade/orders#retries-and-recovery)). A Basic quote takes no signature.
+
+    **Check:** `status` is `filled`.
 
     <ExchangeOrder />
 
@@ -79,7 +104,7 @@ This recipe places a real order on your exchange account and spends its balance.
     ```
 
     <Accordion title="The market order's protection">
-      An order-book quote is a market quote: send at most one protection, here `slippageBps`, or the quote's own `minReceive` ([Your bound](/trade/market-orders#your-bound)). Without one, the order fills within your workspace maximum, or at the book's price ([Slippage and protection](/trade/slippage)). A desk's firm quote takes none.
+      An order-book quote is a market quote: send at most one protection, here `slippageBps`, or the quote's own `minReceive` ([Your bound](/trade/market-orders#your-bound)). Without one, the order fills within your workspace maximum, or at the book's price ([Slippage and protection](/trade/slippage)). A firm quote from an OTC venue takes none.
     </Accordion>
   </Step>
 
@@ -95,7 +120,9 @@ This recipe places a real order on your exchange account and spends its balance.
   </Step>
 
   <Step title="Read the status">
-    Read `statusUrl` until `terminal` is `true` ([Order lifecycle](/trade/order-status)). **Check:** `status` is `filled` and `settlementStatus` is `settled`.
+    Read `statusUrl` until `terminal` is `true` ([Order lifecycle](/trade/order-status)).
+
+    **Check:** `status` is `filled` and `settlementStatus` is `settled`.
 
     <ExchangeStatus />
 
@@ -104,17 +131,23 @@ This recipe places a real order on your exchange account and spends its balance.
     {"executionStatus":"filled","legsSettlementStatus":null,"bounds":{"sell":{"asset":"USDC","amount":"5"},"buy":{"asset":"USDT","amount":"4.99172"}},"dispatch":{"inputSpent":{"amount":"5","asset":"USDC"},"outputReceived":{"amount":"5.00675","asset":"USDT"},"venueOrderId":"229377"}}
     ```
 
-    Under `operation`, `dispatch.inputSpent` and `dispatch.outputReceived` are what the trade took and added, `dispatch.venueOrderId` the venue's own id; `bounds.sell.amount` and `bounds.buy.amount` are your limits, not fill amounts ([What the order did](/trade/order-status#what-the-order-did)).
+    Under `operation`, read what the order did ([What the order did](/trade/order-status#what-the-order-did)):
+
+    - `dispatch.inputSpent` and `dispatch.outputReceived` are what the trade took and added.
+    - `dispatch.venueOrderId` is the venue's own id.
+    - `bounds.sell.amount` and `bounds.buy.amount` are your limits, not fill amounts.
   </Step>
 </Steps>
 
-## If something goes wrong
+<Accordion title="What to do when the API refuses a step">
 
 | Code | When | What to do |
 | --- | --- | --- |
 | `429 RATE_LIMITED` | Too many searches | Wait `details.retryAfter`, then search again ([Rate limits](/reference/rate-limits)). |
 | Any other refusal, `409 FUNDING_SHORTFALL` included | Nothing was traded | Look up the code in [Order error codes](/reference/errors/orders). |
 | `indicative` with `venueTradeScopeRequired` | The key lacks venue trading | Follow the row's `fix` (`enableKeyVenueTrading`): [venue trading](/authentication#trade-on-your-venue-accounts). |
+
+</Accordion>
 
 <Card title="Run the full script" icon="terminal" href="https://github.com/TetraFi/docs/blob/main/samples/http/recipe-exchange-order.sh">
   Runs every step above end to end; it places the order only with `TETRAFI_PLACE_ORDER=1`.
@@ -148,15 +181,19 @@ The account must be connected and **Active**, and your company details on file (
   </Step>
 </Steps>
 
-## If something goes wrong
+## If it fails
 
 | The app says | What to do |
 | --- | --- |
 | **No venue serves** the pair **for this workspace** | Check the account reads **Active** under **Counterparties**, or pick a pair the venue trades. |
 
-An expired quote and the other messages: [Order a firm quote](/trade/request-for-quote); an **Unknown** trade: [Retry and recover](/trade/orders).
+For an expired quote and the other messages, see [Order a firm quote](/trade/request-for-quote). For an **Unknown** trade, see [Retry and recover](/trade/orders).
 
 </View>
+
+## Swap it back
+
+An order cannot be undone. To reverse the swap, run the same steps the other way: sell USDT for USDC.
 
 ## Next
 
