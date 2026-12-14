@@ -1,18 +1,20 @@
 ---
 title: "Place a limit order"
 sidebarTitle: "Limit"
-description: "Buy or sell at your price or better on an exchange account: rest on the book (GTC), fill now (IOC or FOK), post only, or sweep several venues."
-keywords: ["limit order", "kind limit", "limitPrice", "good till cancelled", "gtc", "ioc", "fok", "post-only", "postOnly", "quoteAmount", "price tick", "lot size", "priceBand", "fills", "filledQuantity", "filledQuoteAmount", "sweep", "base", "quote", "side", "PRICE_NOT_ON_TICK", "QUANTITY_NOT_ON_LOT", "BELOW_MIN_NOTIONAL"]
+description: "Buy or sell at your price or better on an exchange account: rest on the book (GTC) or until a set time (GTD), fill now (IOC or FOK), post only, or at a desk that rests no orders."
+keywords: ["limit order", "kind limit", "limitPrice", "good till cancelled", "good till date", "gtd", "expireAt", "maxExpirySeconds", "gtc", "ioc", "fok", "post-only", "postOnly", "quoteAmount", "price tick", "lot size", "priceBand", "fills", "filledQuantity", "filledQuoteAmount", "desk limit", "handledBy", "base", "quote", "side", "PRICE_NOT_ON_TICK", "QUANTITY_NOT_ON_LOT", "BELOW_MIN_NOTIONAL", "EXPIRY_UNSUPPORTED", "EXPIRE_AT_OUT_OF_RANGE"]
 ---
 
 import LimitOrderPlace from '/snippets/samples/limit-order-place.mdx';
+import ExpiryOffers from '/snippets/samples/order-types-good-till-date-offers.mdx';
+import ExpiryPlace from '/snippets/samples/order-types-good-till-date-place.mdx';
 
-Choose it to name the worst price you accept and, if you want, wait on the venue's book until it fills or you cancel it.
+Choose it to name your worst price and rest on the venue's book until it fills, you cancel it or a [set time](#end-it-at-a-set-time) passes.
 
-## What you need
+- **At a desk that rests no orders** (`orderTypes.limit.handledBy` `tetrafi`): TetraFi holds your `gtc` order and asks the desk once its price reaches your limit, accepting only within it ([who holds it](/trade/order-types#characteristics)). It is all-in (`limitPriceBasis: "allIn"`: a desk's price carries its fee) and never post-only.
+- **Across several venues:** `routing: "smart"` sweeps them at your `limitPrice` ([Smart routing](/trade/route-across-venues#sweep-several-venues)).
 
-- **Permission:** Submit orders with [venue trading](/authentication#trade-on-your-venue-accounts), and Read orders to follow it ([permissions](/authentication#permissions)).
-- **An exchange account with funds** ([Set up your workspace](/before-you-trade)), named by its `acct_…` id: its `accountId` in [`GET …/accounts?kind=venueAccount`](/trade/balances#list-your-exchange-accounts), or a source's `venueAccountId` on [`GET /api/v1/prices`](/search/prices).
+**Needs:** Submit orders with [venue trading](/authentication#trade-on-your-venue-accounts), Read orders ([permissions](/authentication#permissions)), and a funded exchange account ([Set up](/before-you-trade)) named by its `acct_…` id: its `accountId` in [`GET …/accounts?kind=venueAccount`](/trade/balances#list-your-exchange-accounts), or a source's `venueAccountId` on [`GET /api/v1/prices`](/search/prices).
 
 <View title="With the API" icon="code">
 
@@ -20,17 +22,16 @@ Choose it to name the worst price you accept and, if you want, wait on the venue
 
 <Steps>
   <Step title="Check the market">
-    A limit order names the market, not a direction. [`GET /api/v1/pairs`](/api-reference/trading/list-pairs) lists directed pairs (`sell~buy`); a route's `constraints.base` and `constraints.quote` name it: selling 10 USDC for USDT is `base: "USDC"`, `quote: "USDT"`, `side: "sell"`, and buying USDC with USDT is the same with `side: "buy"`.
+    A limit order names the market, not a direction: on [`GET /api/v1/pairs`](/api-reference/trading/list-pairs) (directed pairs, `sell~buy`), a route's `constraints.base` and `constraints.quote` name it. Selling 10 USDC for USDT is `base: "USDC"`, `quote: "USDT"`, `side: "sell"`; buying it is `side: "buy"`.
 
-    - **`orderTypes.limit`:** what the venue takes: `timeInForce`, `postOnly`, `expiry` and `priceBasis`.
-    - **`constraints`:** the venue's `priceTick`, lot step (`baseIncrement`), size limits and `minNotional`. An absent figure is unknown.
+    - **`orderTypes.limit`** says what the venue takes (`timeInForce`, `postOnly`, `expiry`, `priceBasis`); **`constraints`** its `priceTick`, lot step (`baseIncrement`), size limits and `minNotional`, absent when unknown.
   </Step>
   <Step title="Place it">
-    [`POST /api/v1/orders`](/api-reference/orders/place-order) `{kind: "limit", base, quote, side, quantity, limitPrice, venues}`:
+    [`POST /api/v1/orders`](/api-reference/orders/place-limit) `{kind: "limit", base, quote, side, quantity, limitPrice, venues}`:
 
     - **`quantity`:** in the base asset, on the lot step; or `quoteAmount` instead ([below](#fix-it-by-a-quote-amount)).
-    - **`limitPrice`:** the worst price you accept, quote per base, on the tick.
-    - **`venues`:** exactly one account id (`acct_…`).
+    - **`limitPrice`:** your worst price, [quote per base](/trade/order-types#prices), on the tick.
+    - **`venues`:** one account id (`acct_…`).
     - **`timeInForce`:** good-till-cancelled (`gtc`, the default) rests; immediate-or-cancel (`ioc`) fills what it can now; fill-or-kill (`fok`) fills whole now or not at all.
     - **`postOnly`:** `true` rests without taking, with `gtc`.
 
@@ -40,26 +41,30 @@ Choose it to name the worst price you accept and, if you want, wait on the venue
      "venues": ["acct_…"], "clientOrderId": "bot-0001"}
     ```
 
-    Send one saved `Idempotency-Key` ([Retry and recover](/trade/orders)). An end time: [Good till date](/trade/good-till-date). With the SDK, `order()` takes the same body:
+    One saved `Idempotency-Key` ([Retry and recover](/trade/orders)); the SDK's `order()` takes the same body:
 
     <LimitOrderPlace />
   </Step>
   <Step title="Follow it">
-    The answer is the order, `pending` or `working`, with the venue's order id in `children[].venueOrderId`. Read its `statusUrl` until `terminal` is `true` ([Order lifecycle](/trade/order-status)).
+    The answer is the order (`pending` or `working`; the venue's order id in `children[].venueOrderId`). Read its `statusUrl` until `terminal` is `true` ([Order lifecycle](/trade/order-status)).
   </Step>
 </Steps>
 
 ## Result
 
-`filledQuantity`, `remainingQuantity`, `averagePrice` and `fills` say what filled ([What the order did](/trade/order-status#what-the-order-did)). An order that ends part filled reads `cancelled` or `expired` and keeps its fills. Open orders: `GET /api/v1/orders?kind=limit&status=pending,working,partiallyFilled` ([List your orders](/trade/read-orders#list-your-orders)).
+`filledQuantity`, `remainingQuantity`, `averagePrice` and `fills` say what filled ([fills](/trade/order-status#what-the-order-did)). Part filled, it ends `cancelled` or `expired` with its fills. Open orders: `GET /api/v1/orders?kind=limit&status=pending,working,partiallyFilled` ([List](/trade/read-orders#list-your-orders)).
 
 ## Fix it by a quote amount
 
-Send `quoteAmount` instead of `quantity`: a buy spends at most that much, a sell receives that much. The quantity is `quoteAmount` ÷ `limitPrice`, rounded to the lot step; what whole lots leave is the order's `residual` ([Exact amounts](/trade/exact-amounts#limit-orders-by-quote-amount)).
+Send `quoteAmount` instead of `quantity`, never both: the quantity is `quoteAmount ÷ limitPrice` on the lot step, rounded down on a buy (it never spends more) and up on a sell (it receives at least `quoteAmount`, at most one lot over: [`residual`](/trade/slippage#what-the-order-says-residual) `direction` `over`). A sell that rounds above your free balance or the venue's maximum is refused, never shrunk.
 
-## Sweep several venues
+## End it at a set time
 
-Send `routing: "smart"` and `timeInForce: "ioc"` without `venues`: TetraFi splits the order across the venues you trade, each part an IOC at your `limitPrice` or better. `filters: {venues: {include, exclude}}` names the venues it may use. A sweep takes no `fok`, `gtc`, `postOnly`, `expireAt` or `limitPriceBasis: "allIn"`. Rules and refusals: [Sweep several venues](/trade/route-across-venues#sweep-several-venues).
+Good till date (GTD) is a `gtc` order with `expireAt`, where the route's `orderTypes.limit.expiry` is `true`. At that time it ends `expired` with what filled. At most 30 days ahead, or the route's shorter `maxExpirySeconds`. A market order never takes `expireAt`.
+
+<ExpiryOffers />
+
+<ExpiryPlace />
 
 ## Errors you may see
 
@@ -67,11 +72,13 @@ Nothing is placed in any of these.
 
 | Code | What it means and what to do |
 | --- | --- |
-| `422 PRICE_NOT_ON_TICK`, `QUANTITY_NOT_ON_LOT` | Off the tick or lot step. `details.nearestBelow` and `details.nearestAbove` name the closest valid values. |
+| `422 PRICE_NOT_ON_TICK`, `QUANTITY_NOT_ON_LOT` | Off the tick or lot step; `details.nearestBelow` and `details.nearestAbove` are the closest valid values. |
 | `422 BELOW_MIN_QUANTITY`, `ABOVE_MAX_QUANTITY`, `BELOW_MIN_NOTIONAL` | Outside the venue's size limits. Change quantity or price; with `quoteAmount`, `details.field` names it. |
-| `422 PRICE_OUTSIDE_VENUE_BAND` | A buy above the venue's price band, or a sell below it. `details.band` names the `min` and `max` it takes now. |
+| `422 PRICE_OUTSIDE_VENUE_BAND` | A buy above the venue's price band or a sell below it; `details.band` gives its `min` and `max`. |
 | `422 POST_ONLY_WOULD_TAKE`, `422 POST_ONLY_UNSUPPORTED` | The price crosses the book now (rest at or behind the best price), or the venue takes no post-only. |
 | `422 TIME_IN_FORCE_UNSUPPORTED` | The venue does not take that `timeInForce`; `details.anyOf` lists what it takes. |
+| `422 EXPIRY_UNSUPPORTED` | `expireAt` with `ioc` or `fok`, or where `orderTypes.limit.expiry` is `false`. Send `gtc`, or drop `expireAt`. |
+| `422 EXPIRE_AT_OUT_OF_RANGE` | Past, or too far ahead. Send a time between `details.nearestAbove` and `details.nearestBelow`. |
 
 Every other code: [Order error codes](/reference/errors/orders).
 
@@ -103,12 +110,12 @@ Your open orders list under the ticket and in **Trade history**, each with **Adj
 
 <CardGroup cols={2}>
   <Card title="Adjust an order" icon="pen" href="/trade/adjust-order">
-    Change a working order's price or size, or cancel it.
+    Change its price or size.
   </Card>
-  <Card title="Good till date" icon="calendar" href="/trade/good-till-date">
-    End the order at a set time.
+  <Card title="Cancel an order" icon="ban" href="/trade/cancel-order">
+    Stop it early.
   </Card>
   <Card title="Get a price" icon="chart-line" href="/search/prices">
-    Read the book before you set your price.
+    Read the book first.
   </Card>
 </CardGroup>
