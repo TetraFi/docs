@@ -133,6 +133,18 @@ test('hand-written refusal tables are checked, but source reasons and prose are 
   assert.doesNotMatch(result.stdout, /REFUSAL_UNKNOWN (PROSE_ONLY_CODE|API_KEY_ORGANISATION_WALLET_SCOPE_REQUIRED)/);
 });
 
+test('an "If it fails" heading or a toggle titled "If it fails…" or "Refusals…" is a refusal section; other toggles are not', () => {
+  const table = (code) => `| Code | Meaning |\n| --- | --- |\n| \`${code}\` | x |\n`;
+  const found = documentedCodes([
+    `## If it fails\n${table('HEADING_CODE')}`,
+    `## Next\n<Accordion title="If it fails while signing">\n${table('FAILS_TOGGLE_CODE')}</Accordion>`,
+    `<Accordion title="Refusals on a cancel">\n${table('REFUSALS_TOGGLE_CODE')}</Accordion>`,
+    `<Accordion title="More on fields">\n${table('OTHER_TOGGLE_CODE')}</Accordion>`,
+    `## Check it worked\n${table('RESULT_CODE')}`,
+  ].join('\n'));
+  assert.deepEqual([...found].sort(), ['FAILS_TOGGLE_CODE', 'HEADING_CODE', 'REFUSALS_TOGGLE_CODE']);
+});
+
 test('no published file is pending, never a pass on an invented list', () => {
   const result = run(null);
   assert.equal(result.status, 0, result.stdout);

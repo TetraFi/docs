@@ -4,7 +4,8 @@
 // refusal tables on the guide pages may select a subset, but never name undeclared codes.
 // The declared list is the API's own file, never a list kept here:
 //   - tetrafi-rfq/docs/api/integrator/error-codes.json   (TETRAFI_RFQ_API_DOCS overrides docs/api)
-// A row is a table row under a "## Refusals…", "## Errors you may see" (or ### of either) heading of any guide page (every
+// A row is a table row under a "## Refusals…", "## Errors you may see" or "## If it fails" (or ### of any) heading, or in a
+// toggle titled "Refusals…" or "If it fails…", of any guide page (every
 // published .mdx except the generated reference pages); its codes are the backticked SCREAMING_SNAKE
 // tokens in its first cell (`400 ASSET_UNKNOWN` or 400 `ASSET_UNKNOWN`). Source reason tokens are an
 // open list on that page and are not checked here.
@@ -20,9 +21,10 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(import.meta.dirname, '..');
 const CODE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
 const ROW_CODE = /`(?:\d{3} )?([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)`/g;
-const SECTION = /^(#{2,3}) (Refusals\b|Errors you may see\b)/;
-// An endpoint page's refusals sit in a closed toggle: <Accordion title="Refusals…">…</Accordion>.
-const TOGGLE = /^\s*<Accordion title="Refusals\b/;
+// "If it fails" is the task template's troubleshooting section; "Errors you may see" is its older name.
+const SECTION = /^(#{2,3}) (Refusals\b|Errors you may see\b|If it fails\b)/;
+// Refusals may sit in a closed toggle: <Accordion title="Refusals…"> or <Accordion title="If it fails…">.
+const TOGGLE = /^\s*<Accordion title="(?:Refusals|If it fails)\b/;
 // Generated from the API's own files, so never hand-written refusal tables.
 const GENERATED = new Set(['compatibility.mdx', 'reference/error-codes.mdx', 'reference/source-reasons.mdx', 'reference/read-values.mdx', 'reference/webhook-events.mdx', 'reference/permissions.mdx']);
 const AREA_DIR = 'reference/errors';
