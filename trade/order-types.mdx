@@ -1,30 +1,51 @@
 ---
 title: "Order types"
 sidebarTitle: "Order types"
-description: "Orders that wait for a price or a time: stop, take-profit, trailing stop, TWAP, the lists OCO, OTO and bracket, and good-till-date limits. Which venues offer each, and who holds it."
-keywords: ["order types", "stop", "takeProfit", "trailingStop", "twap", "oco", "oto", "bracket", "good till date", "expireAt", "handledBy", "orderTypes.offers", "ORDER_TYPE_UNSUPPORTED", "offeredVenues", "waiting"]
+description: "Every way to place an order and when to choose it: market, firm quote, limit, smart routing, stops (trailing included), order lists and TWAP. How long each stays open, its protection and routing, where each is offered and who holds a waiting order."
+keywords: ["order types", "choose an order", "market", "firm quote", "limit", "routing", "stop", "takeProfit", "trailingStop", "twap", "oco", "oto", "bracket", "good till date", "time in force", "gtc", "ioc", "fok", "expireAt", "quoteId", "marketQuoteId", "handledBy", "orderTypes.offers", "ORDER_TYPE_UNSUPPORTED", "offeredVenues", "waiting"]
 ---
 
 import OrderHistory from '/snippets/samples/order-history.mdx';
 
-An order can wait: for a trigger price, its next slice, or another order in its list. Each is placed with [`POST /api/v1/orders`](/api-reference/orders/place-order) and its own `kind`.
+Every order is one [`POST /api/v1/orders`](/api-reference/orders/place-order) whose `kind` says what it does, with one permission (**Submit orders**), one [`Idempotency-Key` rule](/trade/orders) and one [lifecycle](/trade/order-status). Pick the row that matches what you want; its page has the steps.
 
-| `kind` | What it does | Page |
+| You want | `kind` | Page |
 | --- | --- | --- |
-| `stop`, `takeProfit` | Waits for a trigger price, then sends a market or limit order | [Stop and take-profit](/trade/stop-orders) |
-| `trailingStop` | A stop whose trigger follows the best price | [Trailing stop](/trade/trailing-stop) |
-| `oco`, `oto`, `bracket` | Orders that cancel or place each other | [Order lists](/trade/order-lists) |
-| `twap` | Equal slices over a set time | [TWAP](/trade/twap) |
-| `limit` with `expireAt` | A limit order that ends at a set time | [Good till date](/trade/good-till-date) |
+| To trade now at the venue's price, never past your bound | [`market`](/api-reference/orders/place-market) | [Market](/trade/market-orders) |
+| An exact price, held while you decide | [`quote`](/api-reference/orders/place-quote) | [Firm quote (RFQ)](/trade/request-for-quote) |
+| Your price or better, resting until it fills, you cancel it or a set time ([good till date](/trade/good-till-date)) | [`limit`](/api-reference/orders/place-limit) | [Limit](/trade/limit-orders) |
+| One order split across venues, or sent to the best one | `market` or `limit` with `routing` | [Smart routing](/trade/route-across-venues) |
+| To sell or buy when the price crosses a trigger, fixed or following the price ([trailing stop](/trade/trailing-stop)) | [`stop`](/api-reference/orders/place-stop), [`takeProfit`](/api-reference/orders/place-take-profit), [`trailingStop`](/api-reference/orders/place-trailing-stop) | [Stop](/trade/stop-orders) |
+| Orders that cancel or place each other | [`oco`](/api-reference/orders/place-oco), [`oto`](/api-reference/orders/place-oto), [`bracket`](/api-reference/orders/place-bracket) | [Order lists](/trade/order-lists) |
+| Equal slices over a set time | [`twap`](/api-reference/orders/place-twap) | [TWAP](/trade/twap) |
+
+Every order follows the same rules for its bound and amounts ([Slippage and exact amounts](/trade/slippage)) and is followed until `terminal` is `true` ([Order lifecycle](/trade/order-status)).
+
+## What each promises
+
+| | Firm quote | Market quote |
+| --- | --- | --- |
+| Ask with ([request](/search/how-it-works)) | `types: ["firm"]` | `types: ["market"]` or none |
+| Price you get | Exactly as quoted | The venue's, within your bound if you set one |
+| Order it before | `expiresAt` | `orderableUntil` |
+
+- **Declines:** a venue can decline only where the quote's `lastLook` is `declared` ([Last look](/search/firmness-and-lifetime#last-look-and-execution-style)).
+- **Quote id or not:** a `quoteId` always, for a firm price: ordering it is accepting it. A `marketQuoteId` measures slippage from the price you saw, while it is fresh. With no id, send `sell`, `buy`, an amount and `venues` or `routing: "best"`; slippage is measured on arrival ([which price](/trade/slippage#which-price-slippage-is-measured-against)).
+- **Two-leg routes:** a pair no venue trades directly runs as two legs. An orderable same-venue route is ordered by its key (`cq_…`) as `{kind: "market", timeInForce: "ioc"}`; any other two-leg route is shown for its price only and answers `409 QUOTE_DISPLAY_ONLY` ([held routes](/trade/cancel-order#settle-a-held-route)).
+- **In the app,** Review's **How to execute** offers **Execute at market** (the default on a **Live** card) or **Get a firm quote, then execute** (the default on a firm card); **Limit** sits on the **Order** tab.
+
+## Characteristics
+
+A type says what the order does; these say how. Each type's page lists the ones it takes.
+
+- **How long it stays open (time in force):** a market order never rests: it fills or not at once. A limit order rests (`gtc`, the default) until it fills or you cancel it, ends at a set time with `expireAt` ([good till date](/trade/good-till-date)), fills what it can now (`ioc`) or fills whole now or not at all (`fok`); `postOnly` rests without taking ([Limit](/trade/limit-orders)).
+- **Protection:** a bound (`slippageBps`, `minReceive` or `maxPay`) or none ([Slippage and exact amounts](/trade/slippage)).
+- **Routing:** the venues you name, `"best"` or `"smart"` ([Smart routing](/trade/route-across-venues)).
+- **Who holds it while it waits (`handledBy`):** `venue`, the venue holds the order and triggers it on its own prices; `tetrafi`, TetraFi holds it and sends it: it watches the public book for a stop, sends each TWAP slice on schedule, and watches your desk price for a limit order at a desk that rests no orders ([Limit](/trade/limit-orders)). Adjusting a `tetrafi` order sends nothing to the venue ([Adjust](/trade/adjust-order#result)).
 
 ## Where each is offered
 
-Each route on [`GET /api/v1/pairs`](/api-reference/trading/list-pairs) lists the waiting types it takes in `orderTypes.offers`, one entry per type:
-
-- `handledBy`: `venue` (the venue holds the order and triggers it) or `tetrafi` (TetraFi watches the price and sends it);
-- `triggerReferences`: the prices the trigger can watch (`bid`, `ask`, `mid`, `last`);
-- `thenKinds`: what it can send when it triggers (`market`, `limit`);
-- `maxExpirySeconds`: the longest `expireAt`, when the route sets one.
+Each route on [`GET /api/v1/pairs`](/api-reference/trading/list-pairs) lists the waiting types it takes in `orderTypes.offers`, one entry per type, and what its limit orders take in `orderTypes.limit`: `handledBy`, `triggerReferences` (the prices a trigger can watch: `bid`, `ask`, `mid`, `last`), `thenKinds` (what it sends when it triggers: `market`, `limit`) and `maxExpirySeconds` (the longest `expireAt`, when the route sets one).
 
 <Warning>
 A waiting type is placed only where the route lists it in `orderTypes.offers`. Elsewhere it answers 400 `ORDER_TYPE_UNSUPPORTED`, and `details.offeredVenues` names the venues offering it (empty if none). Nothing is placed.
@@ -36,9 +57,7 @@ Trigger, activation and limit prices are in the route's own pair, quote per base
 
 ## Reading a waiting order
 
-The [order read](/trade/order-status) says `status: "waiting"` until it sends anything. It carries `handledBy`, `trigger` (price, reference, `status`, the level last read), `coverage` (whether the account holds what it needs), `list` and `legs` for a list, and `schedule` for a TWAP. A fill a venue later cancelled or corrected keeps its row with `voided`; `correctedBy` names its replacement. Its history is [below](#an-orders-history).
-
-## An order's history
+The [order read](/trade/order-status) says `status: "waiting"` until it sends anything. It carries `handledBy`, `trigger` (price, reference, `status`, the level last read), `coverage` (whether the account holds what it needs), `list` and `legs` for a list, and `schedule` for a TWAP. A fill a venue later cancelled or corrected keeps its row with `voided`; `correctedBy` names its replacement.
 
 [`GET /api/v1/workspaces/{workspaceId}/events`](/api-reference/activity/list-events) with `subjectType=order&subjectId=<orderId>` reads every change an order went through, one event each, numbered by `data.seq` from 1 with no gaps. It needs Read orders. In the app it is the order's **History** tab.
 
@@ -53,8 +72,8 @@ The [order read](/trade/order-status) says `status: "waiting"` until it sends an
 ## Related
 
 <CardGroup cols={2}>
-  <Card title="Place a stop or take-profit" icon="arrow-trend-down" href="/trade/stop-orders">
-    Wait for a trigger price, then send an order.
+  <Card title="Slippage and exact amounts" icon="scale-balanced" href="/trade/slippage">
+    What a bound does, and which side of a trade is exact.
   </Card>
   <Card title="Order lifecycle" icon="list-check" href="/trade/order-status">
     What each status means, waiting included.
