@@ -7,10 +7,16 @@ keywords: ["WebSocket", "GET /api/v1/ws", "stream", "subscribe", "orders topic",
 
 [`GET /api/v1/ws`](/api-reference/orders/stream-order-changes) pushes each committed change of your workspace's orders, numbered so a client that drops resumes without a gap. The same socket streams quotes and prices too ([The WebSocket](/trade/websocket)).
 
-## What you need
+## Resume after a drop
 
-- **Permission:** Read orders ([permissions](/authentication#permissions)).
-- **A WebSocket client** that can send headers on the upgrade request.
+Every `event` frame carries `stream` and its `seq`, which rises by exactly 1 per frame for this connection. Topics, limits and the rest of the socket protocol: [The WebSocket](/trade/websocket).
+
+- **After a drop**, subscribe again with `resumeFrom: {stream, seq}`. Within 5 minutes every change you missed follows in order, once, then live frames; `subscribed` says `resumed: true`.
+- **`resync` with reason `resumeUnavailable`** comes with a new stream when the server cannot prove the gap. Re-read your orders with the [catch-up read](/trade/read-orders#catch-up-after-a-gap); nothing is replayed partially.
+- **`resync` with reason `missed`**, a `seq` gap you observe, or an unknown `reason`: treat it like `resumeUnavailable`.
+- **`heartbeat`** arrives every 30 seconds with each stream's current `seq`. If nothing arrives for about 60 seconds, reconnect and resume.
+
+**Needs:** Read orders ([permissions](/authentication#permissions)), and a WebSocket client that can send headers on the upgrade request.
 
 ## Steps
 
@@ -50,15 +56,6 @@ Frames as you send them and as they arrive:
 {"type": "pong"}
 ```
 
-## Resume after a drop
-
-Every `event` frame carries `stream` and its `seq`, which rises by exactly 1 per frame for this connection.
-
-- **After a drop**, subscribe again with `resumeFrom: {stream, seq}`. Within 5 minutes every change you missed follows in order, once, then live frames; `subscribed` says `resumed: true`.
-- **`resync` with reason `resumeUnavailable`** comes with a new stream when the server cannot prove the gap. Re-read your orders with the [catch-up read](/trade/read-orders#catch-up-after-a-gap); nothing is replayed partially.
-- **`resync` with reason `missed`**, a `seq` gap you observe, or an unknown `reason`: treat it like `resumeUnavailable`.
-- **`heartbeat`** arrives every 30 seconds with each stream's current `seq`. If nothing arrives for about 60 seconds, reconnect and resume.
-
 <Accordion title="Venue display frames (working orders)">
 
 When the venue's private stream reports a change to a working order, the server sends the venue's view at once as an `orderDisplay` frame, before TetraFi records it. It is display only: `recorded` is always false, nothing is stored and no webhook follows. The recorded change follows as the usual `event` frame. Figures are the venue's own decimal strings, `null` when it sent none.
@@ -78,7 +75,7 @@ A refused client frame gets an `error` frame; the socket stays open.
 | Code | What it means and what to do |
 | :--- | :--- |
 | `INVALID_TOPIC` | The topic is malformed or has an unknown prefix. Use `orders:`. |
-| `SUBSCRIPTION_LIMIT` | The connection holds 50 subscriptions. Open another connection. |
+| `SUBSCRIPTION_LIMIT` | The connection is at its [subscription limit](/trade/websocket#limits). Open another connection. |
 | `INVALID_MESSAGE` | Not valid JSON, or an unknown `type`. |
 | `UNAUTHORIZED` | The credential may not subscribe to this topic. |
 | `ORDER_STREAM_UNAVAILABLE` | This server cannot stream order changes. Read `GET /api/v1/orders` instead. |
@@ -88,8 +85,6 @@ A refused client frame gets an `error` frame; the socket stays open.
 - **1001** (a deploy): reconnect and resume.
 - **1008** (order access lost, such as a revoked key or a removed member): reconnect only with a credential that still reads orders.
 - **4009** (a newer connection resumed this stream): do not reconnect it; the newer one owns the stream.
-
-Connection and subscription limits: [The WebSocket](/trade/websocket#limits).
 
 ## Next
 
