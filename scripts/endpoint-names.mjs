@@ -2,9 +2,10 @@
 // name, in the order the sidebar shows them. The sidebar, the "Endpoints at a glance" page, the endpoint
 // pages and the Postman collection all read this, so they never disagree.
 //
-// Shape. A section is a sidebar heading: an optional overview page, then hand pages and resources. A
-// resource with two or more pages (its operations, its intro, extra pages) is a collapsible group whose
-// intro shows as "Overview"; a resource with one operation and no intro is that page alone.
+// Shape. A section is a sidebar heading: an optional overview page, then resources. Every resource is a
+// collapsible group, even one with a single page, and its intro shows as "Overview". A section with
+// resources holds no other top-level page: a hand page goes in a resource (`ops: []` plus `pages`) or is
+// the section's overview (checked). A section of hand pages only (Changes) lists them as strings.
 //
 // Names. The spec's summaries are sentences; these are the names people skim. One form for every name:
 //   Create / Place / Request <record>   the write that makes it
@@ -25,13 +26,12 @@ const ACCOUNT = `${W}/venue-accounts/{venueAccountId}`;
 const SUB = { sub: true };
 
 export const REFERENCE = [
-  { section: 'Get started', purpose: 'How to call the API, and the rules every call follows.', items: [
-    'reference/introduction',
+  { section: 'Get started', overview: 'reference/introduction', purpose: 'How to call the API, and the rules every call follows.', items: [
     { resource: 'Authentication', intro: 'api-reference/intros/authentication', guide: '/authentication', ops: [
       ['POST /api/v1/oauth/token', 'Create access token', { guide: '/service-account-tokens' }],
       ['GET /api/v1/me', 'Get current credential'],
     ] },
-    'reference/conventions',
+    { resource: 'Basics', ops: [], pages: ['reference/conventions', 'reference/rate-limits', 'reference/permissions', 'reference/endpoints'] },
     // Generated from the error-code catalogue: the overview, one page per product area in the
     // generator's area order, then the source reasons. sync-contract refuses a list that differs.
     { resource: 'Errors', intro: 'reference/error-codes', ops: [], pages: [
@@ -49,9 +49,6 @@ export const REFERENCE = [
       'reference/errors/other-execution',
       'reference/source-reasons',
     ] },
-    'reference/rate-limits',
-    'reference/permissions',
-    'reference/endpoints',
   ] },
   { section: 'Market data', overview: 'api-reference/intros/assets-and-prices', purpose: 'What you can trade, where, and at what indicative price, before you ask for a quote.', items: [
     { resource: 'Assets', guide: '/search/pairs-and-assets', ops: [['GET /api/v1/assets', 'List assets']] },
@@ -220,6 +217,12 @@ function checkNames(ENDPOINT_NAMES, operations) {
 // The declaration's own checks, on any declaration shaped like REFERENCE (the tests pass a small one).
 export function checkReference(reference, operations) {
   checkNames(Object.fromEntries(placed(reference).map(({ key, name }) => [key, name])), operations);
+  // A lone page beside collapsible groups reads as a stray: every resource is a group, so a section with
+  // one may hold no other top-level page; its overview goes in `overview`.
+  for (const s of reference) {
+    const lone = s.items.filter((item) => typeof item === 'string');
+    if (lone.length && lone.length < s.items.length) throw new Error(`REFERENCE_LONE_PAGE ${s.section}: ${lone.join(', ')} (put it in a resource, or make it the section's overview)`);
+  }
   const twice = placed(reference).map(({ key }) => key).filter((key, i, all) => all.indexOf(key) !== i);
   if (twice.length) throw new Error(`ENDPOINT_PLACED_TWICE ${twice.join(', ')}`);
   for (const r of resources(reference)) {

@@ -28,7 +28,7 @@ function fixture(spec, names = NAMES, codes = AUTH_CODES, { files = {}, env = {}
   mkdirSync(path.join(site, 'scripts'), { recursive: true });
   mkdirSync(path.join(source, 'integrator'), { recursive: true });
   mkdirSync(path.join(workspace, 'tetrafi-docs/public-site'), { recursive: true });
-  for (const script of ['sync-contract.mjs', 'leak-rules.mjs', 'endpoint-names.mjs', 'open-enum.mjs']) {
+  for (const script of ['sync-contract.mjs', 'leak-rules.mjs', 'endpoint-names.mjs', 'open-enum.mjs', 'changelog-page.mjs']) {
     copyFileSync(path.join(import.meta.dirname, script), path.join(site, 'scripts', script));
   }
   const terms = path.join(workspace, 'tetrafi-docs/public-site/leak-terms.json');
@@ -416,6 +416,42 @@ test('the declaration places every operation once and orders each resource by ve
   assert.throws(() => checkReference(declare([...good, ['DELETE /a', 'Delete thing']]), ops), /ENDPOINT_NAME_STALE DELETE \/a/);
   assert.throws(() => checkReference(declare([good[0], ['GET /a', 'the things']]), ops.slice(0, 2)), /ENDPOINT_NAME_FORM the things/);
   assert.throws(() => checkReference([...declare(good), { section: 'T', items: [{ resource: 'B', ops: [['GET /a', 'List other things']] }] }], ops), /ENDPOINT_PLACED_TWICE GET \/a/);
+});
+
+// Catches a lone page beside the collapsible resource groups: the section's overview goes in `overview`,
+// a hand page in a resource; a section of hand pages only is fine.
+test('a section with resource groups holds no other top-level page', () => {
+  const ops = [{ method: 'GET', route: '/a' }];
+  const resource = { resource: 'A', ops: [['GET /a', 'List things']] };
+  assert.doesNotThrow(() => checkReference([{ section: 'S', overview: 'intro', items: [resource] }, { section: 'C', items: ['notes', 'history'] }], ops));
+  assert.doesNotThrow(() => checkReference([{ section: 'S', items: [{ resource: 'Basics', ops: [], pages: ['rules'] }, resource] }], ops));
+  assert.throws(() => checkReference([{ section: 'S', items: ['rules', resource] }], ops), /REFERENCE_LONE_PAGE S: rules/);
+});
+
+// Catches a Guides sidebar that stops skimming: a lone page between groups, a page with no sidebar name,
+// or a sentence where a short noun belongs.
+test('the Guides tab holds groups with at most a leading overview, each page named in three words', () => {
+  const page = (title) => `---\ntitle: "Place it"\n${title ? `sidebarTitle: "${title}"\n` : ''}---\n\nBody.\n`;
+  const files = { 'intro.mdx': page('Trade flow'), 'gtd.mdx': page('Good till date (GTD)'), 'cancel.mdx': page('Cancel or adjust'),
+    'bare.mdx': page(null), 'long.mdx': page('Sweep or take the best venue') };
+  const { run, site } = fixture(scopedSpec(), NAMES, AUTH_CODES, { files });
+  const withGuides = (pages) => {
+    const doc = JSON.parse(readFileSync(path.join(site, 'docs.json'), 'utf8'));
+    doc.navigation.tabs = [doc.navigation.tabs.find((t) => t.tab === 'API reference'), { tab: 'Guides', groups: [{ group: 'Concepts', pages }] }];
+    writeFileSync(path.join(site, 'docs.json'), JSON.stringify(doc));
+  };
+  const orders = { group: 'Orders', pages: ['gtd', 'cancel'] };
+  withGuides(['intro', orders]);
+  const ok = run();
+  assert.equal(ok.status, 0, ok.output);
+  withGuides([orders, 'intro']);
+  assert.match(run().output, /GUIDES_LONE_PAGE Concepts: intro/);
+  withGuides(['intro', orders, 'gtd']);
+  assert.match(run().output, /GUIDES_LONE_PAGE Concepts: intro, gtd/);
+  withGuides(['intro', { group: 'Orders', pages: ['bare'] }]);
+  assert.match(run().output, /GUIDES_SIDEBAR_TITLE_MISSING bare/);
+  withGuides([{ group: 'Orders', pages: ['long'] }]);
+  assert.match(run().output, /GUIDES_SIDEBAR_TITLE_LONG long: "Sweep or take the best venue"/);
 });
 
 // Catches an endpoint page whose errors drift from the spec and the catalogue: a code the operation never

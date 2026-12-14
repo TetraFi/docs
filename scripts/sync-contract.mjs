@@ -821,8 +821,7 @@ function endpointMap() {
     group: s.section,
     pages: [...(s.overview ? [s.overview] : []), ...s.items.flatMap((item) => {
       if (typeof item === 'string') { frontmatterOf(item); return [item]; }
-      const pages = resourcePages(item);
-      return pages.length > 1 ? [{ group: item.resource, pages }] : pages;
+      return [{ group: item.resource, pages: resourcePages(item) }];
     })],
   }));
   const sectionOps = (s) => s.items.filter((item) => typeof item === 'object').flatMap((r) => r.ops.map(([k]) => byKey.get(k)));
@@ -858,12 +857,35 @@ function endpointMap() {
   return { page, nav, stubs, declared: Boolean(declared) };
 }
 const endpoints = endpointMap();
+// The Guides tab is skimmed by its sidebar: a group that holds subgroups has at most one page of its own,
+// first (its overview), never a lone page between groups; and every page names itself in the sidebar with
+// a short noun of at most three words, an acronym in brackets not counted ("Good till date (GTD)"). The
+// page's title stays the task it walks through.
+function checkGuidesNav(doc) {
+  const guides = doc.navigation?.tabs?.find((t) => t.tab === 'Guides');
+  if (!guides) return;
+  const walk = (group) => {
+    const own = group.pages.filter((p) => typeof p === 'string');
+    const nested = group.pages.filter((p) => typeof p !== 'string');
+    if (nested.length && (own.length > 1 || (own.length && typeof group.pages[0] !== 'string'))) {
+      throw new Error(`GUIDES_LONE_PAGE ${group.group}: ${own.join(', ')} (put it in a group, or make it the group's first page)`);
+    }
+    for (const page of own) {
+      const title = (frontmatterOf(page).match(/^sidebarTitle:\s*"([^"]+)"\s*$/m) ?? [])[1];
+      if (!title) throw new Error(`GUIDES_SIDEBAR_TITLE_MISSING ${page} (set sidebarTitle: a short noun)`);
+      if (title.replace(/\s*\([^)]*\)$/, '').split(/\s+/).length > 3) throw new Error(`GUIDES_SIDEBAR_TITLE_LONG ${page}: "${title}" (at most 3 words, an acronym in brackets aside)`);
+    }
+    nested.forEach(walk);
+  };
+  guides.groups.forEach(walk);
+}
 // docs.json keeps its hand-written navigation; the API reference tab is generated whole from the declaration.
 function docsJson() {
   if (!endpoints.nav) return null;
   const doc = JSON.parse(readFileSync(path.join(root, 'docs.json'), 'utf8'));
   const tab = doc.navigation?.tabs?.find((t) => t.tab === 'API reference');
   if (!tab) throw new Error('DOCS_JSON_API_REFERENCE_TAB_MISSING');
+  checkGuidesNav(doc);
   if (endpoints.declared) {
     tab.groups = endpoints.nav;
   } else {
