@@ -1,107 +1,55 @@
 ---
-title: "Prices"
-description: "Read a market's two-sided books, one per source, before you ask for quotes. No venue is asked, and prices have their own rate limit."
-keywords: ["price stream", "market data", "order book", "bid", "ask", "reference price", "server-sent events", "ETag"]
+title: "Get a price"
+description: "Read a market's two-sided books, one per source, before you ask for quotes, once or as a live stream. No venue is asked, and prices have their own rate limit."
+keywords: ["price", "price stream", "market data", "order book", "bid", "ask", "reference price", "server-sent events", "ETag", "GET /api/v1/prices", "prices/stream", "throttleMs", "delta", "snapshot"]
 ---
 
 import SearchPrices from '/snippets/samples/search-prices.mdx';
 import PriceStreamFollow from '/snippets/samples/price-stream-follow.mdx';
 
-Read one market's two-sided books, one per source your workspace can use, from prices TetraFi already holds, without asking any venue.
+Read a market's books, one per source, from prices TetraFi already holds: no venue is asked, and no [quote limit](/reference/rate-limits) is used. What the answer holds: [Price books](/search/price-books).
 
-Prices are fast and use no quote limit. Use them to compare sources and size a trade. A price level has no id, so you cannot order it directly: request a quote for your size, or place a limit order where the venue takes one ([Three ways to execute](/trade/how-a-trade-runs)).
+## What you need
 
-<View title="In the app" icon="browser">
-
-## At a glance
-
-<Steps>
-  <Step title="Choose the pair">
-    In **Trade**, choose the pair at the top of the page. The **Book** panel shows the best bid and offer, marked **Live**, with the spread between them.
-  </Step>
-  <Step title="Read the book">
-    - **Sizes** shows the best bid and offer for each size, with the spread in basis points. **Depth** shows the levels.
-    - **All-in** puts each account's taker fee in the price; turn it off for the venues' own prices.
-    - **Firm** keeps only firm liquidity; turn it off to add indicative and estimated prices.
-    - The venue marks under the book are the sources. Open them for each one's state, fee and age.
-  </Step>
-  <Step title="Trade">
-    In the **Quote** tab, select **Request quotes**: each venue shows one card ([Request for quote](/trade/request-for-quote)). Or place an order on the book in the **Order** tab.
-  </Step>
-</Steps>
-
-</View>
+- **Permission:** `prices_read`, in **Read quotes** ([permissions](/authentication#permissions)). Add `orders_read` to see your own resting orders in `own`, and `quotes_read` to see estimated prices for desks that answer only firm quotes; without it you see those desks on request.
 
 <View title="With the API" icon="code">
 
-## At a glance
+## Steps
 
-A key with `prices_read` (in **Read quotes**) reads every source your workspace may see. Add `orders_read` to see your own resting orders in `own`, and `quotes_read` to see estimated prices for desks that answer only firm quotes; a key without it sees those desks on request ([Permissions](/authentication#permissions)).
+<Steps>
+  <Step title="Read one market">
+    [`GET /api/v1/prices`](/api-reference/trading/get-prices) with `base` and `quote`, asset ids from [`GET /api/v1/assets`](/search/pairs-and-assets).
 
-| Endpoint | Result |
-| --- | --- |
-| [`GET /api/v1/prices`](/api-reference/trading/get-prices) | One market (`base` and `quote`): each source's bids and asks, the merged book and what each size costs. |
-| [`GET /api/v1/prices/stream`](/api-reference/trading/stream-prices) | A `snapshot` server-sent event, with its `seq`, when a watched market changes. |
-| [`GET /api/v1/prices/corridors`](/api-reference/trading/get-corridor-estimates) | One venue's recent estimate per corridor for one amount (display only). |
+    <SearchPrices />
+  </Step>
+  <Step title="Shape the answer">
+    Add any of these query parameters ([every one](/api-reference/trading/get-prices)):
 
-- No venue is asked, so it is fast and does not use the [quote limit](/reference/rate-limits).
-- A level carries no id. To trade, place a `kind: "limit"` order, or a `kind: "market"` order with a bound ([Market orders](/trade/market-orders)).
+    | Parameter | Default and effect |
+    | --- | --- |
+    | `depth` | Levels per side per source: 1 to 50, default 20. |
+    | `pricing` | `raw` (default), or `allIn`: your taker fee in an exchange's levels, a pool's network fee in the sweep. |
+    | `executable` | `any` (default) merges every live source; `now` only those that execute now at their prices. `sources` always lists every source. |
+    | `scope` | `connected` (default): your accounts and usable public books. `all` adds the rest as `access: reference`, outside the merged book and sweep. |
+    | `network` | `mainnet` or `testnet`. Default: every class the deployment runs, in one book, named in `networkClasses`. |
+    | `venues.include`, `venues.exclude` | Comma-separated venue ids ([which ids](/search/filter-and-sort#venues)). |
+    | `sizes` | 1 to 8 comma-separated base amounts for `sweep`, such as `0.5,5`. Default: $100K, $500K, $1M, $5M and $10M at the base asset's USD price. |
+    | `group` | A price step for `aggregated.window` only, such as `100`; the exact levels never change. `group` and `sizes` take plain decimals. |
+    | `aggregate` | `estimates`, `routes`, or both, added to the merged book and sweep. Neither is in the book yet. |
+  </Step>
+  <Step title="Trade it">
+    A level has no id. Request quotes for your size ([Request quotes](/search/how-it-works)), place a `kind: "limit"` order, or a `kind: "market"` order with a bound ([Market orders](/trade/market-orders)).
+  </Step>
+</Steps>
 
-## Prices, quotes or account events
+## Result
 
-| You want | Use | You act on |
-| --- | --- | --- |
-| Market data: every source's book, merged, and the cost of a size | `GET /api/v1/prices/stream` | No id: a limit order, or a market order with a bound |
-| Executable prices for your exact trade, kept fresh | `POST /api/v1/quotes` with `"subscribe": "PT60S"` ([Subscribe to quotes](/trade/quote-subscriptions)) | The quote's id: `q_` (firm) or `mq_` (market) |
-| Your orders as they change | An [`order.updated` webhook](/trade/webhooks), then a read of the order ([Order status](/trade/order-status)) | The order |
+The answer lists `sources` with their `bids` and `asks` (best first), `aggregated` (the merged book), `sweep` (each size's cost) and `referenceMid` (`null` with `referenceMidUnavailable` when unread). Each response carries an `ETag`: send it back in `If-None-Match` to get `304 Not Modified` when nothing changed.
 
-<SearchPrices />
+<Accordion title="A real answer, shortened">
 
-<AccordionGroup>
-  <Accordion title="Query parameters">
-
-<ParamField query="base, quote" type="string" required>Asset ids from [`GET /api/v1/assets`](/search/pairs-and-assets). Either order works: books come in your orientation.</ParamField>
-<ParamField query="depth" type="integer">Levels per side per source: 1 to 50, default 20.</ParamField>
-<ParamField query="pricing" type="string">`raw` (default) or `allIn`: an exchange's levels with your account's taker fee applied, and a pool's network fee counted in the sweep.</ParamField>
-<ParamField query="executable" type="string">`any` (default): the merged book and the sweep take every live source. `now`: only the sources that execute now at their prices (exchange depth, and a desk's tiers where the desk confirmed them firm). `sources` always lists every source.</ParamField>
-<ParamField query="aggregate" type="string">`estimates`, `routes`, or both comma-separated: what the merged book and the sweep add beyond the live sources. Omit it for neither. Currently neither is in the book yet, so the answer is the same.</ParamField>
-<ParamField query="scope" type="string">`connected` (default): your venue accounts and the public books you may use. `all`: every public book too; those you cannot use read `access: reference` and stay out of the merged book and the sweep.</ParamField>
-<ParamField query="network" type="string">`mainnet` or `testnet`: one network class. Default: every class the deployment runs, in one book; the reply names them in `networkClasses`.</ParamField>
-<ParamField query="venues.include, venues.exclude" type="string">Comma-separated venue ids. A source's `venue.id` (`uniswap-v3-testnet`) names that network class only; its `venue.executionTypeId` or `venue.venueId` names every class. A venue they exclude has no source and no part in the merged book or the sweep.</ParamField>
-<ParamField query="group" type="string">A price step for `aggregated.window` only, such as `100` (bids round down, asks up). Omit it for the server's step. The exact levels never change.</ParamField>
-<ParamField query="sizes" type="string">1 to 8 comma-separated base amounts for `sweep`, such as `0.5,5`. Default: $100K, $500K, $1M, $5M and $10M at the base asset's USD price, rounded.</ParamField>
-
-On the stream, `pairs` (1 to 25 `BASE:QUOTE`, comma-separated) replaces `base` and `quote`, and `throttleMs` (100 to 60000, default 250) sets the shortest gap between two frames of one pair. Every other key applies to each pair. `group` and `sizes` take plain decimals: no sign or exponent.
-
-  </Accordion>
-  <Accordion title="The merged book and the sweep" id="the-merged-book-and-the-sweep">
-
-`aggregated` merges every live source you can use, across venues and networks, by price. Each level's `by` names every part: `sourceId`, `size`, `sizeMeaning`, `execution`, `accountId`, `venue` (its class is `venue.networkClass`) and `executable`.
-
-- **Exchange depth** joins level by level.
-- **A desk's size tiers** join as marginal depth: the size at a price adds each desk's largest tier priced at least as well. One desk's tiers are never added together. Tiers of 5, 20 and 100 add 5, then 15, then 80: 100 in all, never 125.
-- **A pool** joins at its execution prices. With `pricing=allIn`, its `fee` reads `perExecution` with `networkFee`, the network fee of one swap.
-- **A pool venue with several pools on the pair** (Curve's 3pool beside its two-coin pool, Uniswap's fee tiers) is one source holding every pool that passes its own checks. A part of that source carries `pools`, the pools whose levels make up that level, each with `network`, `address`, `feeBps` and `name`. A pool that fails its own checks is left out alone, never the venue.
-- A source more than 100 bps from `referenceMid` stays in `sources` with `excluded: offMarket` and its `referenceDistanceBps`, and joins nothing. `guard` reads `applied`, or `noReference` when no mid could be read.
-- A venue you connected whose order book only prices another of its products (VALR's order book prices VALR RFQ) is listed as yours, `access: connected` with no `accountId`, with its levels, `tradeMode: quoteOnly`, `quoteOnlyReason: pricingBookOnly` and `excluded: pricingBookOnly`. It joins nothing: no order runs on that book.
-
-`aggregated.window` groups the book in `step` rows out to $10M a side, 50 bps from the mid, or the end of the book (`bidEnd`, `askEnd`: `target`, `band` or `book`).
-
-`sweep` prices each size now, on both sides, from the best mix of sources: exchange depth walked best first, plus at most one tier per desk, priced at the smallest tier that covers its part. A pool's network fee is paid once per swap: `networkFee` on the fill and on the pool's part, and `averagePrice` includes it, so a small size skips a pool whose fee outweighs its better price. Each fill reads `status` `full`, `partial` or `none`, with `averagePrice`, `limitPrice` (the worst level it touches) and `by`; a pool's part names its `pool`: `network`, `address`, `feeBps` and `name`, the pool as a trader reads it (a Uniswap pool's pair and fee tier, `"USDC/USDT 0.01%"`; a Curve pool's coins and family, `"DAI/USDC/USDT StableSwap"`), `null` when unnamed. `name` is display text: match a pool by `address`, never by `name`. Without a USD price, `sweep` is empty and `sweepReason` says why.
-
-`execution` says how a part would run, and whether the venue can decline it ([last look](/search/firmness-and-lifetime#last-look-and-execution-style)):
-
-| `execution` | Runs as | Can the venue decline |
-| --- | --- | --- |
-| `bookIocFok` | An exchange order, immediate or fill-or-kill | No |
-| `dealerFokWithinLimit` | A desk fill-or-kill within your limit | Only where `lastLook` is `declared` |
-| `dealerAskThenExecute` | A firm ask to the desk, then the order | Yes: the desk may answer another price, or none |
-| `ammMinOut` | A swap with your minimum out | No, but it reverts below your minimum |
-
-  </Accordion>
-  <Accordion title="Response example">
-
-A real answer from a test workspace (`pricing=allIn&depth=3&sizes=1,50`), shortened to three sources, one merged level a side and one sweep size:
+From a test workspace (`pricing=allIn&depth=3&sizes=1,50`), three sources, one merged level a side and one sweep size:
 
 ```json Response
 {
@@ -161,45 +109,16 @@ A real answer from a test workspace (`pricing=allIn&depth=3&sizes=1,50`), shorte
 }
 ```
 
-  </Accordion>
-  <Accordion title="Source fields">
+</Accordion>
 
-<ResponseField name="kind" type="string">`exchange`, `dealer` or `amm`.</ResponseField>
-<ResponseField name="executable" type="string">How the source's levels execute. `firm`: a desk tier that executes now at its price, fill-or-kill. `marketable`: exchange depth, taken by a market or limit order. `withinLimit`: fill-or-kill within a limit, the venue may re-price. `indicative`: ask for a firm quote. An open set.</ResponseField>
-<ResponseField name="sizeMeaning" type="string">`depth`: levels add up, and a size walks them best first. `tier`: each level is a price for exactly that size; a size takes the smallest tier at or above it, never a sum of tiers.</ResponseField>
-<ResponseField name="status, statusReason" type="string">`live`, `stale` (past `staleAfter`, levels kept, `statusReason` says why), `resyncing`, `offline`, `onRequest` (a desk that prices only when asked reads `status: onRequest` with empty books: a quote request asks it) or `unavailable` with `statusReason`. `warming` means the source is still starting after a restart or a first read: read again in a few seconds. Every reason is in the [error catalogue](/reference/error-codes).</ResponseField>
-<ResponseField name="access" type="string">`connected` (one of your venue accounts), `public` (a public book you may use) or `reference` (with `scope=all`: a book you cannot use, for comparison only).</ResponseField>
-<ResponseField name="accountId" type="string | null">The venue account the source is read for (`acct_…`): the id an order's `venues` takes. `null` for a public book or a venue that trades from a wallet. `sourceId` is not an account id.</ResponseField>
-<ResponseField name="fee" type="object">`basis`: `account` (your account's rate), `public` (the venue's public rate), `includedInPrice` (desk prices are all-in), `perExecution` (a pool: `networkFee` for one swap on its cheapest pool, `networkFeeMax` on its costliest) or `unknown` (with `reason`). `taker` and `maker` where known; an unknown rate is absent, never 0.</ResponseField>
-<ResponseField name="bids, asks" type="object[]">`price` in quote per base and `size` in base, best first.</ResponseField>
-<ResponseField name="pools" type="object[]">A pool venue's pools on this pair, each with its own verdict: `pool` (`network`, `address`, `feeBps`, `name`), `status` (`live`, or `stale` or `unavailable` with `statusReason`: `outsideReferenceBand`, `parityMismatch`, `stalePrice`, `insufficientDepth`, `feeUnknown`, …) and `observedAt`. A pool its band left out (`outsideReferenceBand`) also carries `referenceBandBps`, the band it was judged against in whole basis points, and `referenceDistanceBps`, how far its nearer side sits from the reference mid (a decimal string, two places): compare the two to see by how much. The source's levels hold only its `live` pools. Absent on every other source. Match a pool by `address`, never by `name`.</ResponseField>
-<ResponseField name="excluded, referenceDistanceBps" type="string">Why the source joins neither the merged book nor the sweep: `offMarket` when it sits more than 100 bps from `referenceMid` (with how far it sits), or `pricingBookOnly` for a connected book TetraFi takes no orders on. An open set.</ResponseField>
-<ResponseField name="own" type="object[]">Your workspace's working orders resting on this source's venue account, best price first per side: `orderId`, `childId`, `side`, `price`, `remaining`, `status` and `pendingAction`. `[]` when there are none; absent without a venue account, without `orders_read`, or while orders cannot be read. Display only: re-read when an order changes.</ResponseField>
-<ResponseField name="funding" type="string">How the venue account pays for a trade: `prefunded`, `credit`, `unfunded` or `unknown`. It is account data, like `balances`: the app shows it to members who may see balances, and an API key never receives it.</ResponseField>
-<ResponseField name="venue" type="object">The venue: `id`, its id on the class the source trades on (`binance-orderbook-testnet`), the id `GET /api/v1/venues` lists and orders carry; `name`, that venue's name ("Binance Exchange (testnet)"); `executionTypeId`, the same on either class (`binance-orderbook`); and `networkClass` (`mainnet` or `testnet`). Match a venue across classes by `executionTypeId`, never by parsing `id`. Every `by` part carries its source's `venue`. `network` elsewhere in the answer is always a CAIP-2 chain (a pool's `network`).</ResponseField>
-<ResponseField name="observedAt, staleAfter" type="string">When the source was seen, and when it is old.</ResponseField>
-<ResponseField name="nextReadBy" type="string">An estimate of when this source's next live read lands, on a source waiting its turn under the venue's rate limit (`statusReason: rateBudget`): an order book waiting for a live slot, or a route priced by asking the venue waiting for its next ask. Absent when the source is read live or no estimate can be made. Read prices again after it, or request a quote for the pair to bring the full book back sooner.</ResponseField>
-<ResponseField name="referenceMid" type="object | null">The market's reference price, quote per base. `null` when it could not be read, with the reason in `referenceMidUnavailable`.</ResponseField>
-<ResponseField name="balances" type="object">Your balances of both assets. Always empty for an API key.</ResponseField>
+## Follow a market live
 
-Every value set is open: treat a value you do not know as other ([Conventions](/reference/conventions#values)). More fields arrive as optional additions.
+[`GET /api/v1/prices/stream`](/api-reference/trading/stream-prices) watches up to 25 markets: `pairs` (1 to 25 `BASE:QUOTE`, comma-separated) replaces `base` and `quote`, and every other parameter applies to each pair.
 
-  </Accordion>
-  <Accordion title="Price a size" id="price-a-size">
-
-To price a size on one source, walk its asks to buy or its bids to sell. A `depth` source fills level by level; a `tier` source prices the whole size at its smallest tier at or above it. The SDK's `walkBook(levels, side, amount, sizeMeaning)` does both. Across sources, read `sweep`.
-
-  </Accordion>
-  <Accordion title="Caching, streaming and limits" id="caching-streaming-and-limits">
-
-- Each response carries an `ETag`: send it back in `If-None-Match` to get `304 Not Modified` when nothing changed.
-- `GET /api/v1/prices/stream` watches up to 25 markets. Each market's first frame is a `snapshot`, its whole read with its `seq`. Each later frame is a `delta`: a JSON Patch (`add`, `remove`, `replace`) to apply in order to your copy, which then equals the snapshot the server would have sent. A market's `seq` rises by 1 per frame. Frames come when a market changed, at most every `throttleMs`. Send `updates=snapshots` to get every frame whole; each is 80 to 170 KB, so a slow link falls behind. The server ends a stream after 10 minutes: connect again. Each caller may hold 4 streams at once.
-- Reconnect when a frame arrives more than a few seconds after its `computedAt`, or a market's `seq` skips. Your link is then slower than the stream, and frames wait in proxies on the way. The new stream starts with a whole `snapshot` per market, so nothing old is kept. If it keeps falling behind, raise `throttleMs`: a deep book's deltas run about 45 KB/s at the default, and at `throttleMs=1000` a 30 KB/s link kept up. The example below follows the stream this way.
-- Price reads have their own limit: `429 RATE_LIMITED` with `details.limit` `prices`, or `priceStreams` for a fifth stream, both with `Retry-After`.
-- A stream that ends early sends one `error` event, then closes. Its data is an error body: `error` (a code from [error codes](/reference/error-codes)), `message`, `retryable`. The stream re-checks your access about every 15 seconds:
-  - your key was revoked, expired or deleted: `AUTH_REQUIRED` with `details.reason` `invalidApiKey`, the answer your next request gets. Use an active key; reconnecting with the same key is refused.
-  - your key's permissions, IP allowlist or signing setting changed: `OBSERVATION_AUTHORITY_REQUIRED` within about a second. Connect again; the new stream reads under the key's current settings.
-  - your access could not be checked (`AUTHORIZATION_UNAVAILABLE`), or a session or a permission ended: connect again; a refusal there names the cause.
+- **Frames.** Each market's first frame is a `snapshot`, its whole read with its `seq`. Each later frame is a `delta`: a JSON Patch (`add`, `remove`, `replace`) to apply in order to your copy, which then equals the snapshot the server would have sent. A market's `seq` rises by 1 per frame. Frames come at most every `throttleMs` (100 to 60000, default 250). `updates=snapshots` sends every frame whole, 80 to 170 KB each, so a slow link falls behind.
+- **Reconnect** when a frame lags its `computedAt` by seconds or a `seq` skips. The new stream starts with a whole `snapshot` per market. If it keeps falling behind, raise `throttleMs`: a deep book's deltas run about 45 KB/s at the default, and at `throttleMs=1000` a 30 KB/s link kept up.
+- **Limits.** The server ends a stream after 10 minutes: connect again. Each caller may hold 4 streams at once; a fifth answers `429 RATE_LIMITED` with `details.limit` `priceStreams`.
+- **An early end** sends one `error` event (an error body: `error`, `message`, `retryable`), then closes. The stream re-checks your access about every 15 seconds: a revoked, expired or deleted key ends with `AUTH_REQUIRED` (`details.reason` `invalidApiKey`; use an active key); a change to the key's permissions, IP allowlist or signing setting with `OBSERVATION_AUTHORITY_REQUIRED` within about a second (connect again). After `AUTHORIZATION_UNAVAILABLE`, or a session or permission that ended, connect again; a refusal there names the cause.
 
 ```bash Request
 curl -N "$TETRAFI_BASE_URL/api/v1/prices/stream?pairs=BTC:USDT,ETH:USDC&depth=1&throttleMs=1000" \
@@ -216,6 +135,8 @@ event: delta
 data: {"base":{"asset":"BTC"},"quote":{"asset":"USDT"},"seq":2,"patch":[{"op":"replace","path":"/computedAt","value":"2026-12-08T15:20:01.305Z"},{"op":"replace","path":"/sources/0/asks/0/size","value":"0.41"}]}
 ```
 
+<Accordion title="Follow the stream, and an error event">
+
 <PriceStreamFollow />
 
 ```text Error event
@@ -224,36 +145,43 @@ data: {"error":"AUTH_REQUIRED","docUrl":"https://tetrafi.mintlify.app/reference/
 ```
 
 </Accordion>
-</AccordionGroup>
 
-## Refusals
+## Errors you may see
 
-<Accordion title="Price refusals">
-
-| Status and code | Why, and what to do |
+| Code | What it means and what to do |
 | --- | --- |
 | `400 ASSET_UNKNOWN`, `VENUE_UNKNOWN` | A value is not in the catalogue. Use values from `GET /api/v1/assets`. |
 | `400 INVALID_REQUEST` | A missing, unknown or repeated key, such as `sell` or `sellAmount`, or a value out of range. `details.field` names it. |
 | `403 INSUFFICIENT_SCOPE` | The key lacks `prices_read`. Use a key with Read quotes. |
 | `429 RATE_LIMITED` | Too many price reads (`details.limit` `prices`), or streams (`priceStreams`). Wait `Retry-After` seconds, or close a stream. |
 | `503 PRICES_ELIGIBILITY_WARMING` | Your workspace's prices are still loading. Retry after `Retry-After` (about 1 second). |
-| `503 PRICES_OWN_ORDERS_UNAVAILABLE` | Your resting orders on the pair could not all be read (`details.reason` `ownOrdersUnreadable`), or there are more than 1,000 (`ownOrdersBeyondBound`), so the book could not leave them out of its depth. Read again shortly; with more than 1,000 resting orders on one pair, read prices with a key without `orders_read`. |
+| `503 PRICES_OWN_ORDERS_UNAVAILABLE` | Your resting orders on the pair could not all be read (`details.reason` `ownOrdersUnreadable`), or there are more than 1,000 (`ownOrdersBeyondBound`), so the book could not leave them out of its depth. Read again shortly; with more, read with a key without `orders_read`. |
 
-</Accordion>
+Every other code: [Error codes](/reference/error-codes). The [full script](https://github.com/TetraFi/docs/blob/main/samples/http/search-basics.sh) reads a market's books and runs the basic quote searches, without placing an order.
 
-<Card title="Run the full script" icon="terminal" href="https://github.com/TetraFi/docs/blob/main/samples/http/search-basics.sh">
-  Reads a market's books and runs the basic quote searches, without placing an order.
-</Card>
+</View>
+
+<View title="In the app" icon="browser">
+
+## Steps
+
+<Steps>
+  <Step title="Choose the pair">
+    In **Trade**, choose the pair at the top of the page. The **Book** panel shows the best bid and offer, marked **Live**, with the spread between them.
+  </Step>
+  <Step title="Read the book">
+    **Sizes** shows the best bid and offer for each size, with the spread in basis points; **Depth** shows the levels. **All-in** puts each account's taker fee in the price; turn it off for the venues' own prices. **Firm** keeps only firm liquidity; turn it off to add indicative and estimated prices. The venue marks under the book are the sources: open them for each one's state, fee and age.
+  </Step>
+  <Step title="Trade">
+    In the **Quote** tab, select **Request quotes**: each venue shows one card ([Request for quote](/trade/request-for-quote)). Or place an order on the book in the **Order** tab.
+  </Step>
+</Steps>
 
 </View>
 
 ## Next
 
 <CardGroup cols={2}>
-  <Card title="Request quotes" icon="magnifying-glass" href="/search/how-it-works">
-    Get orderable quotes from every venue your workspace can use.
-  </Card>
-  <Card title="Filters and sort" icon="filter" href="/search/filter-and-sort">
-    Narrow the venues a quote request asks.
-  </Card>
+  <Card title="Request quotes" icon="magnifying-glass" href="/search/how-it-works">Get orderable quotes from every venue your workspace can use.</Card>
+  <Card title="Price books" icon="book-open" href="/search/price-books">Sources, the merged book and the sweep, explained.</Card>
 </CardGroup>
