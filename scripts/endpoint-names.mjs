@@ -111,12 +111,12 @@ export const REFERENCE = [
       [`GET ${W}/trades`, 'List trades'],
       [`GET ${W}/trades/{tradeId}/settlement`, 'Get trade settlement', { sub: true, guide: '/trade/trade-history#read-one-trade' }],
     ] },
-    { resource: 'Obligations', guide: '/trade/trade-history#follow-what-an-account-owes', ops: [
+    { resource: 'Obligations', object: 'api-reference/settlements/obligation-object', guide: '/trade/trade-history#follow-what-an-account-owes', ops: [
       [`GET ${ACCOUNT}/settlement/obligations/{obligationId}`, 'Get account obligation'],
       [`GET ${ACCOUNT}/settlement/obligations`, 'List account obligations'],
       [`GET ${W}/trades/{tradeId}/settlement/obligations`, 'List trade obligations'],
     ] },
-    { resource: 'Settlement windows', guide: '/trade/trade-history#follow-what-an-account-owes', ops: [
+    { resource: 'Settlement windows', object: 'api-reference/settlements/settlement-window-object', guide: '/trade/trade-history#follow-what-an-account-owes', ops: [
       [`GET ${ACCOUNT}/settlement/windows/{windowId}`, 'Get settlement window'],
       [`GET ${ACCOUNT}/settlement/windows`, 'List settlement windows'],
       [`GET ${ACCOUNT}/settlement/windows/{windowId}/matches`, 'List window matches', SUB],
