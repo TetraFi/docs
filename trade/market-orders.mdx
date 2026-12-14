@@ -2,18 +2,15 @@
 title: "Place a market order"
 sidebarTitle: "Market"
 description: "Order a market quote that fills now at the venue's price, inside the slippage, minimum receive or maximum pay you set."
-keywords: ["market order", "execute at market", "market quote", "marketQuoteId", "mq_", "kind market", "slippage", "slippageBps", "slippageReference", "mid price", "minReceive", "maxPay", "fill-or-kill", "immediate-or-cancel", "timeInForce", "acknowledgeHighSlippage", "idempotency"]
+keywords: ["market order", "execute at market", "market quote", "marketQuoteId", "mq_", "kind market", "slippage", "slippageBps", "slippageReference", "mid price", "minReceive", "maxPay", "fill-or-kill", "immediate-or-cancel", "timeInForce", "acknowledgeHighSlippage", "idempotency", "desk", "venueReask", "attempts", "dealerAskThenExecute", "PRICE_OUTSIDE_VENUE_BAND"]
 ---
 
 import MarketOrderQuote from '/snippets/samples/market-order-quote.mdx';
 import MarketOrderPlace from '/snippets/samples/market-order-place.mdx';
 
-Choose it to trade now: it never rests, so to wait for a price place a [limit order](/trade/limit-orders) instead.
+Choose it to trade now: it never rests, so to wait for a price place a [limit order](/trade/limit-orders) instead. To order a venue without a quote, or across several, see [Smart routing](/trade/route-across-venues).
 
-## What you need
-
-- **Permission:** Read quotes and Submit orders ([permissions](/authentication#permissions)).
-- **Before you start:** a connected venue account with funds ([Set up your workspace](/before-you-trade)).
+**Needs:** Read quotes and Submit orders ([permissions](/authentication#permissions)), and a connected venue account with funds ([Set up](/before-you-trade)).
 
 <View title="With the API" icon="code">
 
@@ -26,7 +23,7 @@ Choose it to trade now: it never rests, so to wait for a price place a [limit or
     <MarketOrderQuote />
   </Step>
   <Step title="Order it">
-    [`POST /api/v1/orders`](/api-reference/orders/place-order) `{kind: "market", marketQuoteId}` with at most one bound ([Your bound](#your-bound)) and one saved `Idempotency-Key` ([Retry and recover](/trade/orders)).
+    [`POST /api/v1/orders`](/api-reference/orders/place-market) `{kind: "market", marketQuoteId}` with at most one bound ([Your bound](#your-bound)) and one saved `Idempotency-Key` ([Retry and recover](/trade/orders)).
 
     <MarketOrderPlace />
   </Step>
@@ -45,11 +42,17 @@ The order ends `filled`, with `filledQuantity` and `averagePrice`, or `unfilled`
 - **`minReceive`:** the least you receive, when you fix what you sell.
 - **`maxPay`:** the most you pay, when you fix what you buy.
 
-With a bound the order is fill-or-kill (`fok`) unless you send `ioc`. How a bound becomes the price sent: [Slippage and protection](/trade/slippage).
+With a bound the order is fill-or-kill (`fok`) unless you send `ioc`. How a bound becomes the price sent: [Slippage and exact amounts](/trade/slippage).
 
-## Order without a quote
+## At a desk
 
-`{kind: "market", sell, buy, sellAmount, venues, slippageBps}` asks one venue account for its price and orders it in one call. `venues` holds the account's `acct_…` id, its `accountId` in [`GET …/accounts?kind=venueAccount`](/trade/balances#list-your-exchange-accounts). To split the order across venues, or send it to the best one: [Sweep or take the best venue](/trade/route-across-venues).
+A desk's market quote (`risk` includes `venueReask`) asks the desk for a firm price for your exact size when the order runs, and accepts it only within your bound. `attempts` lists each ask and why it ended.
+
+- **Re-asks:** up to 3 asks in all, only after an answer that proves nothing traded (the firm price expired, the desk said the quote is unknown, or the price was beyond your bound). With a protection, every ask is held to the same bound.
+- **No re-ask:** a last-look decline, a credit limit or a refused key ends the order with the desk's cause.
+- **Unproven outcome:** after a timeout or an unreadable answer it never asks again; the order reads `outcomeUnknown` until the desk's history resolves it ([Order lifecycle](/trade/order-status)).
+- **Firm-quote cap:** when it stops the next ask, the order ends `429 VENUE_FIRM_QUOTE_LIMITED` with when to try again.
+- **No quote id:** at a desk that prices only when asked (`orderTypes.market.kind` `dealerAskThenExecute`), TetraFi asks for your size, asks again on Execute and sends only within your bound. Nothing is sent when the first answer is beyond it (`409 QUOTE_PRICE_MOVED`) or the second is (`409 VENUE_QUOTE_OUTSIDE_BOUNDS`).
 
 ## Errors you may see
 
@@ -61,7 +64,7 @@ Nothing is sent in any of these.
 | `403 WORKSPACE_SLIPPAGE_LIMIT_EXCEEDED` | The bound is beyond your workspace maximum. Tighten it, or ask an admin. |
 | `422 HIGH_SLIPPAGE_ACK_REQUIRED` | The bound is more than 10% from the estimate. Tighten it, or send `"acknowledgeHighSlippage": true` only for a person who accepted that risk. |
 | `409 VENUE_QUOTE_OUTSIDE_BOUNDS` | The venue's price is already past your bound. Act on `details.remediation`: `widenLimit` (see `details.requiredSlippageBps`) or `requote`. |
-| `409 VENUE_QUOTE_NOT_PRICED` | Without a quote, the venue has no price for your size; `details.cause` says why. |
+| `422 PRICE_OUTSIDE_VENUE_BAND` | The spread is wider than the venue's price band (`details.cause` `spreadWiderThanBand`). Retry when the book is tighter, or place a limit order inside the band. |
 | `409 QUOTE_ALREADY_ORDERED` | The market quote was ordered before; `details.orderId` names that order. |
 
 Every other code: [Error codes](/reference/error-codes). The [full script](https://github.com/TetraFi/docs/blob/main/samples/http/market-order.sh) requests market quotes and, with `TETRAFI_PLACE_ORDER=1`, orders the best and follows it.
@@ -94,7 +97,7 @@ Every other code: [Error codes](/reference/error-codes). The [full script](https
 
 <CardGroup cols={2}>
   <Card title="Sweep or take the best venue" icon="shuffle" href="/trade/route-across-venues">
-    Split one order across venues, or send it to the best one.
+    Order a venue without a quote, split across venues, or take the best one.
   </Card>
   <Card title="Place a limit order" icon="chart-line" href="/trade/limit-orders">
     Wait for your price instead.

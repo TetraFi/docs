@@ -1,31 +1,26 @@
 ---
 title: "Sweep or take the best venue"
 sidebarTitle: "Smart routing"
-description: "Split one market order across the venues you trade inside your bound, or send the whole order to the venue whose quote ranks best."
-keywords: ["sweep", "smart routing", "routing smart", "routing best", "best venue", "filters.venues", "excluded", "boundBy", "SweepOrderRequest", "sweepOf", "ioc", "NO_ELIGIBLE_VENUE"]
+description: "Order one venue account without a quote, split one order across the venues you trade inside your bound, or send the whole order to the venue whose quote ranks best."
+keywords: ["sweep", "smart routing", "routing smart", "routing best", "best venue", "venues", "order without a quote", "limit sweep", "filters.venues", "excluded", "boundBy", "SweepOrderRequest", "sweepOf", "ioc", "NO_ELIGIBLE_VENUE", "VENUE_QUOTE_NOT_PRICED"]
 ---
 
 import SweepPlace from '/snippets/samples/sweep-place.mdx';
 import SweepRead from '/snippets/samples/sweep-read.mdx';
 
-Choose it when TetraFi should pick the venues instead of the one account you name:
+`routing` says which venues run an order: the one account you name, the best one, or several at once. Choose `best` or `smart` when TetraFi should pick.
 
-| `routing` | What it does | `timeInForce` |
-| --- | --- | --- |
-| `smart` (a sweep) | Splits one order across the venues you trade, inside your bound | `ioc` only |
-| `best` | Sends the whole order to the venue whose market quote ranks best among those you can execute now | `ioc` or `fok` |
-| `venues` (the default) | Runs at the one account you name by its `acct_…` id | `fok` or `ioc` |
+- **`venues` (the default):** the one account you name by its `acct_…` id (its `accountId` in [`GET …/accounts?kind=venueAccount`](/trade/balances#list-your-exchange-accounts)), `fok` or `ioc`. Without a quote, [`{kind: "market", sell, buy, sellAmount, venues, slippageBps}`](/api-reference/orders/place-market) prices and orders there in one call.
+- **`best`:** the whole order goes to the best-ranked venue you can execute at now, `ioc` or `fok`.
+- **`smart` (a sweep):** one order split across the venues you trade, inside your bound, `timeInForce` `ioc` only.
 
-## What you need
-
-- **Permission:** Submit orders ([permissions](/authentication#permissions)).
-- **Before you start:** funded venue accounts at the venues you want to include ([Set up your workspace](/before-you-trade)).
+**Needs:** Submit orders ([permissions](/authentication#permissions)), and funded accounts at the venues you include ([Set up](/before-you-trade)).
 
 ## Sweep several venues
 
 <Steps>
   <Step title="Place the sweep">
-    [`POST /api/v1/orders`](/api-reference/orders/place-order) `{kind: "market", sell, buy, sellAmount, routing: "smart", timeInForce: "ioc"}` with one bound: `minReceive`, `maxPay` or `slippageBps`. `filters.venues` takes `{"include": [...]}` or `{"exclude": [...]}`, by venue id ([which ids](/search/filter-and-sort#venues)).
+    [`POST /api/v1/orders`](/api-reference/orders/place-market) `{kind: "market", sell, buy, sellAmount, routing: "smart", timeInForce: "ioc"}` with one bound: `minReceive`, `maxPay` or `slippageBps`. `filters: {venues: {include, exclude}}` takes `{"include": [...]}` or `{"exclude": [...]}`, by venue id ([which ids](/search/filter-and-sort#venues)).
 
 ```json Request
 {
@@ -46,7 +41,7 @@ Choose it when TetraFi should pick the venues instead of the one account you nam
 </Steps>
 
 <Accordion title="With the TypeScript SDK">
-  A sweep is a `SweepOrderRequest` (limit or market); `sweepOf(order)` reads its parts and the venues left out.
+  `SweepOrderRequest` (limit or market) places a sweep; `sweepOf(order)` reads its parts and exclusions.
   <SweepPlace />
   <SweepRead />
 </Accordion>
@@ -57,18 +52,17 @@ A sweep that fills part ends `expired` with its fills; one that fills nothing en
 
 - **Your bound is all-in and prorated to what fills.** Selling 10 USDC with `minReceive` 9.98 USDT, a sweep that spends 5 USDC delivers at least 4.99 USDT, net of fees.
 - **`slippageBps`** becomes a fixed bound at admission, from the sweep's own read of the book; `slippageReference: "quote"` answers `400 INVALID_REQUEST`.
-- **Minimums and caps:** a part below a venue's minimum is not sent; each part is capped by the account's spendable balance, your own limits (`stageCap`) and the venue's maximum.
+- **Minimums and caps:** a part below a venue's minimum is not sent; each is capped by the account's spendable balance, your own limits (`stageCap`) and the venue's maximum.
 - **Left out:** a venue whose fee rate is unknown, and venues of the other network class.
-
-A [limit sweep](/trade/limit-orders#sweep-several-venues) follows the same rules, each part an IOC at your `limitPrice`.
+- **A limit sweep** ([`kind: "limit"`](/api-reference/orders/place-limit), `routing: "smart"`, `ioc`, no `venues`): each part an IOC at your `limitPrice` or better; no `fok`, `gtc`, `postOnly`, `expireAt` or `limitPriceBasis: "allIn"`.
 
 ## Take the best venue
 
-[`POST /api/v1/orders`](/api-reference/orders/place-order) `{kind: "market", sell, buy, sellAmount, routing: "best", timeInForce: "ioc"}` (or `fok`) with your bound. TetraFi quotes the venues `filters.venues` allows and orders the one `summary.best[].executableNow` names.
+[`POST /api/v1/orders`](/api-reference/orders/place-market) `{kind: "market", sell, buy, sellAmount, routing: "best", timeInForce: "ioc"}` (or `fok`) with your bound. TetraFi quotes the venues `filters.venues` allows and orders the one `summary.best[].executableNow` names.
 
 - **Only venues that take your `timeInForce` count**, and mainnet and testnet prices are never compared.
 - **The order records its choice:** `routing: "best"`, the `marketQuoteId` it executed, and the venue in `venues`.
-- **Rate limit:** every such order counts against your order rate limit, refused ones too.
+- **Rate limit:** each counts against your order rate limit, refused ones too.
 
 <Accordion title="Example: the answer, abridged">
 An `ioc` order at `"slippageBps": 50`, on a testnet:
@@ -91,16 +85,17 @@ An `ioc` order at `"slippageBps": 50`, on a testnet:
 
 ## Errors you may see
 
-None of these holds or sends anything, and the same `Idempotency-Key` is admitted afresh.
+None holds or sends anything; the same `Idempotency-Key` is admitted afresh.
 
 | Code | What it means and what to do |
 | --- | --- |
-| `400 FOK_MULTI_VENUE_UNSUPPORTED` | A sweep with `fok` or no `timeInForce`, or `fok` naming several accounts: fill-or-kill works at one venue. Send `ioc`. |
+| `400 FOK_MULTI_VENUE_UNSUPPORTED` | A sweep with `fok` or no `timeInForce`, or `fok` naming several accounts: fill-or-kill needs one venue. Send `ioc`. |
 | `400 INVALID_REQUEST` | `details.field` names it: `venues` with `smart` or `best` (use `filters.venues`), `routing` with a `marketQuoteId`, `best` on a limit order, or `filters` matching mainnet and testnet venues. |
-| `422 NO_ELIGIBLE_VENUE` | `details.reason` `noExecutableSource`: nothing can fill now, and `details.excluded` gives each venue's `reason`. `nothingWithinLimit`: none inside your bound; widen it or retry. |
+| `422 NO_ELIGIBLE_VENUE` | `details.reason` `noExecutableSource`: nothing can fill now (`details.excluded` gives each venue's `reason`). `nothingWithinLimit`: none inside your bound; widen it or retry. |
 | `422 SMART_ROUTING_UNAVAILABLE`, `422 POST_ONLY_WITH_TAKER_TIF` | A limit sweep with `gtc`, or with `postOnly`. Send `ioc` without `postOnly`. |
+| `409 VENUE_QUOTE_NOT_PRICED` | Without a quote, the venue has no price for your size; `details.cause` says why. |
 | `422 TIME_IN_FORCE_UNSUPPORTED` | `routing: "best"` with `gtd`: a market order never rests. Send `ioc` or `fok`. |
-| `503 ORDER_BOOK_UNAVAILABLE` | TetraFi's order book could not be read. Retry shortly with the same `Idempotency-Key`. |
+| `503 ORDER_BOOK_UNAVAILABLE` | Could not read TetraFi's order book. Retry shortly with the same key. |
 
 Every other code: [Error codes](/reference/error-codes).
 
@@ -108,12 +103,12 @@ Every other code: [Error codes](/reference/error-codes).
 
 <CardGroup cols={2}>
   <Card title="Place a market order" icon="bolt" href="/trade/market-orders">
-    Order one market quote inside your bound.
+    One market quote, inside your bound.
   </Card>
   <Card title="Get a price" icon="chart-line" href="/search/prices">
     Preview a sweep's cost per size.
   </Card>
   <Card title="Order lifecycle" icon="list-check" href="/trade/order-status">
-    Follow the order until it is final.
+    Follow it until it is final.
   </Card>
 </CardGroup>
