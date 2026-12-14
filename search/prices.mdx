@@ -1,48 +1,67 @@
 ---
 title: "Get a price"
 sidebarTitle: "Prices"
-description: "Read a market's two-sided books, one per source, before you ask for quotes, once or as a live stream. No venue is asked, and prices have their own rate limit."
+description: "Read a market's bids and asks from every source, once or as a live stream, without asking any venue."
 keywords: ["price", "price stream", "market data", "order book", "bid", "ask", "reference price", "server-sent events", "ETag", "GET /api/v1/prices", "prices/stream", "throttleMs", "delta", "snapshot"]
 ---
 
 import SearchPrices from '/snippets/samples/search-prices.mdx';
 import PriceStreamFollow from '/snippets/samples/price-stream-follow.mdx';
 
-A price read asks no venue, so use it to compare sources and size a trade before you spend a [quote request](/reference/rate-limits); what the answer holds is on [Price books](/search/price-books).
+You read one market's books, or follow up to 25 markets live. No venue is asked, and prices have their own [rate limit](/reference/rate-limits), apart from quote requests.
 
-**Needs:** `prices_read`, in **Read quotes** ([permissions](/authentication#permissions)). With `orders_read` your own resting orders show in `own`; with `quotes_read`, desks that answer only firm quotes show estimated prices.
+**In short**
+
+- Use a price to compare sources and size a trade before you ask for quotes.
+- A price cannot be ordered. To trade, request quotes or place an order.
+- What each part of the answer means is on [Price books](/search/price-books).
+
+**Needs:** `prices_read`, in **Read quotes** ([permissions](/authentication#permissions)). With `orders_read`, your own resting orders show in `own`. With `quotes_read`, OTC venues that answer only firm quotes show estimated prices.
 
 <View title="With the API" icon="code">
 
-## Steps
+## Read a price
 
 <Steps>
   <Step title="Read one market">
-    [`GET /api/v1/prices`](/api-reference/trading/get-prices) with `base` and `quote`, asset ids from [`GET /api/v1/assets`](/search/pairs-and-assets), such as `base=USDC&quote=USDT`.
+    Call [`GET /api/v1/prices`](/api-reference/trading/get-prices) with `base` and `quote`, such as `base=USDC&quote=USDT`. Both are asset ids from [`GET /api/v1/assets`](/search/pairs-and-assets).
 
     <SearchPrices />
   </Step>
   <Step title="Shape the answer">
-    Add query parameters ([every one](/api-reference/trading/get-prices)):
+    Add query parameters to change depth, fees, sources and sizes ([every one](/api-reference/trading/get-prices)).
+
+    <Accordion title="Query parameters and their defaults">
 
     | Parameter | Default and effect |
     | --- | --- |
-    | `depth` | Levels per side per source: 1 to 50, default 20. |
-    | `pricing` | `raw` (default), or `allIn`: your taker fee in an exchange's levels, a pool's network fee in the sweep. |
-    | `executable` | `any` (default) merges every live source; `now` only those that execute now. |
-    | `scope` | `connected` (default), or `all` to add the rest as `access: reference`, outside the merged book. |
-    | `network` | `mainnet` or `testnet`. Default: every class the deployment runs, named in `networkClasses`. |
+    | `depth` | Levels per side per source, from 1 to 50. Default 20. |
+    | `pricing` | `raw` (default). `allIn` puts your taker fee in an exchange's levels, and a pool's network fee in the sweep. |
+    | `executable` | `any` (default) merges every live source. `now` merges only sources that execute now. |
+    | `scope` | `connected` (default). `all` adds the other sources as `access: reference`, outside the merged book. |
+    | `network` | `mainnet` or `testnet`. The default is every class the deployment runs, named in `networkClasses`. |
     | `venues.include`, `venues.exclude` | Comma-separated venue ids ([which ids](/search/filter-and-sort#venues)). |
     | `sizes` | 1 to 8 base amounts for `sweep`, such as `0.5,5`. Default: \$100K, \$500K, \$1M, \$5M and \$10M. |
+
+    </Accordion>
   </Step>
   <Step title="Trade it">
-    A level has no id: [request quotes](/search/how-it-works) for your size, or place a [limit](/trade/limit-orders) or [market](/trade/market-orders) order.
+    A level has no id, so you cannot order it. [Request quotes](/search/how-it-works) for your size, or place a [limit](/trade/limit-orders) or [market](/trade/market-orders) order.
   </Step>
 </Steps>
 
-## Result
+## Check it worked
 
-The answer lists `sources` with their `bids` and `asks` (best first), `aggregated` (the merged book), `sweep` (each size's cost) and `referenceMid` (`null` with `referenceMidUnavailable` when unread). Send its `ETag` back in `If-None-Match` to get `304 Not Modified` when nothing changed.
+The answer holds the market's books:
+
+| Part | What it holds |
+| --- | --- |
+| `sources` | Each source with its `bids` and `asks`, best first. |
+| `aggregated` | The merged book. |
+| `sweep` | What each size would cost now. |
+| `referenceMid` | The reference mid price. It is `null`, with `referenceMidUnavailable`, when it could not be read. |
+
+To poll cheaply, send the answer's `ETag` back in `If-None-Match`. You get `304 Not Modified` when nothing changed.
 
 <Accordion title="A real answer, shortened">
 From a test workspace, `pricing=allIn&depth=3&sizes=1,50`:
@@ -80,12 +99,41 @@ From a test workspace, `pricing=allIn&depth=3&sizes=1,50`:
 
 ## Follow a market live
 
-[`GET /api/v1/prices/stream`](/api-reference/trading/stream-prices) watches up to 25 markets: `pairs` (1 to 25 `BASE:QUOTE`, comma-separated) replaces `base` and `quote`; every other parameter applies to each pair.
+Call [`GET /api/v1/prices/stream`](/api-reference/trading/stream-prices) to watch up to 25 markets at once. Send `pairs` instead of `base` and `quote`: 1 to 25 `BASE:QUOTE` values, comma-separated. Every other parameter applies to each pair.
 
-- **Frames:** each market's first frame is a `snapshot` with its `seq`; each later one a `delta`, a JSON Patch (`add`, `remove`, `replace`) to apply in order. `seq` rises by 1 per frame, at most every `throttleMs` (100 to 60000, default 250). `updates=snapshots` sends every frame whole, 80 to 170 KB each.
-- **Reconnect** when a frame lags its `computedAt` by seconds or a `seq` skips. A deep book's deltas run about 45 KB/s at the default: at `throttleMs=1000` a 30 KB/s link kept up.
-- **Limits:** a stream ends after 10 minutes. An API key or session holds at most 4 (a fifth answers `429 RATE_LIMITED`, `details.limit` `priceStreams`), a workspace 16 (`workspacePriceStreams`).
-- **Early end:** one `error` event, then close. Access is rechecked about every 15 seconds: a revoked or expired key ends with `AUTH_REQUIRED` (`details.reason` `invalidApiKey`); a change to the key's permissions, IP allowlist or signing with `OBSERVATION_AUTHORITY_REQUIRED` within about a second. After that, or `AUTHORIZATION_UNAVAILABLE`, connect again.
+- Each market's first frame is a `snapshot`. Each later frame is a `delta` that you apply to your copy, in order.
+- A stream ends after 10 minutes. Connect again to carry on.
+- Reconnect when a frame lags its `computedAt` by seconds, or when a `seq` skips.
+
+<Accordion title="How frames work: seq, throttleMs and updates">
+
+- A `delta` is a JSON Patch (`add`, `remove`, `replace`).
+- `seq` rises by 1 per frame. Frames come at most every `throttleMs`, from 100 to 60000 milliseconds, default 250.
+- `updates=snapshots` sends every frame whole, 80 to 170 KB each.
+- A deep book's deltas run about 45 KB/s at the default. At `throttleMs=1000`, a 30 KB/s link kept up.
+
+</Accordion>
+
+<Accordion title="How many streams you can hold">
+
+- An API key or session holds at most 4 streams. A fifth returns `429 RATE_LIMITED`, with `details.limit` `priceStreams`.
+- A workspace holds at most 16 streams (`workspacePriceStreams`).
+
+</Accordion>
+
+<Accordion title="When a stream ends early">
+
+A stream that ends early sends one `error` event, then closes. TetraFi rechecks access about every 15 seconds:
+
+| Cause | The stream ends with |
+| --- | --- |
+| The key is revoked or expired | `AUTH_REQUIRED`, with `details.reason` `invalidApiKey` |
+| The key's permissions, IP allowlist or signing changed. This ends the stream within about a second. | `OBSERVATION_AUTHORITY_REQUIRED` |
+| TetraFi could not check access | `AUTHORIZATION_UNAVAILABLE` |
+
+After any of these, connect again.
+
+</Accordion>
 
 ```bash Request
 curl -N "$TETRAFI_BASE_URL/api/v1/prices/stream?pairs=BTC:USDT,ETH:USDC&depth=1&throttleMs=1000" \
@@ -113,29 +161,29 @@ data: {"error":"AUTH_REQUIRED","docUrl":"https://tetrafi.mintlify.app/reference/
 
 ## Errors you may see
 
-| Code | What it means and what to do |
-| --- | --- |
-| `400 ASSET_UNKNOWN`, `VENUE_UNKNOWN` | A value is not in the catalogue. Use values from `GET /api/v1/assets`. |
-| `400 INVALID_REQUEST` | A missing, unknown or repeated parameter, or a value out of range; `details.field` names it. |
-| `403 INSUFFICIENT_SCOPE` | The key lacks `prices_read`. Use a key with Read quotes. |
-| `429 RATE_LIMITED` | Too many price reads (`details.limit` `prices`) or streams (`priceStreams`). Wait `Retry-After` seconds, or close a stream. |
-| `503 PRICES_ELIGIBILITY_WARMING` | Your workspace's prices are still loading. Retry after `Retry-After` (about 1 second). |
-| `503 PRICES_OWN_ORDERS_UNAVAILABLE` | Your resting orders on the pair could not be read (`ownOrdersUnreadable`), or number over 1,000 (`ownOrdersBeyondBound`). Read again shortly, or with a key without `orders_read`. |
+| Code | What it means | What to do |
+| --- | --- | --- |
+| `400 ASSET_UNKNOWN`, `VENUE_UNKNOWN` | A value is not in the catalogue. | Use values from `GET /api/v1/assets`. |
+| `400 INVALID_REQUEST` | A parameter is missing, unknown or repeated, or a value is out of range. | Fix the parameter that `details.field` names. |
+| `403 INSUFFICIENT_SCOPE` | The key lacks `prices_read`. | Use a key with Read quotes. |
+| `429 RATE_LIMITED` | Too many price reads (`details.limit` `prices`) or streams (`priceStreams`). | Wait `Retry-After` seconds, or close a stream. |
+| `503 PRICES_ELIGIBILITY_WARMING` | Your workspace's prices are still loading. | Retry after `Retry-After`, about 1 second. |
+| `503 PRICES_OWN_ORDERS_UNAVAILABLE` | TetraFi could not read your resting orders on the pair (`ownOrdersUnreadable`), or they number over 1,000 (`ownOrdersBeyondBound`). | Read again shortly, or use a key without `orders_read`. |
 
-Every other code: [Error codes](/reference/error-codes). The [full script](https://github.com/TetraFi/docs/blob/main/samples/http/search-basics.sh) reads a market's books, placing no order.
+Every other code is in [Error codes](/reference/error-codes). The [full script](https://github.com/TetraFi/docs/blob/main/samples/http/search-basics.sh) reads a market's books and places no order.
 
 </View>
 
 <View title="In the app" icon="browser">
 
-## Steps
+## Read a price
 
 <Steps>
   <Step title="Choose the pair">
     In **Trade**, choose the pair at the top of the page. The **Book** panel shows the best bid and offer, marked **Live**, with the spread between them.
   </Step>
   <Step title="Read the book">
-    **Sizes** shows the best bid and offer per size; **Depth** shows the levels. **All-in** puts each account's taker fee in the price. **Firm** keeps only firm liquidity. The venue marks under the book are the sources: open one for its state, fee and age.
+    **Sizes** shows the best bid and offer per size, and **Depth** shows the levels. **All-in** puts each account's taker fee in the price. **Firm** keeps only firm liquidity. The venue marks under the book are the sources. Open one to see its state, fee and age.
   </Step>
   <Step title="Trade">
     In the **Quote** tab, select **Request quotes** ([Order a firm quote](/trade/request-for-quote)), or place an order on the book in the **Order** tab.
