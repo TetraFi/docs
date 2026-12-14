@@ -1,50 +1,93 @@
 ---
 title: "Price books"
 sidebarTitle: "Price books"
-description: "What a price read holds: one book per source, how each source's levels execute, the merged book across venues, and what each size costs in the sweep."
+description: "What a price read holds: one book per source, the merged book, and what each size costs now."
 keywords: ["price book", "order book", "sources", "sizeMeaning", "depth", "tier", "executable", "aggregated", "merged book", "sweep", "referenceMid", "offMarket", "pools", "execution", "walkBook"]
 ---
 
-A [price read](/search/prices) holds one book per **source** (each venue account or public book you can use), merges them and prices a few sizes across them. **A price is never firm and has no id**: to trade, request a quote, or place a limit order where the venue takes one.
+A price book is one source's bids and asks for a pair. A [price read](/search/prices) holds one book per source, merges them, and prices a few sizes across them.
 
-**Prices, quotes or a stream of them?** [How quotes work](/search/firmness-and-lifetime) compares them; your own orders come by [webhook](/trade/webhooks).
+| Part of the answer | What it holds |
+| --- | --- |
+| `sources` | One book per source: each venue account or public book you can use. |
+| `aggregated` | The merged book: every live source you can use, by price. |
+| `sweep` | What each size would cost now, from the best mix of sources. |
+
+**In short**
+
+- A price is never firm and has no id. To trade, request a quote, or place a limit order where the venue takes one.
+- The merged book holds every live source you can use.
+- `execution` says how each part would run, and whether the venue can decline it.
+- To compare prices, quotes and quote streams, read [How quotes work](/search/firmness-and-lifetime). Your own orders come by [webhook](/trade/webhooks).
 
 ## Sources
+
+Each source is a venue account or a public book. Read its `status` before you use its levels: only `live` is current.
+
+<Accordion title="Every field on a source">
 
 | Field | What it says |
 | --- | --- |
 | `kind` | `exchange`, `dealer` or `amm`. |
-| `executable` | `firm` (a desk tier, fill-or-kill at its price now), `marketable` (exchange depth), `withinLimit` (fill-or-kill within a limit; the venue may re-price) or `indicative` (ask for a firm quote). |
-| `sizeMeaning` | `depth`: levels add up, and a size walks them best first. `tier`: each level prices exactly that size; a size takes the smallest tier at or above it, never a sum. |
-| `status` | `live`, `stale` (past `staleAfter`, levels kept), `resyncing`, `offline`, `onRequest` (a desk that prices only when asked reads `status: onRequest` with empty books: a quote request asks it), `warming` (read again in a few seconds) or `unavailable`, each with `statusReason`. With `statusReason: rateBudget`, `nextReadBy` estimates the next live read. |
-| `access` | `connected` (your venue account; a book that only prices another product reads `access: connected` with no `accountId`), `public` (a public book you may use) or `reference` (with `scope=all`: for comparison only). |
-| `accountId` | The venue account (`acct_…`) an order's `venues` takes; `null` for a public book or a wallet venue. `sourceId` is not an account id. |
-| `fee` | `basis`: `account` (your rate), `public`, `includedInPrice` (desk prices are all-in), `perExecution` (a pool: `networkFee` on its cheapest pool, `networkFeeMax` on its costliest) or `unknown`. An unknown rate is absent, never 0. |
+| `executable` | `firm`: an OTC venue's tier, fill-or-kill at its price now. `marketable`: exchange depth. `withinLimit`: fill-or-kill within a limit, and the venue may re-price. `indicative`: ask for a firm quote. |
+| `sizeMeaning` | `depth`: levels add up, and a size walks them best first. `tier`: each level prices exactly that size. A size takes the smallest tier at or above it, never a sum. |
+| `status` | `live`, `stale`, `resyncing`, `offline`, `onRequest`, `warming` or `unavailable`, each with `statusReason`. The next toggle says what each one means. |
+| `access` | `connected`: your venue account. `public`: a public book you may use. `reference`: with `scope=all`, for comparison only. A book that only prices another product reads `access: connected` with no `accountId`. |
+| `accountId` | The venue account (`acct_…`) that an order's `venues` takes. It is `null` for a public book or a wallet venue. `sourceId` is not an account id. |
+| `fee` | Its `basis` is `account` (your rate), `public`, `includedInPrice` (OTC prices are all-in), `perExecution` or `unknown`. For a pool, `perExecution` gives `networkFee` on its cheapest pool and `networkFeeMax` on its costliest. An unknown rate is absent, never 0. |
 | `venue` | `id` (`binance-orderbook-testnet`), `name`, `executionTypeId` and `networkClass`. Match a venue across network classes by `executionTypeId`, never by parsing `id`. |
-| `own` | Your working orders resting on this source, for display; absent without a venue account or `orders_read`. |
+| `own` | Your working orders resting on this source, for display. It is absent without a venue account or `orders_read`. |
 
-- **Account data:** `funding` and `balances` show only in the app, to members who may see balances; an API key never receives them.
-- **Pools:** a venue with several pools on the pair (Curve's 3pool, Uniswap's fee tiers) is one source; `pools` gives each pool's verdict (`live`, `stale` or `unavailable` with a `statusReason` such as `outsideReferenceBand`). A failing pool is left out alone, never the venue. Match a pool by `address`, never by `name`.
+</Accordion>
+
+<Accordion title="What each source status means">
+
+| `status` | Meaning |
+| --- | --- |
+| `live` | A current book. |
+| `stale` | Past `staleAfter`. The levels are kept. |
+| `resyncing`, `offline`, `unavailable` | `statusReason` says why. |
+| `onRequest` | An OTC venue that prices only when asked reads `status: onRequest` with empty books. A quote request asks it. |
+| `warming` | Read again in a few seconds. |
+
+With `statusReason: rateBudget`, `nextReadBy` estimates the next live read.
+
+</Accordion>
+
+<Accordion title="Pools, account data and unknown values">
+
+- **Pools:** a venue with several pools on the pair is one source, such as Curve's 3pool or Uniswap's fee tiers. `pools` gives each pool's verdict: `live`, `stale` or `unavailable`, with a `statusReason` such as `outsideReferenceBand`. A failing pool is left out alone, never the venue. Match a pool by `address`, never by `name`.
+- **Account data:** `funding` and `balances` show only in the app, to members who may see balances. An API key never receives them.
 - **Open sets:** treat a value you do not know as other ([Conventions](/reference/conventions#values)).
+
+</Accordion>
 
 ## The merged book
 
-`aggregated` merges every live source you can use, across venues and networks, by price. Each level's `by` names every part (`sourceId`, `size`, `execution`, `accountId`, `venue`).
+`aggregated` merges every live source you can use, across venues and networks, by price. Each level's `by` names every part: `sourceId`, `size`, `execution`, `accountId` and `venue`.
 
-- **Exchange depth** joins level by level; **a pool** at its execution prices.
-- **A desk's size tiers** join as marginal depth: tiers of 5, 20 and 100 add 5, then 15, then 80: 100 in all, never 125.
-- **Off-market sources:** more than 100 bps from `referenceMid`, a source stays in `sources` with `excluded: offMarket` and joins nothing.
-- **Pricing-only books:** a connected book that only prices another product (VALR's order book prices VALR RFQ) reads `tradeMode: quoteOnly`, `quoteOnlyReason: pricingBookOnly` and `excluded: pricingBookOnly`.
-- **Window:** `aggregated.window` groups the book in `step` rows out to $10M a side, 50 bps from the mid, or the book's end.
+<Accordion title="How each kind of source joins the merged book">
+
+- **Exchange depth** joins level by level. **A pool** joins at its execution prices.
+- **An OTC venue's size tiers** join as marginal depth. Tiers of 5, 20 and 100 add 5, then 15, then 80: 100 in all, never 125.
+- **Off-market sources:** a source more than 100 bps from `referenceMid` stays in `sources` with `excluded: offMarket`, and joins nothing.
+- **Pricing-only books:** a connected book that only prices another product reads `tradeMode: quoteOnly`, `quoteOnlyReason: pricingBookOnly` and `excluded: pricingBookOnly`. For example, VALR's order book prices VALR RFQ.
+- **Window:** `aggregated.window` groups the book in `step` rows. It reaches out to $10M a side, 50 bps from the mid, or the book's end.
+
+</Accordion>
 
 ## The sweep
 
-`sweep` prices each size now, on both sides, from the best mix of sources: exchange depth best first, plus at most one tier per desk. It is a price walk, not an order; to order across venues see [Smart routing](/trade/route-across-venues).
+`sweep` prices each size now, on both sides, from the best mix of sources. It takes exchange depth best first, plus at most one tier per OTC venue. It is a price walk, not an order. To order across venues, see [Smart routing](/trade/route-across-venues).
 
-- **Fills:** each reads `status` `full`, `partial` or `none`, with `averagePrice`, `limitPrice` (the worst level it touches) and `by`.
-- **Pool fees:** a pool's network fee is paid once per swap and included in `averagePrice`, so a small size skips a pool whose fee outweighs its better price. A pool's part names its `pool` (`"USDC/USDT 0.01%"`, `"DAI/USDC/USDT StableSwap"`).
-- **No USD price:** `sweep` is empty and `sweepReason` says why.
+<Accordion title="How to read a sweep: fills, pool fees and gaps">
+
+- **Fills:** each side reads `status` `full`, `partial` or `none`. It also gives `averagePrice`, `limitPrice` (the worst level it touches) and `by`.
+- **Pool fees:** a pool's network fee is paid once per swap and included in `averagePrice`. So a small size skips a pool whose fee outweighs its better price. A pool's part names its `pool`, such as `"USDC/USDT 0.01%"` or `"DAI/USDC/USDT StableSwap"`.
+- **No USD price:** `sweep` is empty, and `sweepReason` says why.
 - **Your own walk:** the SDK's `walkBook(levels, side, amount, sizeMeaning)` prices a size on one source.
+
+</Accordion>
 
 ## How a part executes
 
@@ -53,13 +96,13 @@ A [price read](/search/prices) holds one book per **source** (each venue account
 | `execution` | Runs as | Can the venue decline |
 | --- | --- | --- |
 | `bookIocFok` | An exchange order, immediate or fill-or-kill | No |
-| `dealerFokWithinLimit` | A desk fill-or-kill within your limit | Only where `lastLook` is `declared` |
-| `dealerAskThenExecute` | A firm ask to the desk, then the order | Yes: the desk may answer another price, or none |
+| `dealerFokWithinLimit` | An OTC fill-or-kill within your limit | Only where `lastLook` is `declared` ([last look](/search/firmness-and-lifetime#last-look-and-execution-style)) |
+| `dealerAskThenExecute` | A firm ask to the OTC venue, then the order | Yes: the venue may answer another price, or none |
 | `ammMinOut` | A swap with your minimum out | No, but it reverts below your minimum |
 
-## Related
+## Next
 
 <CardGroup cols={2}>
   <Card title="Get a price" icon="chart-line" href="/search/prices">Read a market's books, once or live.</Card>
-  <Card title="Quotes: firmness and lifetime" icon="clock" href="/search/firmness-and-lifetime">What a quote commits to, unlike a price.</Card>
+  <Card title="How quotes work" icon="clock" href="/search/firmness-and-lifetime">What a quote commits to, unlike a price.</Card>
 </CardGroup>
