@@ -69,7 +69,6 @@ const PENDING_TRIM = {
   'search/firmness-and-lifetime': 1779,
   'trade/slippage': 1200, // grew 2026-12-14: took the bound and desk-ask rules from trade/market-orders
   'trade/settlement-and-credit': 2092,
-  'trade/wallets-and-accounts': 1330,
   'trade/errors': 1487,
   'search/prices': 2409,
   'search/how-it-works': 3621,
@@ -77,7 +76,6 @@ const PENDING_TRIM = {
   'trade/request-for-quote': 612,
   'trade/limit-orders': 1716,
   'trade/orders': 2867,
-  'trade/sign-with-your-own-wallet': 2394,
   'trade/balances': 1499,
   'trade/trade-history': 536,
   'trade/webhooks': 1417,

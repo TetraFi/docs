@@ -1,56 +1,30 @@
 ---
-title: "Handle errors and refusals"
-description: "Every TetraFi API refusal uses one JSON error body. Read its code and decide whether to fix the request, retry it or recover the order."
-keywords: ["error codes", "error body", "error handling", "refusal", "4xx", "5xx", "Retry-After", "retryable", "requestId", "placementEffect", "idempotency", "rate limit", "INSUFFICIENT_PERMISSION", "next"]
+title: "Errors and recovery"
+description: "Every TetraFi API refusal uses one JSON error body. Read its code, whether the order placed and what next says, and decide whether to fix the request, retry it or recover the order."
+keywords: ["error codes", "error body", "error handling", "refusal", "4xx", "5xx", "Retry-After", "retryable", "requestId", "placementEffect", "idempotency", "rate limit", "INSUFFICIENT_PERMISSION", "next", "notRequestable"]
 ---
 
 import ErrorsParse from '/snippets/samples/errors-parse.mdx';
 import ErrorsWrongWorkspace from '/snippets/samples/errors-wrong-workspace.mdx';
 
-Every refusal tells you why it happened. It also says whether to fix the request, retry it or recover an order that may exist.
+Every refusal says why it happened, and whether to fix the request, retry it, or recover an order that may exist. **Match on `error`, the stable code, never on `message`.** Every refusal, `413` and `415` included, has the same JSON shape.
 
-<View title="In the app" icon="browser">
-
-The app shows each refusal in plain words, with what to do next. Common ones: [If something goes wrong](/quickstart#if-something-goes-wrong).
-
-</View>
-
-<View title="With the API" icon="code">
-
-Every refusal, `413` and `415` included, has the same JSON shape.
+<Warning>
+**A timeout or `5xx` on an order is not a refusal.** The order may be placed: [recover it by its quote](/trade/orders#recover-an-order-by-its-quote), and never resend it with a new `Idempotency-Key`.
+</Warning>
 
 ## Decide what to do
 
 | Answer | What to do |
 | --- | --- |
-| An order times out | It may be placed. [Recover it by its quote](/trade/orders#retries-and-recovery); never resend with a new key. |
 | An order refusal | Read `details.placementEffect`, not the status ([below](#did-the-order-place)). |
 | `409` | Change the state first. Retry only where the code says so (`ORDER_IN_PROGRESS`). |
-| `429` | Wait `Retry-After` unless the code says otherwise ([limits](/reference/rate-limits)). |
-| `503` | Retry after `Retry-After` (else 1–2 s, with backoff), signing again. |
-| `408`, `500`, `502`, `504`, timeout | Outcome unknown. Read a write back first; retry with backoff when `retryable` is `true`. |
+| `429` | Wait `Retry-After` unless the code says otherwise ([limits](/reference/rate-limits)); `details.retryAfter` is an ISO 8601 duration that can carry a fraction, such as `PT1.5S`. Sending sooner is refused again. |
+| `503` | Retry after `Retry-After` (else 1–2 s, with backoff), signing again with a new timestamp and nonce. |
+| `408`, `500`, `502`, `504`, timeout | Outcome unknown: `details.reason` names the part that failed, such as `storageUnavailable`. A read: retry with backoff. A write: read it back first, and retry with backoff only when `retryable` is `true`. Quote `requestId` if it persists. |
 | Any other `4xx` | Do not retry. Fix the request, or act on [`next`](#what-next-tells-you). |
 
-## Did the order place?
-
-A `4xx` can follow a send, so an order refusal states its effect in `details.placementEffect`.
-
-<Accordion title="Each placementEffect value">
-
-| `placementEffect` | What to do |
-| --- | --- |
-| `noOrder` | This request placed nothing. With `details.idempotencyKeyUse` `notRead`, it was refused before its key was read: an earlier attempt under that key may have placed, so recover it first. |
-| `placed` | An order exists: `details.orderId` names it. Read it; never place it again. |
-| `uncertain`, absent or unknown | An order may exist. Recover it by its quote; never resend with a new `Idempotency-Key`. |
-
-</Accordion>
-
 ## Read a refusal
-
-**Match on `error`**, the stable code, and look it up in the [error-code reference](/reference/error-codes). Never match on `message`.
-
-<AccordionGroup>
-  <Accordion title="Every field">
 
 ```json
 {
@@ -64,19 +38,19 @@ A `4xx` can follow a send, so an order refusal states its effect in `details.pla
 }
 ```
 
-<ResponseField name="error" type="string" required>The stable code. Match on it.</ResponseField>
-<ResponseField name="message" type="string" required>For people. Show or log it, never match on it.</ResponseField>
-<ResponseField name="requestId" type="string">The `X-Request-Id` header. Log it; quote it to support.</ResponseField>
-<ResponseField name="timestamp" type="string" required>When it was refused, RFC 3339 UTC.</ResponseField>
-<ResponseField name="docUrl" type="string" required>The code's reference entry.</ResponseField>
-<ResponseField name="retryable" type="boolean" required>Whether the same request, unchanged, may succeed later. `false` means change something first.</ResponseField>
-<ResponseField name="next" type="object">The way forward, when there is one.</ResponseField>
-<ResponseField name="details" type="object">Optional detail. Its keys are per code and can grow: read the camelCase keys you know and ignore the rest. `details.value` names a refused value, `details.reason` says why, `details.retryAfter` how long to wait. `details.legId`, `details.stepId` and `details.venueId` name the leg, step or venue a refusal is about, so one refusal on a route over several venues (coming) says which part failed.</ResponseField>
+| Field | What it is |
+| --- | --- |
+| `error` | The stable code. Match on it, and look it up in the [error-code reference](/reference/error-codes). |
+| `message` | For people. Show or log it; never match on it. |
+| `requestId` | The `X-Request-Id` header. Log it; quote it to support. |
+| `timestamp` | When it was refused, RFC 3339 UTC. |
+| `docUrl` | The code's reference entry. |
+| `retryable` | Whether the same request, unchanged, may succeed later. `false` means change something first. |
+| `next` | The way forward, when there is one ([below](#what-next-tells-you)). |
+| `details` | Optional, per code, and it can grow: read the camelCase keys you know and ignore the rest. `details.value` names a refused value, `details.reason` says why, `details.retryAfter` how long to wait. `details.legId`, `details.stepId` and `details.venueId` name the leg, step or venue a refusal is about, so one refusal on a route over several venues (coming) says which part failed. |
 
-  </Accordion>
-  <Accordion title="Example bodies">
-
-One refusal of each class. `details` keys are the ones each code's [reference entry](/reference/error-codes) names.
+<AccordionGroup>
+  <Accordion title="Example bodies: validation, conflict, permission">
 
 <CodeGroup>
 
@@ -124,9 +98,9 @@ One refusal of each class. `details` keys are the ones each code's [reference en
 </CodeGroup>
 
   </Accordion>
-  <Accordion title="Example">
+  <Accordion title="Example: act on a code">
 
-Act on the code of a quote for an asset TetraFi does not list:
+Act on the code of a quote for an asset TetraFi does not list, then on a request for the wrong workspace. The [full script](https://github.com/TetraFi/docs/blob/main/samples/http/errors.sh) provokes three refusals and places no order.
 
 <ErrorsParse />
 
@@ -139,8 +113,22 @@ use values from GET /api/v1/assets:
  {"value":"NOT_AN_ASSET","remedy":"Use an asset listed by GET /assets."}
 ```
 
+<ErrorsWrongWorkspace />
+
   </Accordion>
 </AccordionGroup>
+
+## Did the order place?
+
+A `4xx` can follow a send, so an order refusal states its effect in `details.placementEffect`.
+
+| `placementEffect` | What to do |
+| --- | --- |
+| `noOrder` | This request placed nothing. With `details.idempotencyKeyUse` `notRead`, it was refused before its key was read: an earlier attempt under that key may have placed, so recover it first. |
+| `placed` | An order exists: `details.orderId` names it. Read it; never place it again. |
+| `uncertain`, absent or unknown | An order may exist. Recover it by its quote; never resend with a new `Idempotency-Key`. |
+
+Two refusals mean the request ran: `503 ORDER_RECORDED_READ_UNAVAILABLE` (the order was placed, but reading it back failed: read `details.readTarget`, never place it again) and `500 IDEMPOTENT_ANSWER_UNAVAILABLE` (read the resource before you retry). After `409 IDEMPOTENCY_OUTCOME_UNKNOWN`, stop sending that key and read the resource back (`details.readTarget`); use a new key only once that read shows nothing happened. The full retry rules: [Retry and recover an order](/trade/orders#retries-and-recovery).
 
 ## What next tells you
 
@@ -155,46 +143,19 @@ use values from GET /api/v1/assets:
 
 ## Codes you do not know
 
-New codes can appear at any time. Handle one by its status class ([compatibility](/compatibility#what-your-client-should-do)), show `message` and log `requestId`.
+New codes can appear at any time. Handle one by its status class ([compatibility](/compatibility#what-your-client-should-do)), show `message` and log `requestId`. Every code, by product area: [Error codes](/reference/error-codes). The ones any request can meet (credentials, workspace, permissions, rate limits, capacity) are under [Requests, keys and access](/reference/errors/requests-keys-and-access); placing and cancelling orders under [Orders](/reference/errors/orders).
 
-## Refusals on any request
+## A permission nobody can request
 
-<AccordionGroup>
-  <Accordion title="Every code">
+`403 INSUFFICIENT_PERMISSION` names the permission the key's owner lacks in `details.permission`, or lists in `details.anyOf` the ones any of which will do, narrowest first: ask a workspace admin for it, or for the first. When none can be asked for, `details.requestable` is `false` and `details.notRequestable` says why:
 
-| Status and code | When, and what to do |
+| `notRequestable` | What to do |
 | --- | --- |
-| 401 `AUTH_REQUIRED` | Not authenticated. `details.reason`: `missingCredentials`, `invalidApiKey` (unknown or revoked), `apiKeyExpired`, or a [signing reason](/authentication#sign-requests). Act on `details.reason`; treat an unknown one as "fix the credentials". |
-| 400 `WORKSPACE_REQUIRED` | A session, or a key bound to no workspace, sent no `X-Workspace-Id`. Send it. |
-| 400 `WORKSPACE_ID_INVALID`, 403 `WORKSPACE_SCOPE_MISMATCH`, 404 `WORKSPACE_NOT_FOUND` | The workspace header or path is not a workspace id, or not yours. A key is bound to one workspace: it may leave `X-Workspace-Id` out, and `details` carries the key's workspace and the requested one. Use the `workspaceId` from [`GET /api/v1/me`](/api-reference/auth/get-current-credential). |
-| 403 `WORKSPACE_NOT_ACTIVE` | The workspace is suspended or deactivated. Contact support. |
-| 403 `CAPABILITY_BLOCKED`, 503 `CAPABILITY_UNAVAILABLE` | The workspace cannot do this yet, or that could not be read. `details` lists each blocker in `capabilityBlockers`: fix each ([Before your first trade](/before-you-trade#complete-your-company-details)); retry a `503` shortly. |
-| 403 `IP_NOT_ALLOWED` | Outside the key's IP allowlist. Send from an allowed address. |
-| 403 `INSUFFICIENT_SCOPE` | The key lacks this call's permission. Use a key with it ([Permissions](/authentication#permissions)). |
-| 403 `INSUFFICIENT_PERMISSION` | The key's owner does not hold the permission. `details.permission` names it, or `details.anyOf` lists the ones any of which will do, narrowest first: ask a workspace admin for it, or for the first. When none can be asked for, `details.requestable` is `false` and `details.notRequestable` says why: `blocked` (an administrator blocked it for you: ask a workspace owner to review the block), `approvalRequired` (an administrator grants it only through an access change: ask one to start it) or `notApplicable` (it cannot be held here, by this key, or by a service account: nothing to ask for). Treat an unknown `notRequestable` as `notApplicable`. A `CAPABILITY_BLOCKED` for a missing role permission carries the same fields. [Example](#a-permission-nobody-can-request). |
-| 403 `VENUE_TRADE_SCOPE_REQUIRED`, `VENUE_TRADE_KEY_DISABLED`, `VENUE_TRADE_SIGNATURE_REQUIRED` | A venue-account trade by a key without venue trading, with it off, or unsigned ([Trade on your venue accounts](/authentication#trade-on-your-venue-accounts)). |
-| 403 `VENUE_TRADE_KEY_CHANGED` | The key's venue trading changed mid-request. Send it again. |
-| 413 `REQUEST_BODY_TOO_LARGE`, 415 `UNSUPPORTED_CONTENT_TYPE` | The body is too large, or not `application/json`. Fix the body or header. |
-| 429 `RATE_LIMITED` | A limit is used up, or TetraFi is briefly at capacity. Wait `Retry-After` seconds; `details.retryAfter` is an ISO 8601 duration that can carry a fraction, such as `PT1.5S`. Sending sooner is refused again. |
-| 503 `API_KEY_UNAVAILABLE`, `AUTHORIZATION_UNAVAILABLE`, `KEY_AUTHORITY_UNAVAILABLE`, `VENUE_TRADE_KEY_UNAVAILABLE` | The key or workspace could not be checked. Sign again with a new timestamp and nonce, then retry. |
-| 400 `VENUE_CLIENT_ERROR` | The venue refused the order request. `details.reason` is our [source reason](/reference/error-codes) for it (`venueRefusedUnlisted` when it has none) and `details.venueCode` the venue's own code. Request a new quote, or choose another venue. |
-| 503 `SERVICE_BUSY` | The server shed this request for capacity before doing anything; nothing changed. `details.reason` is `busy`, `deadline` or `memory` (the server is under memory pressure), an open set. Retry the same request after `Retry-After`. |
-| 408 `REQUEST_TIMEOUT`, 500 `INTERNAL_ERROR`, 503 `SERVICE_UNAVAILABLE` | It may not have completed; `details.reason` names the part that failed, such as `storageUnavailable`. A read: retry with backoff. A write: read the resource back first (an order: [by its quote](/trade/orders#recover-an-order-by-its-quote)). Quote `requestId` if it persists. |
-| 409 `IDEMPOTENT_SECRET_ALREADY_SHOWN` | A retry with the same `Idempotency-Key` of a call that created a secret: the resource exists (`details.resourceId`), and its secret was shown once and is not stored. Use the secret from the first answer, or rotate or reissue that resource. |
-| 500 `IDEMPOTENT_ANSWER_UNAVAILABLE` | The request ran, but its answer could not be read. Read the resource before you retry; never send it again with a new `Idempotency-Key`. |
-| 409 `IDEMPOTENCY_OUTCOME_UNKNOWN` | The first request with this `Idempotency-Key` may or may not have taken effect, and retrying the key can never tell. No `Retry-After`. Stop sending this key. Read the resource back (`details.readTarget` names the read), and use a new key only once that read shows nothing happened. |
+| `blocked` | An administrator blocked it for you: ask a workspace owner to review the block. |
+| `approvalRequired` | It is granted only through an access change: ask an administrator to start one. |
+| `notApplicable` | It cannot be held here, by this key, or by a service account: nothing to ask for. Treat an unknown value as this. |
 
-  </Accordion>
-  <Accordion title="Example: the wrong workspace">
-
-<ErrorsWrongWorkspace />
-
-  </Accordion>
-</AccordionGroup>
-
-### A permission nobody can request
-
-An administrator blocked this member's view of settlements, so there is nothing to request. Ask a workspace owner to review the block.
+A `CAPABILITY_BLOCKED` for a missing role permission carries the same fields. Here an administrator blocked this member's view of settlements:
 
 ```json
 {
@@ -219,47 +180,19 @@ An administrator blocked this member's view of settlements, so there is nothing 
 
 ## Refusals by task
 
-Each guide lists the refusals of its own calls.
+Each how-to lists the refusals its readers meet: [quotes](/search/how-it-works#refusals), [prices](/search/prices#refusals), [requotes](/search/firmness-and-lifetime#refusals), [market orders](/trade/market-orders#errors-you-may-see), [firm quotes](/trade/request-for-quote#errors-you-may-see), [limit orders](/trade/limit-orders#errors-you-may-see), [cancel or adjust](/trade/cancel-or-adjust#errors-you-may-see), [retries](/trade/orders#errors-you-may-see), [subscriptions](/trade/quote-subscriptions#refusals), [sources](/trade/choose-source-and-destination#errors-you-may-see), [balances and fees](/trade/balances#refusals), [settlement](/trade/settlement-and-credit#refusals) and [webhooks](/trade/webhooks#errors-you-may-see). A venue missing from a quote answer is not a refusal: [its `sources` line](/search/how-it-works#sources-why-a-venue-did-or-did-not-quote) says why.
 
-<Accordion title="Where each guide lists its refusals">
+<Note>
+The app shows each refusal in plain words, with what to do next. Common ones: [If something goes wrong](/quickstart#if-something-goes-wrong).
+</Note>
 
-[Quotes](/search/how-it-works#refusals), [prices](/search/prices#refusals), [requotes](/search/firmness-and-lifetime#refusals), [orders](/trade/orders#refusals), [market orders](/trade/market-orders#errors-you-may-see), [limit orders](/trade/limit-orders#refusals), [subscriptions](/trade/quote-subscriptions#refusals), [sources](/trade/wallets-and-accounts#when-a-source-is-refused), [balances and fees](/trade/balances#refusals), [settlement](/trade/settlement-and-credit#refusals) and [webhooks](/trade/webhooks#refusals).
-
-A venue missing from a quote answer is not a refusal: [its `sources` line](/search/how-it-works#sources-why-a-venue-did-or-did-not-quote) says why.
-
-</Accordion>
-
-<Accordion title="Execution refusals">
-
-| Code or value | Means | Do |
-| --- | --- | --- |
-| `422 PRICE_OUTSIDE_VENUE_BAND` | A limit or protective price is outside the venue's band; `details.band` is the range now. With `details.cause` `spreadWiderThanBand`, the spread is wider than the band. | Price inside `details.band`; or retry when the book is tighter ([Slippage](/trade/slippage)) |
-| `409 VENUE_BALANCE_HELD_BY_OTHER_ORDER` | Another TetraFi order on the account holds these funds; `details.otherOrderId` when you may read it. Never resized. | Cancel or wait for that order, or use less |
-| `503 ORDER_RULES_UNAVAILABLE` | The venue's order rules for the market could not be read; nothing sent. | Retry shortly |
-| `venueRulesUnread` (a `sources` reason) | The venue's minimum for this pair could not be read, so it was not quoted. | Request again in a minute, or choose another venue |
-| `422 BELOW_MIN_QUANTITY`, `422 BELOW_MIN_NOTIONAL` | Below the venue's own minimum. | Send at least `details.nearestAbove` ([Exact amounts](/trade/exact-amounts)) |
-| `400 PROTECTION_REQUIRED` | The order needs a protection here: it fixes what it receives, or its venue takes no unprotected market order. `details.field` names what to send. | Add `slippageBps` or `maxPay` |
-| `422 TIME_IN_FORCE_UNSUPPORTED` | The venue does not take that `timeInForce`, for example `fok` on an unprotected order. | Send one of `details.anyOf` |
-| `422 NO_ELIGIBLE_VENUE` | `routing: "best"` or a sweep found no venue to execute now; `details.excluded` gives each one's reason. | Fix a reason (fund, connect, amount), or widen `filters` |
-| `503 ORDER_RECORDED_READ_UNAVAILABLE` | The order was placed, but reading it back failed (`details.orderId`). | Never place it again: read `details.readTarget` |
-| `waitingForRateLimit` in a halt's `ordersNotStopped[]` | That order's cancel waits for the venue's rate limit; TetraFi sends it at `retryAt`. | Nothing: it keeps sending until the venue confirms |
-| A held route (`next.middleAssetHeld`) | A two-leg route's second leg did not fill; it holds the middle asset. | Retry, sell back or keep ([Choose how to execute](/trade/ways-to-execute)) |
-
-</Accordion>
-
-<Accordion title="Example script">
-  The [full script](https://github.com/TetraFi/docs/blob/main/samples/http/errors.sh) provokes three refusals and places no order.
-</Accordion>
-
-</View>
-
-## Next
+## Related
 
 <CardGroup cols={2}>
   <Card title="Error codes" icon="list" href="/reference/error-codes">
     Every code and its `details`.
   </Card>
-  <Card title="Retries and recovery" icon="rotate" href="/trade/orders#retries-and-recovery">
+  <Card title="Retry and recover an order" icon="rotate" href="/trade/orders">
     Retry orders safely.
   </Card>
 </CardGroup>

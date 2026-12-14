@@ -1,0 +1,128 @@
+---
+title: "Choose what a trade spends and where it delivers"
+sidebarTitle: "Choose source and destination"
+description: "Read what each quote trades from and how it is funded, name a trading wallet or venue account with source, and send the output elsewhere with deliverTo."
+keywords: ["trading source", "sourceOptions", "source", "tradingWallets", "preferredWallets", "deliverTo", "tradingSource", "fundingModel", "walletSelection", "sourceRefusal", "pay from", "receive in", "grantedNetworks", "SOURCE_NOT_OWNED"]
+---
+
+import TradingSourceOptions from '/snippets/samples/trading-source-options.mdx';
+import TradingSourceRequest from '/snippets/samples/trading-source-request.mdx';
+import TradingSourceRefusal from '/snippets/samples/trading-source-refusal.mdx';
+import TradingSourceFunding from '/snippets/samples/trading-source-funding.mdx';
+import WalletsDeliverTo from '/snippets/samples/wallets-deliver-to.mdx';
+import MeOrganisationWallets from '/snippets/samples/me-organisation-wallets.mdx';
+
+Every quote says where it trades from, how it is funded and where the output goes. Your defaults apply: send `source` and `deliverTo` only to change them. Who signs for each kind of account: [Wallets and accounts](/trade/wallets-and-accounts).
+
+## What you need
+
+- **Permission:** Read quotes ([permissions](/authentication#permissions)).
+- **Before you start:** a venue account, or an organisation wallet [granted to the key](/before-you-trade#give-a-key-organisation-wallets).
+
+<View title="With the API" icon="code">
+
+## Read what a quote trades from
+
+Two quotes from one venue can trade from different sources:
+
+| Field | Says |
+| --- | --- |
+| `tradingSource` | Where it executes from: `{"kind": "wallet", "financialAccountId", "network", "venueEnablementId"}` on-chain, or `{"kind": "venueAccount", "financialAccountId", "venueEnablementId"}`. |
+| `fundingModel` | `prefunded` (spends what it holds), `credit` ([credit account](/trade/settlement-and-credit)) or `payIn` (you pay in after ordering, on the `payIn` terms). |
+| `settlement` | `method` (`venueLedger`, `dvp` or `fop`) and `timing` (`immediate`, `byDeadline` or `delayed`). |
+
+**A wallet never drops a quote.** When you can't pay from it, the quote is still priced, its `walletSelection[network].fit` is `doesNotFit` with `reason` and `fixes[]`, and `readyToTrade` is `missing` (`prerequisite: wallet`). The order checks it again. Every field: [Request quotes](/api-reference/quotes/request-quotes).
+
+<TradingSourceFunding />
+
+## Read sourceOptions
+
+`sourceOptions`, on every quote set and quote, lists the `financialAccountId` values you may name, per `kind`: `wallet` (trading wallets of one `family` for a `network`), `venueAccount`, `fundingAccount` (such as a bank account for a pay-in) and `deliverTo`. Each candidate has `displayName`, `isDefault` and maybe `balance`: the sold asset held (`"kind": "known"`) or `"kind": "unavailable"`, never a made-up 0. An empty list means nothing else to choose.
+
+<TradingSourceOptions />
+
+With no wallet granted to the key, the list is empty and on-chain venues read `unavailable`: `apiKeyOrganisationWalletScopeRequired`, or `onchainWalletNotUsable` when the key can't see the account's saved wallet.
+
+## Choose with source
+
+Every part is optional and combinable; one you omit takes the venue account's default.
+
+| Field | Names |
+| --- | --- |
+| `source.tradingWallets` | `{"wallet": …}` per CAIP-2 chain id: `eip155:<id>` (EVM), `solana:<genesis hash>` or `tron:<network>`, such as `tron:shasta`. |
+| `source.preferredWallets` | The same, as a preference: used only when it is one of the venue account's linked wallets on that network, never a reason to refuse; `tradingWallets` wins. An External wallet here makes the quote one [you sign yourself](/trade/sign-with-your-own-wallet). |
+| `source.accountId` | The venue account (`acct_…`) the quote trades on. |
+| `source.fundingAccountId` | The funding account, such as a pay-in's bank account. |
+
+<TradingSourceRequest />
+
+To change a held quote, [requote it](/search/firmness-and-lifetime#requote-a-quote) with only those parts.
+
+## Where the output goes
+
+`deliverTo` (top level) is `{kind: "financialAccount", financialAccountId}` (your wallet, venue account or bank account) or `{kind: "address", network, address, destinationTag, data}`. `destinationTag` is the tag or memo; none is sent without it.
+
+- **A venue quote's output stays on the venue account**, unless you name a wallet that is the account's approved withdrawal destination for the bought asset, with the same tag. TetraFi withdraws it once the order fills; the quote carries the withdrawal fee as a network fee line.
+- **With an API key**, an address outside your organisation wallets is refused `403 API_KEY_ORGANISATION_WALLET_NOT_GRANTED`; a requote naming an address is refused with reason `deliverToNotPermitted`; a wallet not linked to the account comes back with `sourceRefusal.code` `TRADING_SOURCE_NOT_LINKED` and `next.kind` `requote`. Manage destinations in the app.
+
+<WalletsDeliverTo />
+
+## Check before you order
+
+[`GET /api/v1/me`](/api-reference/auth/get-current-credential) shows what the key can use now: each of `grants[]` has the wallet's `financialAccountId`, the `grantedNetworks` its grant covers (switching a network on never extends it) and the `networks` switched on; the key acts only where both agree. `blockedBy` is the code an organisation-wallet order would be refused with now.
+
+<MeOrganisationWallets />
+
+## When a quote needs a wallet
+
+| The quote reads | What to do |
+| --- | --- |
+| `next` `{"kind": "requote", "needs": [...]}` | Fill each slot (`wallet:evm`, `wallet:solana`, `wallet:tron`, `account`, `bankAccount`, `deliverTo`; it can grow) from `sourceOptions` and requote; an empty list, requote as it is. |
+| A source reads `needsWallet` | No wallet of that `family` was available. Name one in `source.tradingWallets`. |
+| A source reads `walletRefused` | The wallet cannot trade there (revoked, or matched a sanctions screen). If it is not linked to the venue account, `recovery` has a `linkHref` and the account's `defaultWallets`. |
+
+## Errors you may see
+
+<span id="when-a-source-is-refused" />A source you may not use is refused before any venue is asked. An unlinked wallet is not refused: that venue reads `unavailable` (`tradingSourceNotLinked`) and the others quote.
+
+| Code | What it means and what to do |
+| --- | --- |
+| `403 SOURCE_NOT_OWNED` | A wallet or account in `source` or `deliverTo` does not exist or is not yours to use (both read the same). Choose from `sourceOptions`. |
+| `400 WALLET_NOT_ON_NETWORK` | The wallet is on another chain. Choose a candidate for that chain. |
+| `409 PERSONAL_TARGET_NOT_ALLOWED` | An API key named a personal wallet. Use an organisation wallet. |
+| `403 ACCOUNT_NOT_AVAILABLE` | The quote cannot trade on that venue account. Leave `source.accountId` out. |
+| `409 REQUOTE_NEEDS_WALLET` | The venue quotes only once a wallet is chosen; `details.reason` names the family. |
+| `409 REQUOTE_REFUSED` | The venue cannot deliver there; `details.reason` is `DESTINATION_NOT_APPROVED`, `DELIVER_TO_NOT_A_WORKSPACE_WALLET`, `WITHDRAWAL_NETWORK_UNSUPPORTED`, `DELIVER_TO_AMBIGUOUS`, `WITHDRAWAL_FEE_EXCEEDS_AMOUNT`, `deliverToCalldataUnsupported` or `deliverToNotPermitted`. |
+
+Wallet refusals at the order: [Wallets and custody](/reference/errors/wallets-and-custody); every other code: [Error codes](/reference/error-codes).
+
+<TradingSourceRefusal />
+
+</View>
+
+<View title="In the app" icon="browser">
+
+## Steps
+
+<Steps>
+  <Step title="Pick pay-from">
+    Each quote on **Trade** shows **Pay from**: an organisation wallet, your browser wallet or a custody account. A venue quote trades from your account at that venue (its default wallet per network is set on the account). A wallet you can't trade from still shows the price, and the fix.
+  </Step>
+  <Step title="Pick receive-in">
+    An on-chain trade delivers to **Receive in**. A venue trade's output stays on the venue account, unless you pick an approved withdrawal destination; TetraFi withdraws it once the order fills.
+  </Step>
+  <Step title="Check before you order">
+    The owners have approved a trading grant for the venue, and the network is switched on for the wallet; if it is off, the refusal offers to switch it on.
+  </Step>
+</Steps>
+
+To move output out, select **Withdraw** on the venue account. Addresses whitelisted at the venue are under **Funding**, **Wallets**, each **Approved by** the liquidity provider.
+
+</View>
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Place a market order" icon="paper-plane" href="/trade/market-orders" />
+  <Card title="Move stablecoins across chains" icon="bridge" href="/recipes/cross-chain-stablecoins">A full trade from an organisation wallet.</Card>
+</CardGroup>

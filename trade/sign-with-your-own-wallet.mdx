@@ -1,156 +1,35 @@
 ---
 title: "Sign with your own wallet"
-description: "Trade on on-chain venues from a wallet whose key only you hold: TetraFi prepares each transaction, you sign it, TetraFi checks and relays it."
-keywords: ["own wallet", "self-custody", "sign transaction", "signing step", "next.step", "stepId", "relay", "external wallet", "on-chain venue", "swap", "bridge"]
+description: "Link a wallet whose key only you hold, then trade on on-chain venues from it: TetraFi prepares each transaction, you sign it, TetraFi checks and relays it."
+keywords: ["own wallet", "self-custody", "external wallet", "link", "Linked", "Not linked", "paste address", "sign transaction", "signing step", "next.step", "stepId", "firstStep", "relay", "MetaMask", "Ledger"]
 ---
 
-Trade on on-chain venues from a wallet only you hold the key to. TetraFi prepares each transaction, you sign it, TetraFi checks and relays it. You pay gas; TetraFi never holds a key or signing grant for the wallet.
+Trade on on-chain venues from a wallet only you hold the key to. TetraFi prepares each transaction, you sign it, TetraFi checks and relays it. You pay gas; TetraFi never holds a key or signing grant for the wallet. How steps work, and how an order ends: [Signing steps](/trade/signing-steps).
 
-<View title="In the app" icon="browser">
+## What you need
 
-## Link your wallet
-
-<Steps>
-  <Step title="Add it">
-    In **Treasury**, **Accounts**, select **Add account**, then **External wallet**.
-  </Step>
-  <Step title="Connect it">
-    **Connect your wallet**, then **Choose the wallet type and networks**.
-  </Step>
-  <Step title="Prove it is yours">
-    The **Review message** reads **Moves: No money**: it only proves you hold the key. Select **Sign in wallet** and sign it.
-  </Step>
-  <Step title="Name it">
-    Enter a **Wallet name** and select **Link wallet**. It appears under **Treasury**, **Accounts**.
-  </Step>
-</Steps>
-
-<Note>
-Trading from a linked wallet, signing each step yourself, is rolling out. Today the app trades on your venue accounts ([Choose wallets and accounts](/trade/wallets-and-accounts)).
-</Note>
-
-</View>
+- **Permission:** Submit orders and [venue trading](/authentication#trade-on-your-venue-accounts) on a key; no organisation-wallet grant. Members use the same routes with their session.
+- **A wallet:** an EVM wallet with its own key (not a contract wallet), holding what you sell and gas.
 
 <View title="With the API" icon="code">
 
 <Info>
-Not live yet: this is the contract we are building to, and field names can change. Today a key trades on-chain from organisation wallets granted to it, which TetraFi signs for ([Choose wallets and accounts](/trade/wallets-and-accounts)).
+Not live yet: this is the contract we are building to, and field names can change. Today a key trades on-chain from organisation wallets granted to it, which TetraFi signs for ([Choose what a trade spends](/trade/choose-source-and-destination)).
 </Info>
 
-Name your wallet in the quote, sign its step, and send it with your order.
+Two calls (quote, order) when the venue has your token allowance; three on a token's first trade (approval, then trade).
 
-## At a glance
-
-| Call | What you get |
-| --- | --- |
-| [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with `source.tradingWallets` | On-chain quotes with `signing.firstStep` |
-| [`POST /api/v1/orders`](/api-reference/orders/place-order), optionally with `firstStep` | The order; with `firstStep` it opens and executes step 1 in one call |
-| [`POST /api/v1/orders/{orderId}/steps/{stepId}`](/api-reference/orders/send-order-step) | A later step signed; the order again |
-| [`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order) or [webhooks](/trade/webhooks) | The order, until `terminal: true` |
-
-- **Calls:** two (quote, order) when the venue has your token allowance; three on a token's first trade (approval, then trade).
-- **Access:** a key needs [venue trading](/authentication#trade-on-your-venue-accounts), no organisation-wallet grant. Members use the same routes with their session.
-
-<Accordion title="Keys, members and which wallets they may name">
-  - **Keys:** the wallet need not be registered first. A workspace can turn off `apiKeysTradeUnapprovedWallets` (on by default); then a key naming an address no trade has proven yet is refused 403 `SIGNING_WALLET_NOT_ALLOWED` at the quote, the order and each step. Get the address approved before you order.
-  - **Members:** quote with `source.tradingWallets` `{"wallet": "<id or address>", "signer": "you"}`, then order and answer steps on the same routes with the session bearer token. Name a wallet linked to you, or an External organisation wallet. A personal wallet trades only in its member's own session (`PERSONAL_TARGET_NOT_ALLOWED`).
-  - **Rights:** a member needs the Trade right on the wallet. A Viewer, who may only request quotes, is refused at the quote: 403 `SIGNING_WALLET_NOT_ALLOWED`, `details.cause` `SIGNER_LACKS_RIGHT`; nothing is recorded.
-</Accordion>
-
-## Trade from your wallet
+## Steps
 
 <Steps>
   <Step title="Quote with your address">
-    Put `{"wallet": "<your address>"}` in `source.tradingWallets` and fix `sellAmount`. An External wallet in `source.preferredWallets` also works ([who signs](#the-step-object)). Exchange and OTC venues quote as usual.
+    [Request quotes](/api-reference/quotes/request-quotes) with `{"wallet": "<your address>"}` in `source.tradingWallets` and a fixed `sellAmount`. The wallet need not be registered first. Pick a quote whose `signing.mode` is `you`. Exchange and OTC venues quote as usual.
   </Step>
-  <Step title="Sign the step">
-    Sign the quote's `signing.firstStep` ([the step object](#the-step-object)).
+  <Step title="Sign the first step">
+    Check `type`, `signer` (`you`) and `from`, then sign `signing.firstStep` exactly as issued ([the step object](/trade/signing-steps#the-step-object)). Sign the moment a step arrives: some quotes live only seconds.
   </Step>
   <Step title="Order with it">
-    `POST /api/v1/orders` with `firstStep` and an `Idempotency-Key`. A market quote sends `kind: "market"` with the `minReceive` its step signs ([why](#submit-a-step)). Without `firstStep`, the order opens with `next.kind: sign` carrying step 1.
-  </Step>
-  <Step title="Sign any later step">
-    While `next.kind` is `sign`, [submit](#submit-a-step) `next.step`. Follow the order until `terminal` is `true` ([Order status](/trade/order-status)).
-  </Step>
-</Steps>
-
-<Tip>
-Walk-through with `cast` and viem: [Move stablecoins from your own wallet](/recipes/own-wallet-trade).
-</Tip>
-
-## The step object
-
-Each on-chain quote is firm for your address. Step 1 is `signing.firstStep`; later steps arrive as the order's `next.step`.
-
-```json Output shape on each on-chain quote (shortened) expandable
-"signing": {
-  "mode": "you",
-  "address": "0xAbc…",
-  "signers": [
-    {"signer": "you", "address": "0xAbc…", "network": "eip155:8453",
-     "legIds": ["leg_0"]}
-  ],
-  "firstStep": {
-    "stepId": "3f2b9c1e-8d4a-4c7e-9b1f-…",
-    "sequence": 1,
-    "purpose": "approval",
-    "type": "transaction",
-    "signer": "you",
-    "legId": "leg_0",
-    "network": "eip155:8453",
-    "from": "0xAbc…",
-    "signBy": "2026-11-18T12:00:45Z",
-    "transaction": {"to": "0x…", "data": "0x…", "value": "0", "nonce": 17}
-  }
-}
-```
-
-`type` says what to sign. On EVM today:
-
-- **`transaction`:** sign on the chain of its `network` (`eip155:8453` is chain 8453) with its `nonce`; gas and fees are yours to set.
-- **`typedData`:** an EIP-712 message you answer with `signature`. It costs no gas.
-
-<AccordionGroup>
-  <Accordion title="What a step can be">
-    `type` is `transaction` or `typedData`, each with its own fields. `purpose` is `approval`, `trade`, `revoke`, `acceptance` or `funding`. Both lists can grow: Solana, Tron and Bitcoin (PSBT) steps, smart-account user operations and batches come as new `type` values (coming). Do not sign a `type` you do not know; keep following the order.
-
-    Every step also names:
-    - **`signer`:** `you` or `tetrafi`, an open list. Sign only a step whose `signer` is `you`.
-    - **`legId`:** the quote leg it belongs to (`leg_0` on a one-leg quote).
-    - **`covers`:** on a step you sign, the legs this signature authorises; absent when it is only the step's own `legId`. One leg today; one signature over several legs is coming.
-  </Accordion>
-  <Accordion title="Who signs">
-    `signing.mode` is `you` for an address TetraFi cannot sign for, and `tetrafi` for an organisation wallet granted to your key. The paying wallet decides, whichever field named it: an External wallet in `source.preferredWallets` makes the quote `you`, as in `source.tradingWallets`. The list of modes can grow.
-
-    Each `source.tradingWallets` entry is `{wallet, signer?}`; leave `signer` out to follow the wallet. `signer: "you"` on a wallet TetraFi could sign is not available yet: it is refused `SIGNING_WALLET_UNSUPPORTED`.
-
-    `signing.signers` lists every signing party, each `{signer, address, network, legIds}`: one entry today, several parties coming. `signing.address` is the first paying signer's address.
-  </Accordion>
-  <Accordion title="Your wallet in TetraFi">
-    - **Screening:** the address is screened before anything is relayed.
-    - **Proof of ownership:** your first checked signature proves the wallet is yours. It then appears in Treasury as an external wallet; an Owner can remove it.
-    - **Delivery:** output goes back to the signing wallet; a `deliverTo` naming anything else is refused ([Refusals](#refusals)). Delivery to another wallet of your workspace comes later.
-    - **Venue activation:** at an on-chain Basic venue that needs no key and is still being set up, your first quote signed this way records the wallet as the venue's activation wallet. If nothing else is missing, the venue is ready on that same quote.
-    - **One order at a time per network:** an order holds the wallet from its first step until it ends, because each step pins the wallet's next nonce. Another order is refused 409 `SIGNING_WALLET_BUSY` with `details.orderId` naming the holder, and its quotes read `walletBusy`. After an unsigned step's `signBy`, the hold lasts until finality shows the step's nonce did not move (on Base Sepolia, about 20 minutes), because you may have broadcast it yourself.
-  </Accordion>
-  <Accordion title="Steps by venue">
-    On EVM networks, for a quote with `sellAmount`, measured live:
-
-    | Venue | Steps in order |
-    | --- | --- |
-    | Uniswap, Across, Relay, Circle CCTP, Multiliquid | An approval `transaction` if the allowance is short, then the trade `transaction`. Multiliquid's quote lasts 30 seconds. |
-    | Bebop | When the allowance is short, the price is Bebop's stream price less 150 bp, held 30 seconds, and `firstStep` is the approval `transaction`. Once it is mined, Bebop gives one firm quote (PMM only), then you sign the swap `transaction`. |
-    | Circle StableFX | The acceptance `typedData` (the `firstStep`), then a Permit2 approval `transaction` only if the allowance is short, then Circle's funding `typedData`. Its quote lasts about 4 seconds, so only an automated signer keeps up with step 1. There is no TetraFi signing budget: a later step only has to be answered before its `signBy`. |
-
-    With `buyAmount` these venues read `unavailable` (`exactOutputDeliveryUnsupported`); other venues read `clientSignedVenueUnsupported`. Solana and Tron follow as new step types.
-  </Accordion>
-</AccordionGroup>
-
-## Submit a step
-
-- **Step 1:** in the order body as `firstStep` (its `stepId`, plus `signedTransaction` or `signature`).
-- **Later steps:** `POST /api/v1/orders/{orderId}/steps/{stepId}` with a new `Idempotency-Key`; the body is the submission alone, without `quoteId` or `firstStep`: `{"kind":"signedTransaction","raw":"0x02f9…"}`.
-- **The answer:** the order once `next` moves past the step, or after at most 15 seconds with `next.kind: wait`.
+    [Place the order](/api-reference/orders/place-order) with `firstStep` and an `Idempotency-Key`. A market quote sends `kind: "market"` with the quote's own `minReceive`: the step was drafted with it, and another bound answers `409 PROTECTION_CHANGED` and sends nothing (for another bound, request a new quote with your `slippageBps`). Without `firstStep`, the order opens with `next.kind: sign` carrying step 1.
 
 ```json Order request with step 1
 {"kind":"market","marketQuoteId":"mq_01M5…",
@@ -158,114 +37,89 @@ Each on-chain quote is firm for your address. Step 1 is `signing.firstStep`; lat
  "firstStep":{"stepId":"3f2b9c1e-8d4a-4c7e-9b1f-…",
    "kind":"signedTransaction","raw":"0x02f8…"}}
 ```
+  </Step>
+  <Step title="Sign each later step">
+    While `next.kind` is `sign`, [submit](#submit-a-step) `next.step`. Follow the order until `terminal` is `true` ([Order lifecycle](/trade/order-status)).
+  </Step>
+</Steps>
 
-Answer only steps whose `signer` is `you`. On EVM, sign legacy, EIP-2930 or EIP-1559 transactions from a wallet with its own key (not a contract wallet). Relayed transactions go to the public mempool.
+## Submit a step
+
+Step 1 goes in the order body as `firstStep` (its `stepId`, plus `signedTransaction` or `signature`). Every later step goes to [`POST /api/v1/orders/{orderId}/steps/{stepId}`](/api-reference/orders/send-order-step) with a new `Idempotency-Key`, the submission alone as the body: `{"kind":"signedTransaction","raw":"0x02f9…"}`. The answer is the order once `next` moves past the step, or after at most 15 seconds with `next.kind: wait`.
+
+| `kind`, and what you send | What TetraFi does |
+| --- | --- |
+| `signedTransaction`, with `raw` | The signed transaction in its network's native encoding (on EVM, an EIP-2718 envelope: legacy, EIP-2930 or EIP-1559). Checks it against the step, relays it to the public mempool and follows it. While unmined, you may resubmit it with a higher fee. |
+| `signature`, with `signature` | For a message step such as `typedData`: checks it recovers to the step's `from`, then passes it to the venue. |
+| `transactionHash`, with `txHash` | Step endpoint only, once the wallet's screening passed: you broadcast it; TetraFi checks it on-chain. |
+| `declined`, with nothing | Step endpoint only, before `signBy` and while the step's nonce is unused: ends the order `unfilled` and sends no further step. |
 
 <Tip>
 **Browser wallets** send rather than return signed bytes: order without `firstStep`, send each `next.step` with its `nonce`, then submit `{"kind":"transactionHash","txHash":"0x…"}` on the step endpoint.
 </Tip>
 
-<Accordion title="Submission kinds: signedTransaction, transactionHash, signature, declined">
+**Signing window.** A signed transaction or signature received before `signBy` is relayed at once. Past it, a `signedTransaction`, `signature` or `declined` answers `410 SIGNING_STEP_EXPIRED`, as `firstStep` or on the step route, and nothing is relayed; a `transactionHash` that matches the step exactly is still taken, as that transaction is already on the network. The order then reads `next.kind: wait` until finality decides the step ([How it ends](/trade/signing-steps#how-it-ends)).
 
-`firstStep` takes `signedTransaction` or `signature` only.
+## Errors you may see
 
-| `kind`, and what you send | What TetraFi does |
+<span id="refusals" />A refused submission relayed nothing, but earlier steps may be on-chain: read the order's step hashes before you retry.
+
+| Code | What it means and what to do |
 | --- | --- |
-| `signedTransaction`, with `raw` | `raw` is the signed transaction in its network's native encoding; on EVM, an EIP-2718 envelope. TetraFi checks it against the step it issued, relays it and follows it on-chain. While it is unmined you may resubmit it with a higher fee. |
-| `transactionHash`, with `txHash` | Step endpoint only, once the wallet's screening passed: you broadcast it; TetraFi checks it on-chain. |
-| `signature`, with `signature` | For a message step such as `typedData`: checks it recovers to the step's `from`, then passes it to the venue. |
-| `declined`, with nothing | Step endpoint only, before `signBy` and while the step's nonce is unused: ends the order `unfilled` and sends no further step. Once the nonce moved: 409 `SIGNING_STEP_NOT_OPEN`; past `signBy`: 410 `SIGNING_STEP_EXPIRED`. Neither records anything. |
+| `422 SIGNING_STEP_MISMATCH` | The signed step differs from the one issued; `details.field` says where. Sign it unchanged. |
+| `409 SIGNING_STEP_NOT_OPEN` | Already answered, or the order no longer waits for it. Read the order for its next step. |
+| `409 SIGNING_TRANSACTION_REJECTED` | The network refused it. Underpriced or no gas: sign the reopened step (new `stepId`, same nonce). Nonce taken: the chain decides that transaction. |
+| `409 SIGNING_WALLET_BUSY` | Another order, named in `details.orderId`, holds the wallet on this network. Answer or decline its step, or wait. |
+| `409 SIGNING_WALLET_FUNDS_SHORT` | Balance or gas no longer covers the step (`details.field`). Fund the wallet, then quote again. |
+| `403 SIGNING_WALLET_NOT_ALLOWED` | Keys may not trade from unapproved wallets here, or the wallet is not yours; `details.cause` says which. |
 
-</Accordion>
+A `503` names its cause in `details.cause` (`screening`, `chainRead`, `relay` or `stepStore`): retry shortly. Every signing code: [Signing and grants](/reference/errors/signing-and-grants).
 
-<Accordion title="Signing window">
-  - **Sign the moment a step arrives:** some venues' quotes live only seconds ([Steps by venue](#the-step-object)).
-  - **Receipt time counts:** a signed transaction or signature received before `signBy` is relayed at once.
-  - **Past `signBy`:** a `signedTransaction`, `signature` or `declined` answers 410 `SIGNING_STEP_EXPIRED`, as `firstStep` or on the step route, and nothing is relayed. A `transactionHash` that matches the step exactly is still taken: that transaction is already on the network.
-  - **Then:** the order reads `next.kind: wait` until finality decides the step ([How it ends](#how-it-ends)).
-</Accordion>
+</View>
 
-<Accordion title="The order's minReceive">
-  A market quote's step is drafted with its `minReceive`; the order must send the same `minReceive`. Another bound answers `409 PROTECTION_CHANGED` and sends nothing. For a different bound, request a new quote with the `slippageBps` you want. The rule: [Minimum receive](/trade/market-orders#your-bound).
-</Accordion>
+<View title="In the app" icon="browser">
 
-## How it ends
+## Link your wallet
 
-If your nonce or allowance changed since the quote, or your `minReceive` changes the trade's transaction, nothing is relayed: the order opens and `next` carries a fresh first step. Any other refused `firstStep` answers its own code; no order opens.
+Adding an external wallet is app-only. Start from **Treasury › Accounts › Add account**, then **External wallet**.
 
-| What happened | How the order reads |
+<Steps>
+  <Step title="Connect it">
+    **Connect your wallet**: EVM, Solana and Tron wallets can connect.
+  </Step>
+  <Step title="Choose the wallet type and networks">
+    Check the wallet's type and tick at least one network to switch on; you can add more later.
+  </Step>
+  <Step title="Prove it is yours">
+    The **Review message** reads **Moves: No money**: it only proves you hold the key. Select **Sign in wallet**. One signature covers every network you ticked; your wallet can stay on any network. If asked, confirm it is you first.
+  </Step>
+  <Step title="Name it">
+    Enter a **Wallet name** your team sees, for example *Ops reserve*, and select **Link wallet**. It reads **Linked**: it sends when you sign, and receives withdrawals from venues.
+  </Step>
+</Steps>
+
+<Note>Never share your key or recovery phrase. Linking needs only a signature.</Note>
+
+| When | What happens and what to do |
 | --- | --- |
-| Unsigned by `signBy`, nonce unmoved at finality | `unfilled`, `outcomeCode: not_sent`; a mined approval stays |
-| Transaction reverted | Step `reverted`; order `unfilled` or `failed`, with the venue's reason |
-| Network refused it (fee too low, no gas) | Step reopens with a new `stepId` in `next`: sign again |
-| Another transaction took the pinned nonce | `unfilled`, `outcomeCode: nonce_used_elsewhere` |
-| Workspace stopped unapproved-wallet trading mid-order | Next step refused `SIGNING_WALLET_NOT_ALLOWED`; `unfilled`, `outcomeCode: not_sent` |
+| You decline the signature | Nothing is linked, no money moves. Try again or use another wallet. |
+| The answer is lost | TetraFi checks the same request again. Don't sign a new message. |
+| Linked to another workspace | Refused, without naming it: one wallet belongs to one workspace. |
+| Already linked here | Nothing is signed; the existing wallet is shown. |
 
-<Accordion title="Step history and confirmations">
-  - **History:** the order reads `clientSigned` and lists every step in `operation.steps`, whoever signs it: `stepId`, `sequence`, `purpose`, `type`, `signer`, `legId`, `network`, `status` (`pending`, `sent`, `mined`, `reverted`, `refused` or `lapsed`), `txHash` (always with `network` beside it) and `signBy`. `order.updated` fires whenever `next` changes ([Webhooks](/trade/webhooks)).
-  - **Open values:** step values are camelCase and every set is open; treat an unknown value as other. Examples: `summary.purpose` `tokenApproval`, `venueFill` or `bridgeDeposit`; `summary.kind` on a venue's fill step (`swap` inside one chain, such as Uniswap's; null on every other step); `authority.kind` `browserWallet`, `headlessGrant` or `ownerCeremony`; a `GRANT_CAP_EXCEEDED` refusal's `cap` `perTrade` or `daily`; `transaction.status` such as `confirmed` or `approvalPending`.
-  - **Confirmations:** the next step opens once the previous one has 1 confirmation with a status-1 receipt.
-  - **Finality:** a terminal outcome is never delayed for finality and never rewritten. If a later re-read finds a step's receipt changed or gone, TetraFi raises a review item.
-  - **Late answers:** after `signBy`, a matching transaction mined at the pinned nonce is adopted as the step, and a late `transactionHash` that matches exactly is accepted. A step counts as not sent only once finality proves it.
-</Accordion>
+## Or paste an address
 
-### Refusals
+Choose the type (EVM, Solana, Tron or Bitcoin), paste the address, tick its networks and name it. Nothing is signed: it reads **Not linked**, and only watches and receives. Link it later from its wallet page by signing with the wallet that holds the key. Pasting the same address again answers the wallet already recorded (use it to add networks). A Bitcoin address must be a mainnet address (starting with `1`, `3` or `bc1`) and stays watch only.
 
-<Warning>
-A refused submission relayed nothing, but earlier steps, or a transaction you broadcast yourself, may be on-chain. Read the order's step hashes before you retry.
-</Warning>
-
-<Accordion title="Every refusal on this path">
-
-A `503` names its cause in `details.cause` (`screening`, `chainRead`, `relay` or `stepStore`): retry shortly. The [error-code reference](/reference/error-codes) marks `SOURCE_NOT_OWNED`, `PERSONAL_TARGET_NOT_ALLOWED`, `SIGNING_WALLET_UNSUPPORTED` and `ADVANCED_SOURCE_ACCOUNT_UNAVAILABLE` `definitelyNotSent: true`. `SCREENING_UNAVAILABLE` stays `false`: the `firstStep` relay can answer it after the order opened.
-
-| Code | When | What to do |
-| --- | --- | --- |
-| 422 `SIGNING_STEP_REQUIRED` | `firstStep` on a quote TetraFi signs, or a `firstStep` kind the order does not take (`transactionHash`, `declined`). | Order without it, or with `signedTransaction`/`signature`. |
-| 422 `SIGNING_STEP_MISMATCH` | The signed step differs from the one issued; `details.field` says where. | Sign the issued step unchanged. |
-| 409 `SIGNING_STEP_NOT_OPEN` | Already answered, or the order no longer waits for it; nothing was sent. | Read the order for its next step. |
-| 410 `SIGNING_STEP_EXPIRED` | Past its `signBy`; nothing was sent ([Signing window](#submit-a-step)). | Read the order for how it ends. |
-| 404 `SIGNING_STEP_NOT_FOUND` | The order has no such step for you. | Use the `stepId` of the order's `next.step`. |
-| 409 `SIGNING_TRANSACTION_NOT_FOUND` | The chain does not show the transaction yet. | Retry shortly. |
-| 409 `SIGNING_TRANSACTION_REJECTED` | The network refused your signed transaction. | Underpriced or no gas money: nothing was sent; sign the reopened step (new `stepId`, same nonce). Nonce already taken: the step keeps that transaction and the chain decides it. |
-| 409 `SIGNING_WALLET_SCREENING_PENDING` | The wallet's screening is still running. | Retry shortly. |
-| 403 `SIGNING_WALLET_REFUSED` | The address failed screening. | Use another wallet. |
-| 503 `SCREENING_UNAVAILABLE` | The screening provider failed; never a refusal. | Retry shortly. |
-| 403 `SIGNING_STEP_REFUSED` | The key may not trade from this wallet now; the message says why. | Act on the message. |
-| 422 `SIGNING_WALLET_NETWORK_UNSUPPORTED` | No venue trades the wallet's network here, or its wallets cannot sign their own trades yet (only EVM networks can). No venue was asked. | Use an EVM wallet. |
-| 403 `SIGNING_WALLET_NOT_ALLOWED` | Your workspace does not let keys trade from unapproved wallets, or the wallet is not yours; at the quote, `details.cause` says why (`SIGNER_LACKS_RIGHT` for a member without the Trade right). No venue was asked. | Get the wallet approved, or the Trade right. |
-| 422 `SIGNING_WALLET_UNSUPPORTED` | `signer: "you"` in `source.tradingWallets` on a wallet TetraFi signs for: not available yet. | Leave `signer` out, or name the wallet by its id. |
-| 409 `PERSONAL_TARGET_NOT_ALLOWED` | The credential named a member's personal wallet. | Trade it from that member's own session. |
-| 503 `SIGNING_STEP_UNAVAILABLE`, `SIGNING_WALLET_UNAVAILABLE` | The step could not be checked, or the wallet recorded, right now; nothing was sent. | Retry shortly. |
-| 409 `SIGNING_WALLET_BUSY` | Another order, named in `details.orderId`, holds the wallet on this network ([Your wallet in TetraFi](#the-step-object)). | Answer or decline its open step, or wait for it to end. |
-| 409 `SIGNING_WALLET_FUNDS_SHORT` | Balance or gas money no longer covers the step; `details.field` is `balance` or `gas`. Nothing was sent. | Fund the wallet, then quote again. |
-| 422 `SIGNING_TRANSACTION_TYPE_UNSUPPORTED` | Not legacy, EIP-2930 or EIP-1559; EIP-4844 and EIP-7702 are refused. | Re-sign as a supported type. |
-| 429 `SIGNING_WALLET_LIMIT_REACHED` | Your key or workspace named too many new addresses today. | Use an address already seen, or wait. |
-| 422 `DELIVER_TO_NOT_SIGNING_WALLET` | `deliverTo` names a wallet other than the signing wallet. | Leave it out, or name that wallet. |
-| 422 `DELIVER_TO_NOT_REGISTERED` | `deliverTo` is no wallet or saved destination of your workspace. | Name the signing wallet. |
-
-</Accordion>
-
-## What comes next
-
-<Accordion title="Planned signing modes, step types and venues">
-  Planned, not available yet:
-
-  - **People approve one trade:** `signing.mode` `owners` (your wallet's owners approve) and `custodian` (your custodian's approvers do). The order's `next.kind` is then `approve`, with an `approvalUrl`: the pattern [wallet creation](/trade/create-wallet) uses.
-  - **More step types:** Solana, Tron and Bitcoin (PSBT) steps, smart-account user operations and batches, as new step `type` values.
-  - **Custody accounts** TetraFi signs for, as `signing.mode` `tetrafi`.
-  - **Multi-leg routes**, with steps signed by different parties (`signer` `you`, `tetrafi` or `venue`) and one signature covering several legs (`covers`).
-
-  Build for them now: ignore a `signing.mode`, step `type`, `signer`, `purpose`, submission `kind` or `next.kind` you do not know; sign only steps whose `signer` is `you` and whose `type` you know; expect several entries in `signing.signers` and `operation.steps`; follow the order until `terminal` is `true` ([Designed to grow](/reference/conventions#designed-to-grow)).
-</Accordion>
+<Note>
+Trading from a linked wallet, signing each step yourself, is rolling out. Today the app trades on your venue accounts.
+</Note>
 
 </View>
 
 ## Next
 
 <CardGroup cols={2}>
-  <Card title="Choose wallets and accounts" icon="wallet" href="/trade/wallets-and-accounts">Every source a quote can trade from.</Card>
-  <Card title="Order status" icon="list-check" href="/trade/order-status">Follow the order to the end.</Card>
-  <Card title="Recipe: move stablecoins from your own wallet" icon="terminal" href="/recipes/own-wallet-trade">An approval, then a bridge deposit, signed with a local key.</Card>
-  <Card title="How a trade runs" icon="route" href="/trade/how-a-trade-runs">Every way a trade is funded, signed and settled.</Card>
+  <Card title="Signing steps" icon="signature" href="/trade/signing-steps">The step object, steps by venue and how an order ends.</Card>
+  <Card title="Move stablecoins from your own wallet" icon="terminal" href="/recipes/own-wallet-trade">An approval, then a bridge deposit, signed with a local key.</Card>
 </CardGroup>
