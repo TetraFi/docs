@@ -28,7 +28,7 @@ export const REFERENCE = [
   { section: 'Get started', purpose: 'How to call the API, and the rules every call follows.', items: [
     'reference/introduction',
     { resource: 'Authentication', intro: 'api-reference/intros/authentication', guide: '/authentication', ops: [
-      ['POST /api/v1/oauth/token', 'Create access token'],
+      ['POST /api/v1/oauth/token', 'Create access token', { guide: '/service-account-tokens' }],
       ['GET /api/v1/me', 'Get current credential'],
     ] },
     'reference/conventions',
