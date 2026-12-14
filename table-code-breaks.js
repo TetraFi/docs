@@ -7,7 +7,7 @@
   function mark(code) {
     if (code.dataset[DONE] || code.children.length) return;
     var text = code.textContent;
-    if (!/[_./]/.test(text) || text.length < 16) return;
+    if (!/[_./]/.test(text) || text.length < 10) return;
     code.dataset[DONE] = '1';
     code.textContent = '';
     text.split(/(?<=[_./])/).forEach(function (piece, index) {
