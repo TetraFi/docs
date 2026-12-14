@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { checkReference } from './endpoint-names.mjs';
@@ -30,9 +30,10 @@ function fixture(spec, names = NAMES, codes = AUTH_CODES, { files = {}, env = {}
   mkdirSync(path.join(workspace, 'tetrafi-docs/public-site'), { recursive: true });
   mkdirSync(path.join(site, 'scripts', 'structure'), { recursive: true });
   for (const script of ['sync-contract.mjs', 'leak-rules.mjs', 'endpoint-names.mjs', 'open-enum.mjs', 'changelog-page.mjs', 'spec-view.mjs',
-    'reference-pages.mjs', 'structure/fields.mjs', 'structure/endpoints.mjs', 'structure/examples.mjs']) {
+    'reference-pages.mjs']) {
     copyFileSync(path.join(import.meta.dirname, script), path.join(site, 'scripts', script));
   }
+  cpSync(path.join(import.meta.dirname, 'structure'), path.join(site, 'scripts', 'structure'), { recursive: true });
   const terms = path.join(workspace, 'tetrafi-docs/public-site/leak-terms.json');
   writeFileSync(terms, JSON.stringify({ terms: ['private.example'] }));
   writeFileSync(path.join(source, 'COMPATIBILITY.md'), '# Compatibility\n\nAdditions stay compatible.\n');

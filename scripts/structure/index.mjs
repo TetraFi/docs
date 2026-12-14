@@ -1,0 +1,61 @@
+// The API reference's presentation data, one module per reference section, merged here. sync-contract reads only
+// this file. The Orders section is the three files beside this one (endpoints.mjs, fields.mjs, examples.mjs); every
+// other section is one file under sections/, default-exporting any of:
+//
+//   endpoints       { 'METHOD path': facts }             what the page says above its fields (see endpoints.mjs)
+//   ranks           { Component: { field: {tier, group} } }   field tiers (see fields.mjs)
+//   objects         { Name: object page }                 (see fields.mjs OBJECTS)
+//   shapes          { BodyComponent: { rules, shapes } }  named request shapes (see fields.mjs SHAPES)
+//   parameterOrder  { 'METHOD path': [query names] }
+//   pageExamples    { 'METHOD path': { requests?, answer, answerName } }
+//   generatedPages  { 'METHOD path kind=x': 'page path' } a page generated whole (route b), for a multi-shape body
+//   exampleChecks   { NAME: { value, schema } }           every example, checked key by key against the spec
+//
+// A key two sections declare is refused (STRUCTURE_DUPLICATE): one home per operation, component and object.
+import { ENDPOINTS as ORDER_ENDPOINTS } from './endpoints.mjs';
+import { MARKET_ORDER, MARKET_REQUESTS, ORDER_PAGE } from './examples.mjs';
+import { MEMBER_ONLY_HEADERS, OBJECTS as ORDER_OBJECTS, PARAMETER_ORDER as ORDER_PARAMETERS, RANKS as ORDER_RANKS, SHAPES as ORDER_SHAPES } from './fields.mjs';
+import marketData from './sections/market-data.mjs';
+import quotes from './sections/quotes.mjs';
+import tradesSettlement from './sections/trades-settlement.mjs';
+import accountsTreasury from './sections/accounts-treasury.mjs';
+import workspaceAccess from './sections/workspace-access.mjs';
+import webhooks from './sections/webhooks.mjs';
+
+const orders = {
+  endpoints: ORDER_ENDPOINTS, ranks: ORDER_RANKS, objects: ORDER_OBJECTS, shapes: ORDER_SHAPES, parameterOrder: ORDER_PARAMETERS,
+  pageExamples: {
+    'POST /api/v1/orders kind=market': { requests: MARKET_REQUESTS, answer: MARKET_ORDER, answerName: 'Filled market order' },
+    'GET /api/v1/orders/{orderId}': { answer: MARKET_ORDER, answerName: 'Filled market order' },
+    'GET /api/v1/orders': { answer: ORDER_PAGE, answerName: 'One page, the last' },
+  },
+  // Route (b) of the reference pilot: the page generated whole, at a hidden address (not in the sidebar).
+  generatedPages: { 'POST /api/v1/orders kind=market': 'api-reference/orders/place-market-generated' },
+  exampleChecks: {
+    MARKET_REQUESTS: { value: Object.values(MARKET_REQUESTS), schema: { type: 'array', items: { $ref: '#/components/schemas/OrderRequestBodyMarket' } } },
+    MARKET_ORDER: { value: MARKET_ORDER, schema: { $ref: '#/components/schemas/Order' } },
+    ORDER_PAGE: { value: ORDER_PAGE, schema: { $ref: '#/components/schemas/OrderListResponse' } },
+  },
+};
+
+const SECTIONS = { orders, 'market-data': marketData, quotes, 'trades-settlement': tradesSettlement, 'accounts-treasury': accountsTreasury,
+  'workspace-access': workspaceAccess, webhooks };
+
+const merged = (part) => {
+  const out = {};
+  for (const [section, data] of Object.entries(SECTIONS)) for (const [key, value] of Object.entries(data[part] ?? {})) {
+    if (key in out) throw new Error(`STRUCTURE_DUPLICATE ${part} ${key}: declared twice (second in ${section})`);
+    out[key] = value;
+  }
+  return out;
+};
+
+export { MEMBER_ONLY_HEADERS };
+export const ENDPOINTS = merged('endpoints');
+export const RANKS = merged('ranks');
+export const OBJECTS = merged('objects');
+export const SHAPES = merged('shapes');
+export const PARAMETER_ORDER = merged('parameterOrder');
+export const PAGE_EXAMPLES = merged('pageExamples');
+export const GENERATED_PAGES = merged('generatedPages');
+export const EXAMPLE_CHECKS = merged('exampleChecks');

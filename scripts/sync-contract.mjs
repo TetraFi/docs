@@ -21,9 +21,7 @@ import { allowedInternalNames, rulesFor, scanText } from './leak-rules.mjs';
 import { listedValues } from './open-enum.mjs';
 import { blockAbove, checkStructure, generatedPage, likelyErrorsTable, nextLines, objectPage, prunedSpec, shapePage } from './reference-pages.mjs';
 import { specView, unfold } from './spec-view.mjs';
-import { ENDPOINTS } from './structure/endpoints.mjs';
-import { MARKET_ORDER, MARKET_REQUESTS, ORDER_PAGE } from './structure/examples.mjs';
-import { MEMBER_ONLY_HEADERS, OBJECTS, PARAMETER_ORDER, RANKS, SHAPES } from './structure/fields.mjs';
+import { ENDPOINTS, EXAMPLE_CHECKS, GENERATED_PAGES, MEMBER_ONLY_HEADERS, OBJECTS, PAGE_EXAMPLES, PARAMETER_ORDER, RANKS, SHAPES } from './structure/index.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const source = process.env.TETRAFI_RFQ_API_DOCS ?? path.join(root, '..', 'tetrafi-rfq', 'docs', 'api');
@@ -127,13 +125,6 @@ function markdownBlocks(text) {
 // The reference's presentation data (scripts/structure/): ranks and object pages for the view, shapes, header
 // audience and parameter order for the pages that have endpoint facts, and the examples those pages show.
 const STRUCTURE = { ranks: RANKS, objects: OBJECTS, shapes: SHAPES, parameterOrder: PARAMETER_ORDER, memberOnlyHeaders: MEMBER_ONLY_HEADERS };
-// Route (b) of the reference pilot: the page generated whole, at a hidden address (not in the sidebar).
-const GENERATED_PAGES = { 'POST /api/v1/orders kind=market': 'api-reference/orders/place-market-generated' };
-const PAGE_EXAMPLES = {
-  'POST /api/v1/orders kind=market': { requests: MARKET_REQUESTS, answer: MARKET_ORDER, answerName: 'Filled market order' },
-  'GET /api/v1/orders/{orderId}': { answer: MARKET_ORDER, answerName: 'Filled market order' },
-  'GET /api/v1/orders': { answer: ORDER_PAGE, answerName: 'One page, the last' },
-};
 
 // The reference is published only when the spec passes the same leak rules as every page; until
 // then it is withheld (never partly scrubbed here: the generator owns its text).
@@ -1016,11 +1007,7 @@ function endpointMap() {
     const problems = checkStructure(specDoc, { ranks: STRUCTURE.ranks, objects: OBJECTS, shapes: STRUCTURE.shapes, endpoints: ENDPOINTS,
       operations: operationKeys, events: webhookEvents.events ?? new Set(), catalogue: errorCodes.published,
       codesOf: (k) => answered(byKey.get(k)),
-      examples: {
-        'MARKET_REQUESTS': { value: Object.values(MARKET_REQUESTS), schema: { type: 'array', items: { $ref: '#/components/schemas/OrderRequestBodyMarket' } } },
-        'MARKET_ORDER': { value: MARKET_ORDER, schema: { $ref: '#/components/schemas/Order' } },
-        'ORDER_PAGE': { value: ORDER_PAGE, schema: { $ref: '#/components/schemas/OrderListResponse' } },
-      } });
+      examples: EXAMPLE_CHECKS });
     for (const object of Object.values(OBJECTS)) for (const event of object.webhooks ?? []) if (!(webhookEvents.events ?? new Set()).has(event)) problems.push(`OBJECT_WEBHOOK_UNKNOWN ${event}`);
     if (problems.length) throw new Error(`STRUCTURE_INVALID scripts/structure/ names what the spec does not have:\n${problems.join('\n')}`);
   }
