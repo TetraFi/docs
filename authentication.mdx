@@ -1,110 +1,84 @@
 ---
 title: "Authenticate"
+sidebarTitle: "Authentication"
 description: "Create an API key in the app, choose its permissions, send it on every request, turn on venue trading to order, and rotate or revoke it."
 keywords: ["API key", "X-API-Key", "scopes", "permissions", "venue trading", "IP allowlist", "rotate", "revoke", "GET /api/v1/me", "two-factor"]
 ---
 
 import OauthMe from '/snippets/samples/oauth-me.mdx';
 
-Create an API key in the app and send it on every request. To order, the key needs **venue trading**, and then [signs every request](/sign-requests).
+Create an API key in the app and send it as `X-API-Key` on every request. A key that orders needs **venue trading**, and [signs every request](/sign-requests).
 
 ## What you need
 
-- **A person signed in with a second factor**, in a role that can request quotes and place orders, to create a trading key.
-- **The addresses your code calls from**, for its IP allowlist.
+- **A second factor:** a person signed in with one creates a trading key ([turn it on](#turn-on-two-factor)).
+- **Your server addresses:** for the key's IP allowlist.
 
 <View title="With the API" icon="code">
 
 ## Create a key
 
 <Steps>
-  <Step title="Open the key form">
-    In **Settings**, **Personal API keys** (under **Your account**), select **Open API keys**, then **Create key**. Enter a **Name** and tick its [permissions](#permissions). **Expiration** is optional unless your workspace requires it; a key without one works until revoked.
+  <Step title="Open the form">
+    In **Settings › Personal API keys**, select **Create key**. Enter a **Name** and tick its [permissions](#permissions). **Expiration** is optional unless your workspace requires it.
   </Step>
   <Step title="Turn on venue trading">
-    To order, switch **Venue trading** on now: it cannot be added later ([what it needs](#trade-on-your-venue-accounts)).
+    To order, switch **Venue trading** on now and fill the **IP allowlist**: venue trading cannot be added later ([what it needs](#trade-on-your-venue-accounts)).
   </Step>
-  <Step title="Store it">
-    Copy **API Key** and any **Request-signing secret** to your secret manager. Both are shown once; never put them in source code or a tracked file.
+  <Step title="Store both secrets">
+    Copy the key and any request-signing secret to your secret manager. Both are shown once.
   </Step>
 </Steps>
 
 ## Send the key
 
-Send `X-API-Key: <your key>` on every request; without it, a request answers `401 AUTH_REQUIRED`. A signing key also sends the [signature headers](/sign-requests).
-
-- **No workspace header.** A key is bound to its workspace; an `X-Workspace-Id` you send anyway must name it (`403 WORKSPACE_SCOPE_MISMATCH`, or `400 WORKSPACE_ID_INVALID` when malformed). A signed-in member's session sends it where the path names no workspace (`400 WORKSPACE_REQUIRED` without it).
-- **Workspace paths** (`/api/v1/workspaces/{workspaceId}/…`: balances, trades, settlement, venue accounts, fee schedule, capabilities, webhooks) take the `workspaceId` from `GET /api/v1/me`. Quotes and orders do not.
-- **An `Idempotency-Key`** goes on each write that takes one ([its rules](/trade/orders#retries-and-recovery)).
-
-## Permissions
-
-A key holds only the permissions you hold now, and shrinks when yours do. You can narrow them later, never add one: create a new key instead and revoke the old one. A call outside them answers `403 INSUFFICIENT_SCOPE` with the missing scope in `details.requiredScope`; for your own key, `details.appUrl` opens the key form with it ticked.
-
-| Permission in the app | What the key can do |
-| --- | --- |
-| Read quotes | List assets and read prices. Request quotes only with Submit orders. |
-| Submit orders | Place and cancel orders. |
-| Read orders | Read an order's status and recover an order by its quote. |
-| Read trades | Read the trade history. |
-| Treasury read | Read [balances](/trade/balances), exchange accounts and credit. Never moves money. |
-| Treasury write | Start and cancel an [organisation wallet](/trade/create-wallet). Moves no money. |
-| Read settlements | Read [settlement](/trade/settlement-and-credit) plans, windows, obligations and movements. |
-| Read fee schedule | Read your [fee schedule](/trade/fees); no other permission includes it. |
-| Read compliance | Read your workspace's [capabilities](/before-you-trade#check-readiness-from-your-backend). |
-| Manage webhooks | Create and manage [webhooks](/trade/webhooks). |
-
-The [permission matrix](/reference/permissions) maps every operation to its scope.
-
-## Trade on your venue accounts
-
-A key orders only with **venue trading**, from your venue accounts or organisation wallets granted to it.
-
-| A trading key needs | Detail |
-| --- | --- |
-| Venue trading | Chosen at creation, with Read quotes and Submit orders. An owner or admin who manages credentials can switch it off and on. |
-| An IP allowlist | Not empty, and no entry wider than an IPv4 /8 or an IPv6 /16, such as `203.0.113.10/32`. Without one: `400 VENUE_TRADE_IP_ALLOWLIST_REQUIRED`. |
-| Request signing | Always on; it cannot be turned off (`409 VENUE_TRADE_KEY_SIGNING_REQUIRED`). For unsigned calls, use a key without venue trading. |
-| Wallet grants | Only to trade from organisation wallets ([grant them](/before-you-trade#give-a-key-organisation-wallets)). Venue accounts need none. |
-
-Without it, quotes still answer `200` but nothing from your venue accounts can be ordered: each venue reads `indicative` in `sources`, with `reason: "venueTradeScopeRequired"` and a `fix`; an answer with no quote carries `hint.code: "KEY_VENUE_TRADING_REQUIRED"`.
-
-<Accordion title="The fix your code can act on">
-  ```json
-  {
-    "kind": "enableKeyVenueTrading",
-    "credentialId": "key_…",
-    "step": "reissue",
-    "needs": ["venueTrading", "secondFactor", "requestSigning", "ipAllowlist"],
-    "action": "/api/v1/workspaces/{workspaceId}/credentials",
-    "appUrl": "/w/{workspaceId}/settings/account/api-keys?key=key_…"
-  }
-  ```
-
-  `step: "reissue"`: create a new key with venue trading (`action`, a `POST`), then revoke this one. `step: "edit"`: venue trading is off or the IP allowlist is missing; edit the key (`action`, a `PATCH`). `needs` lists what the key must have. Both are a signed-in person's steps with a second factor; a key never widens itself.
-</Accordion>
-
-## Sign requests
-
-A venue-trading key signs each request: [Sign requests](/sign-requests).
-
-## Service account tokens
-
-Software acting as itself: [Use a service account token](/service-account-tokens).
+- **Every request:** `X-API-Key: <your key>`, plus the [signature headers](/sign-requests) for a signing key.
+- **No workspace header:** a key is bound to its workspace. Workspace paths (`/api/v1/workspaces/{workspaceId}/…`) take the `workspaceId` from `GET /api/v1/me`.
+- **Writes:** an `Idempotency-Key` where the call takes one ([rules](/trade/orders#retries-and-recovery)).
 
 ## Check what a key can do
 
-[`GET /api/v1/me`](/api-reference/auth/get-current-credential) reads the key's current `scopes`, `workspaceId`, `venueAccounts` (today `{"kind": "all"}`, every venue account of its workspace) and `organisationWallets`.
+[`GET /api/v1/me`](/api-reference/auth/get-current-credential) reads the key's live `scopes`, `workspaceId`, `venueAccounts` and `organisationWallets`.
 
 <OauthMe />
+
+## Permissions
+
+A key holds at most the permissions you hold now, and shrinks when yours do. You can narrow them, never add one: create a new key instead. A call outside them answers `403 INSUFFICIENT_SCOPE`, naming the scope in `details.requiredScope`.
+
+| Permission | What the key can do |
+| --- | --- |
+| Read quotes | List assets and read prices; request quotes with Submit orders |
+| Submit orders | Place and cancel orders |
+| Read orders | Read an order, recover it by its quote |
+| Read trades | Read the trade history |
+| Treasury read | Read [balances](/trade/balances), exchange accounts and credit |
+| Treasury write | Start and cancel an [organisation wallet](/trade/create-wallet); moves no money |
+| Read settlements | Read [settlement](/trade/settlement-and-credit) |
+| Read fee schedule | Read your [fee schedule](/trade/fees); no other permission includes it |
+| Read compliance | Read your workspace's [capabilities](/before-you-trade#check-readiness-from-your-backend) |
+| Manage webhooks | Create and manage [webhooks](/trade/webhooks) |
+
+Every operation and its scope: [permission matrix](/reference/permissions).
+
+## Trade on your venue accounts
+
+A key orders only with **venue trading**, which brings three rules:
+
+- **IP allowlist:** not empty, and no entry wider than an IPv4 /8 or an IPv6 /16, such as `203.0.113.10/32`.
+- **Request signing:** always on. For unsigned calls, use a key without venue trading.
+- **Wallet grants:** only to trade from organisation wallets ([grant them](/before-you-trade#give-a-key-organisation-wallets)); venue accounts need none.
+
+**Without venue trading, quotes still answer `200` but cannot be ordered:** each venue reads `indicative` in `sources`, `reason: "venueTradeScopeRequired"`, with a `fix`. `step: "reissue"` means create a new key with venue trading, then revoke this one; `step: "edit"` means switch it on, or add the allowlist. A person signed in with a second factor does either; a key never widens itself.
 
 ## Errors you may see
 
 | Code | What it means and what to do |
 | --- | --- |
-| `401 AUTH_REQUIRED` | No `X-API-Key`, or `details.reason` `invalidApiKey` (revoked or unknown) or `apiKeyExpired`. Use a current key. Signature reasons: [Sign requests](/sign-requests#errors-you-may-see). |
+| `401 AUTH_REQUIRED` | No key, or `details.reason` `invalidApiKey` (revoked or unknown) or `apiKeyExpired`. Signature reasons: [Sign requests](/sign-requests#errors-you-may-see). |
 | `403 IP_NOT_ALLOWED` | The call came from outside the key's IP allowlist. Add the address. |
-| `429` on a replayed request | The rate limit is checked before the replay. Wait `Retry-After` seconds. |
+| `403 WORKSPACE_SCOPE_MISMATCH`, `400 WORKSPACE_ID_INVALID` | An `X-Workspace-Id` you sent names another workspace, or is malformed. Leave it out. |
+| `400 VENUE_TRADE_IP_ALLOWLIST_REQUIRED` | Venue trading without an IP allowlist. Add one. |
 
 Every other code: [Error codes](/reference/error-codes).
 
@@ -114,29 +88,29 @@ Every other code: [Error codes](/reference/error-codes).
 
 ## Sign in
 
-At [app.tetrafi.io](https://app.tetrafi.io), select **Sign in** the way you signed up. **Verify your email to sign in**: open the link we emailed you, or select **Send a new link**. **Incorrect email or password**: check both and try again.
+At [app.tetrafi.io](https://app.tetrafi.io), select **Sign in** the way you signed up. **Verify your email to sign in** means: open the link we emailed you, or select **Send a new link**.
 
 ## Turn on two-factor
 
-In **Settings**, **Security**, **Sign-in second factor**, add an **Authenticator App** or a **Security Key** and **Enter the 6-digit code**. Under recovery codes, select **Generate codes** and keep them safe. Connecting a venue and creating a trading key ask for it.
+In **Settings › Security › Sign-in second factor**, add an **Authenticator App** or a **Security Key**. Select **Generate codes** for recovery codes and keep them safe. Connecting a venue and creating a trading key ask for it.
 
 ## Members and roles
 
-In **Identity & access**, **Members**, select **Invite member**, enter an **Email** and a **Role**, then **Send invite**, or share a **Link**. Colleagues at your email domain can **Ask to join**; an admin approves and picks the role. Roles: Owner, Admin, Setup lead, Compliance Officer, Trader, Member, Viewer, Relationship Manager and Read Only. **Audit** shows who did what.
-
-## Create a key
-
-In **Settings**, **Personal API keys**, select **Create key**, enter a **Name** and tick **Read quotes**, **Submit orders** and **Read orders**. To order, switch **Venue trading** on now: it asks for your second factor and shows a request-signing secret. Copy the key and any secret: both are shown once. To let the key trade from organisation wallets, open its row and choose **Wallets**.
+In **Identity & access › Members**, select **Invite member**, enter an **Email** and a **Role**, then **Send invite**. Colleagues at your email domain can **Ask to join**; an admin approves and picks the role. **Audit** shows who did what.
 
 </View>
 
 ## Rotate and revoke
 
-Open the key under **Personal API keys**. **Rotate key** issues a new key with the same permissions and request-signing secret; the old one works for one more hour. **Revoke key** is permanent: within at most 30 seconds the key answers `401 AUTH_REQUIRED` (`invalidApiKey`). Request limits: [Rate limits](/reference/rate-limits).
+Open the key under **Personal API keys**.
+
+- **Rotate key:** a new key with the same permissions and signing secret; the old one works for one more hour.
+- **Revoke key:** permanent. Within 30 seconds the key answers `401 AUTH_REQUIRED` (`invalidApiKey`).
 
 ## Next
 
 <CardGroup cols={2}>
+  <Card title="Sign requests" icon="signature" href="/sign-requests">The headers a trading key sends.</Card>
   <Card title="Set up your workspace" icon="list-check" href="/before-you-trade">Company details, a venue account and funds.</Card>
-  <Card title="Request quotes" icon="magnifying-glass-dollar" href="/search/how-it-works">Your first quote request.</Card>
+  <Card title="Use a service account token" icon="robot" href="/service-account-tokens">Software acting as itself.</Card>
 </CardGroup>

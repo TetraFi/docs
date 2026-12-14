@@ -1,5 +1,6 @@
 ---
 title: "Receive webhooks"
+sidebarTitle: "Webhooks"
 description: "Register an endpoint, verify each Standard Webhooks delivery, handle it once, manage the endpoint, and recover from retries, pauses and missed events."
 keywords: ["webhook", "callback", "order.updated", "webhook-id", "webhook-signature", "signature verification", "whsec_", "redelivery", "deduplicate", "Standard Webhooks", "rotate secret", "resume", "deliveryRetention"]
 ---
@@ -8,32 +9,30 @@ import WebhookVerify from '/snippets/samples/webhook-verify.mdx';
 import WebhookCreate from '/snippets/samples/webhook-create.mdx';
 import WebhookTest from '/snippets/samples/webhook-test.mdx';
 
-Stop polling: TetraFi posts a signed event ([Standard Webhooks](https://www.standardwebhooks.com)) to your HTTPS endpoint, for example `order.updated` each time one of your orders changes status. An event only says something changed: read the order for its state.
+TetraFi posts a signed [Standard Webhooks](https://www.standardwebhooks.com) event to your HTTPS endpoint, such as `order.updated` each time one of your orders changes. An event only says something changed: read the order for its state.
 
 ## What you need
 
-- **Permission:** Manage webhooks (`webhooks_write`) on the key, and the owner's workspace permission to manage webhooks; Read orders, to follow an event's `statusUrl` ([permissions](/authentication#permissions)). For `order.updated`, the endpoint's owner must be able to read the orders: events it cannot read are withheld.
+- **Permission:** Manage webhooks, and Read orders to follow an event ([permissions](/authentication#permissions)). Events about orders the endpoint's owner cannot read are withheld.
 - **An HTTPS endpoint** that answers within 10 seconds.
 
 <View title="With the API" icon="code">
 
 ## Set up an endpoint
 
-Paths are under `/api/v1/workspaces/{workspaceId}`, your key's workspace; calls send `X-API-Key`, and a signing key [signs them](/authentication#sign-requests).
+Paths are under `/api/v1/workspaces/{workspaceId}`; a signing key [signs each call](/sign-requests).
 
 <Steps>
   <Step title="Create it">
-    [`POST …/webhooks`](/api-reference/webhooks/create-webhook) with an `Idempotency-Key` and `{"url": "https://…", "events": ["order.updated"]}`. It answers `201` with `webhook`, `secret` and `secretShownOnce`. **Store the `whsec_` secret at once: it is shown once** (a replay within 24 hours returns `secret: null`). It is not your request-signing secret. Other events: the [event catalogue](/reference/webhook-events).
+    [`POST …/webhooks`](/api-reference/webhooks/create-webhook) with an `Idempotency-Key` and `{"url": "https://…", "events": ["order.updated"]}`. **Store the `whsec_` secret from the `201` at once: it is shown once.** Other events: the [event catalogue](/reference/webhook-events).
 
     <WebhookCreate />
-
-    The full script, [webhook-setup.sh](https://github.com/TetraFi/docs/blob/main/samples/http/webhook-setup.sh), keeps the secret in a 0600 file and sends a test delivery; `tetrafi` is the signed request helper from the [Quickstart](/quickstart).
   </Step>
   <Step title="Verify every delivery">
-    Check the `webhook-signature` over the exact bytes, before parsing, and refuse a `webhook-timestamp` (Unix seconds) more than five minutes from your clock, either way. A [Standard Webhooks library](https://github.com/standard-webhooks/standard-webhooks) (`standardwebhooks` on npm or PyPI) does both.
+    Check `webhook-signature` over the exact bytes before parsing, and refuse a `webhook-timestamp` more than five minutes from your clock. A [Standard Webhooks library](https://github.com/standard-webhooks/standard-webhooks) (`standardwebhooks` on npm or PyPI) does both.
 
     <Accordion title="By hand, with samples">
-      The signature is HMAC-SHA256 over `<webhook-id>.<webhook-timestamp>.<raw body>`, keyed with the base64-decoded secret after `whsec_`. Compare in constant time; accept when any one `v1,` value matches (two space-separated values during a secret rotation). Each sample checks the Standard Webhooks example delivery; [webhook-verify.sh](https://github.com/TetraFi/docs/blob/main/samples/http/webhook-verify.sh) does the same from a shell, and refuses a changed body and a stale timestamp.
+      The signature is HMAC-SHA256 over `<webhook-id>.<webhook-timestamp>.<raw body>`, keyed with the base64-decoded secret after `whsec_`. Compare in constant time; accept when any one `v1,` value matches (two during a secret rotation).
 
       <WebhookVerify />
 
@@ -43,10 +42,10 @@ Paths are under `/api/v1/workspaces/{workspaceId}`, your key's workspace; calls 
     </Accordion>
   </Step>
   <Step title="Acknowledge, then handle it once">
-    Verify, store, answer `2xx` within 10 seconds, then work; anything else is [retried](#retries-pauses-and-missed-events). Deliveries come at least once, in any order: **deduplicate on the body's `id`** (`webhook-id` changes on a redelivery) and read `statusUrl` for the status.
+    Verify, store, answer `2xx` within 10 seconds, then work. Deliveries come at least once, in any order: **deduplicate on the body's `id`** (`webhook-id` changes on a redelivery).
   </Step>
   <Step title="Send a test delivery">
-    `POST …/webhooks/{webhookId}/deliveries` with `{"kind":"test"}` and a new `Idempotency-Key`. Your endpoint receives `webhook.test`; the `201` is not its acknowledgement: the record reads `success: true` once your receiver acknowledged it (else check `httpStatus` and `errorMessage`).
+    [`POST …/webhooks/{webhookId}/deliveries`](/api-reference/webhooks/send-test-delivery) with `{"kind":"test"}` and a new `Idempotency-Key`. The delivery record reads `success: true` once your endpoint acknowledged it.
 
     <WebhookTest />
   </Step>
@@ -54,56 +53,38 @@ Paths are under `/api/v1/workspaces/{workspaceId}`, your key's workspace; calls 
 
 ## Result
 
-Each change arrives as `{id, type, occurredAt, data}`. For `order.updated`, `data` carries the order's `orderId`, `status`, `terminal`, `statusUrl`, `data.kind` and `data.mode` as on the order, and `version`, which goes up by one with each change: **a higher version means "read it again"**. A terminal order may publish further versions when a field is valued after it ended (a fill's fee in USD, say); its status does not change. Identify an order by its id, and never count fills or orders by deliveries. Answer unknown fields and event types with a `2xx` and ignore them. Every field: [Webhook events](/reference/webhook-events) and the [order](/trade/order-status).
-
-<Accordion title="Example delivery">
-```json Output shape
-{
-  "id": "…",
-  "type": "order.updated",
-  "occurredAt": "2026-10-30T09:12:44.000Z",
-  "data": {
-    "orderId": "…", "kind": "market", "mode": "basic",
-    "status": "working", "terminal": false,
-    "statusUrl": "/api/v1/orders/…",
-    "next": { "kind": "sign", "stepId": "7a41d0e5-…", "sequence": 2 }
-  }
-}
-```
-</Accordion>
+Each change arrives as `{id, type, occurredAt, data}`. For `order.updated`, `data` carries the order's `orderId`, `status`, `terminal`, `statusUrl`, `data.kind` and `data.mode` as on the order, and a `version` that rises with each change: **a higher version means "read it again"**. Never count fills or orders by deliveries, and answer unknown event types with a `2xx`. Every field: [Webhook events](/reference/webhook-events).
 
 ## Manage an endpoint
 
-Each `POST` takes an `Idempotency-Key`; a `PATCH` sends `If-Match` with the `ETag` from `GET`. Under `…/webhooks/{webhookId}`:
+Under `…/webhooks/{webhookId}`; a `PATCH` sends `If-Match` with the `ETag` from `GET`:
 
 | To | Call |
 | --- | --- |
-| Read or list | `GET` the endpoint, with its `deliveryRetention`; `GET …/webhooks` lists them |
-| Change `url`, `events` or `active` | `PATCH` with `If-Match` |
-| Rotate the secret | `POST …/rotate`: the new `secret`. For 24 hours, deliveries carry both secrets' signatures, so either verifies while you deploy. |
-| Read deliveries | `GET …/deliveries`: each with `success`, `errorMessage` and `redeliverAvailable` |
-| Redeliver one | `POST …/deliveries/{deliveryId}/retry`: resends the retained payload to the current URL, signed with the current secret, with the same body `id` |
+| Change `url`, `events` or `active` | `PATCH` |
+| Rotate the secret | `POST …/rotate`: for 24 hours deliveries carry both signatures |
+| Read deliveries | `GET …/deliveries`, each with `success` and `redeliverAvailable` |
+| Redeliver one | `POST …/deliveries/{deliveryId}/retry`, with the same body `id` |
 | Resume a paused endpoint | `POST …/resume` |
-| Delete it | `DELETE` |
 
-Each call's answers: the [API reference](/api-reference/intros/webhooks).
+Every call: the [API reference](/api-reference/intros/webhooks).
 
 ## Retries, pauses and missed events
 
-- **Retries:** an unacknowledged delivery is retried after 5 seconds, 30 seconds, 10 minutes, 1 hour, 6 hours and 24 hours.
-- **Pause:** after five deliveries in a row fail every retry, the endpoint pauses. Fix it, call `POST …/resume`, then redeliver the failures.
-- **Missed events:** the delivery log is bounded (`deliveryRetention`: `capacity` receipts, and `scope` says whether they survive a TetraFi server restart), never a complete history; nothing replays every event since a time. When a delivery is gone, read the order's current state.
+- **Retries:** after 5 seconds, 30 seconds, 10 minutes, 1 hour, 6 hours and 24 hours.
+- **Pause:** after five deliveries in a row fail every retry. Fix the endpoint, `POST …/resume`, then redeliver the failures.
+- **Missed events:** the delivery log is bounded (`deliveryRetention`) and nothing replays history. When a delivery is gone, read the order's current state.
 
 ## Errors you may see
 
 | Code | What it means and what to do |
 | --- | --- |
-| `400 WEBHOOK_EVENT_UNKNOWN` | Not an event TetraFi sends; `details.acceptedKeys` lists the ones you can subscribe to. |
-| `409 WEBHOOK_EXISTS` | The workspace already has an endpoint for that URL. Use it, or register another. |
-| `409 WEBHOOK_REDELIVERY_REFUSED` | Not resendable now, such as while paused or an attempt is pending. Resume, or wait. |
-| `409 WEBHOOK_REDELIVERY_NOT_AVAILABLE` | Withheld for lack of read access; never resent. Restore access for later events. |
-| `409 WEBHOOK_CONFLICT`, `404 WEBHOOK_DELIVERY_NOT_FOUND` | The endpoint's state does not allow this (paused, say), or no such delivery in its log. |
-| `412 WEBHOOK_VERSION_CONFLICT` | The endpoint changed since your `If-Match` version; nothing changed. Read it again before you update it. |
+| `400 WEBHOOK_EVENT_UNKNOWN` | Not an event TetraFi sends; `details.acceptedKeys` lists those you can subscribe to. |
+| `409 WEBHOOK_EXISTS` | The workspace already has an endpoint for that URL. Use it. |
+| `409 WEBHOOK_REDELIVERY_REFUSED` | Not resendable now, such as while paused. Resume, or wait. |
+| `409 WEBHOOK_REDELIVERY_NOT_AVAILABLE` | Withheld for lack of read access; never resent. |
+| `409 WEBHOOK_CONFLICT`, `404 WEBHOOK_DELIVERY_NOT_FOUND` | The endpoint's state does not allow this, or no such delivery is in its log. |
+| `412 WEBHOOK_VERSION_CONFLICT` | The endpoint changed since your `If-Match`; nothing changed. Read it again. |
 
 Every other code: [Webhook error codes](/reference/errors/webhooks).
 

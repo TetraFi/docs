@@ -1,87 +1,53 @@
 ---
 title: "Go-live checklist"
+sidebarTitle: "Go-live checklist"
 description: "What your workspace or integration needs before it trades real assets: company details, two-factor, a funded venue account, members with roles, safe order retries, deduplicated webhooks and key rotation."
 keywords: ["production readiness", "launch checklist", "go live"]
 ---
 
-Check every item before real assets move. Each links the page that explains it.
+Check every item before real assets move; each links the page that explains it. Place your first production order at the [smallest amount a venue takes](/testing#find-the-smallest-amount-a-venue-takes).
 
 <View title="With the API" icon="code">
 
-Place your first production order at the [smallest amount a venue takes](/testing#find-the-smallest-amount-a-venue-takes).
+## Keys and requests
 
-### Keys and requests
-
-| Check | Link |
+| Check | Where |
 | --- | --- |
-| **Production base URL**, with the key you will trade with | [Requests](/reference/conventions#requests) |
-| **Venue trading** on the key, and requests signed | [Venue trading](/authentication#trade-on-your-venue-accounts) |
-| **Clock synced** with NTP; a fresh nonce on every write | [Sign requests](/authentication#sign-requests) |
-| **On a `429`**, wait `Retry-After` and retry once, unless the code says otherwise | [Rate limits](/reference/rate-limits) |
+| **Venue trading** on the key you will trade with, or nothing on your venue accounts can be ordered | [Venue trading](/authentication#trade-on-your-venue-accounts) |
+| **Clock synced** with NTP, and a new nonce on every write, retries included | [Sign requests](/sign-requests) |
+| **Secrets** in a secret manager; the key holds only the permissions it uses | [Permissions](/authentication#permissions) |
+| **A rotated key** picked up within one hour; a leaked key revoked at once | [Rotate and revoke](/authentication#rotate-and-revoke) |
 | **Watch markets with prices**, never by polling quotes | [Get a price](/search/prices) |
-| **Requote** a held quote instead of searching again | [Requote](/search/firmness-and-lifetime#requote-a-quote) |
+| **On a `429`**, wait `Retry-After` | [Rate limits](/reference/rate-limits) |
 
-### Orders
+## Orders
 
-| Check | Link |
+| Check | Where |
 | --- | --- |
 | **Store** `{quoteId, idempotencyKey, exactBody}` before you send | [Retries](/trade/orders#retries-and-recovery) |
-| **Recover, never reorder:** order again only on `notOrdered` or an unfilled end | [Recovery](/trade/orders#recover-an-order-by-its-quote) |
-| **Bound every market order** with one protection (`slippageBps`, `minReceive` or `maxPay`), or set a workspace maximum; none on a firm quote order | [Your bound](/trade/market-orders#your-bound) |
+| **Recover, never reorder:** a timeout, `5xx` or `outcomeUnknown` is not a failure | [Recovery](/trade/orders#recover-an-order-by-its-quote) |
+| **Bound every market order** (`slippageBps`, `minReceive` or `maxPay`) | [Your bound](/trade/market-orders#your-bound) |
 | **Handle** `SETTLEMENT_WINDOW_CHANGED` on a credit trade | [Settlement window](/trade/credit-orders#if-the-window-changed-first) |
-| **Follow every order** until `terminal`, every 10 to 15 seconds or on a webhook | [Order status](/trade/order-status) |
+| **Follow every order** until `terminal`, by polling or a webhook | [Order lifecycle](/trade/order-status) |
 
-### Webhooks
+## Webhooks
 
-| Check | Link |
+| Check | Where |
 | --- | --- |
-| **Verify, store, then answer** `2xx` within 10 seconds | [Webhooks](/trade/webhooks) |
-| **Deduplicate** on the body's `id` | [Webhooks](/trade/webhooks) |
+| **Verify, store, then answer** `2xx` within 10 seconds | [Receive webhooks](/trade/webhooks) |
+| **Deduplicate** on the body's `id` | [Receive webhooks](/trade/webhooks) |
 | **Send a test delivery** | [Set up an endpoint](/trade/webhooks#set-up-an-endpoint) |
-| **Watch for a paused endpoint** | [Pauses](/trade/webhooks#retries-pauses-and-missed-events) |
+| **Watch for a paused endpoint**, then resume and reconcile | [Pauses](/trade/webhooks#retries-pauses-and-missed-events) |
 
-### Forward compatibility
+## Forward compatibility
 
-| Check | Link |
+| Check | Where |
 | --- | --- |
 | **Tolerate** fields and values you do not know | [Designed to grow](/reference/conventions#designed-to-grow) |
-| **Never sign** an unknown step `type` | [What comes next](/trade/signing-steps#what-comes-next) |
+| **Never sign** a step `type` you do not know | [What comes next](/trade/signing-steps#what-comes-next) |
 | **Match refusals** on `error`, never `message` | [Errors](/trade/errors#codes-you-do-not-know) |
 | **Parse amounts** as decimals, never floats | [Conventions](/reference/conventions) |
-| **Read the changelog** before each release: every change lands in place, a breaking one marked **Breaking** | [Changelog](/changelog) |
-
-<AccordionGroup>
-<Accordion title="Why each check">
-| Check | Why |
-| --- | --- |
-| Base URL | Use the key you will trade with. |
-| Venue trading | Without it, nothing on your venue accounts can be ordered (`venueTradeScopeRequired`). |
-| Store before you send | A retry sends the same key and body bytes. |
-| Recover, never reorder | A timeout, `5xx` or `outcomeUnknown` is not a failure. |
-| `SETTLEMENT_WINDOW_CHANGED` | A credit trade's window can move before the order. |
-| Answer within 10 seconds | Verify the signature over the raw body before parsing; work afterwards. |
-| Deduplicate | Delivery is at least once and out of order; a redelivery gets a new `webhook-id`. |
-| Test delivery | [`POST …/deliveries`](/api-reference/webhooks/send-test-delivery) with `{"kind":"test"}`. |
-| Paused endpoint | Resume, redeliver, then reconcile orders: receipts kept are capped by `deliveryRetention`. |
-| Clock and nonces | `X-Timestamp` within 300 seconds; each write, retries included, gets a new random `X-Nonce` and signature. A read has no nonce. |
-| Prices, not quotes | One live quote request per key every 3 seconds. |
-| `429` | `RATE_LIMITED` with `details.limit` `priceStreams` needs a stream closed first. |
-| Unknown values | Ignore unknown fields. Treat a value you do not know as other ([Conventions](/reference/conventions#values)); show `detail` or `message`, and keep following `terminal`. |
-| Unknown step `type` | `signing.mode`, step `type`, `signer` and `next.kind` gain values; sign only a step whose `signer` is `you` and whose `type` you know, and keep reading until `terminal` is `true`. |
-| Several legs and signers | `legs`, `signing.signers`, `operation.steps` and `fills` can hold several items, linked by `legId`; a leg's `venue` can be `null`. |
-| Unknown codes | Treat an unknown code by its status class. |
-</Accordion>
-
-</AccordionGroup>
-
-### Keys and secrets
-
-| Check | Why |
-| --- | --- |
-| Keep secrets in a secret manager | Never in code or a tracked file. |
-| [Pick up a rotated key within one hour](/authentication#rotate-and-revoke) | After **Rotate key**, the old key works for one hour. |
-| [Grant only the permissions a key uses; know how to revoke a leaked key at once](/authentication#rotate-and-revoke) | A leaked key does less, for less time. |
-| [Use a service account for software](/authentication#service-account-tokens) | It outlives one person's access. |
+| **Read the changelog** before each release; a breaking change is marked **Breaking** | [Changelog](/changelog) |
 
 </View>
 

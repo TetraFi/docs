@@ -1,33 +1,36 @@
 ---
 title: "Stream order changes"
+sidebarTitle: "Order stream"
 description: "Open the WebSocket, receive every change of your orders in order, and resume after a drop without a gap."
 keywords: ["WebSocket", "GET /api/v1/ws", "stream", "subscribe", "orders topic", "seq", "resumeFrom", "resync", "heartbeat", "orderUpdated", "orderDisplay", "close codes", "streamOrders"]
 ---
 
-`GET /api/v1/ws` upgrades to a WebSocket that pushes each committed change of your workspace's orders, numbered so a client that drops can resume without a gap. The same socket also streams quotes and prices: [The WebSocket](/trade/websocket).
+[`GET /api/v1/ws`](/api-reference/orders/stream-order-changes) pushes each committed change of your workspace's orders, numbered so a client that drops resumes without a gap. The same socket streams quotes and prices too ([The WebSocket](/trade/websocket)).
 
 ## What you need
 
-- **Permission:** Read orders (`orders_read`, [permissions](/authentication#permissions)).
-- **A WebSocket client** that can send headers on the upgrade request. The SDK's `streamOrders()` does every step below for you.
+- **Permission:** Read orders ([permissions](/authentication#permissions)).
+- **A WebSocket client** that can send headers on the upgrade request.
 
 ## Steps
 
 <Steps>
   <Step title="Connect">
-    Send your credential on the upgrade request, as on any other call: `X-API-Key`, signed like any request when the key requires signing, or `Authorization: Bearer <token>`.
+    Send your credential on the upgrade request as on any call: `X-API-Key` (signed when the key signs) or `Authorization: Bearer <token>`.
 
     <Warning>Never put a credential in the URL: `?token=` is always refused with `401 WS_TICKET_REQUIRED`, even beside a valid header.</Warning>
   </Step>
   <Step title="Subscribe">
-    Send `{"type": "subscribe", "topic": "orders:*"}` for every order of the workspace, or `orders:<orderId>` for one. The `subscribed` frame names the `stream` and the `seq` its numbering continues from (0 on a new stream).
+    Send `{"type": "subscribe", "topic": "orders:*"}` for every order, or `orders:<orderId>` for one. The `subscribed` frame names the `stream` and the `seq` it continues from (0 on a new stream).
   </Step>
   <Step title="Apply each event">
-    On an `orders:` topic, `event` is `orderUpdated` and `data` the whole order (schema `Order`): the same object `GET /api/v1/orders/{orderId}` returns, for every `kind` and `mode`, sent after each committed change (a venue-held stop carries [`askedThen`](/trade/stop-orders#result) beside `then`). Keep the last `{stream, seq}` you applied per topic, and drop a frame whose order `version` is not above the last you applied for that order.
+    Each `orderUpdated` event carries the whole order in `data`, as [`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order) returns it. Keep the last `{stream, seq}` you applied per topic, and drop a frame whose order `version` is not above the last you applied.
   </Step>
 </Steps>
 
-The frames of `GET /api/v1/ws`, as you send them and as they arrive:
+## Result
+
+Frames as you send them and as they arrive:
 
 ```json Request frames
 {"type": "subscribe", "topic": "orders:*"}
@@ -50,13 +53,13 @@ The frames of `GET /api/v1/ws`, as you send them and as they arrive:
 Every `event` frame carries `stream` and its `seq`, which rises by exactly 1 per frame for this connection.
 
 - **After a drop**, subscribe again with `resumeFrom: {stream, seq}`. Within 5 minutes every change you missed follows in order, once, then live frames; `subscribed` says `resumed: true`.
-- **`resync` with reason `resumeUnavailable`** comes with a new stream when the server cannot prove the gap: older than the window, an unknown stream, its log lost, or another credential. Re-read your orders (`GET /api/v1/orders?terminal=false` plus the orders you track, or the [catch-up read](/trade/read-orders#catch-up-after-a-gap)); nothing is replayed partially.
-- **`resync` with reason `missed`** means live frames were lost that the log cannot cover. Treat a `seq` gap you observe, and an unknown `reason`, like `resumeUnavailable`.
-- **`heartbeat`** arrives every 30 seconds with each stream's current `seq` (browsers and most clients cannot see protocol pings). If no frame or heartbeat arrives for about 60 seconds, reconnect and resume.
+- **`resync` with reason `resumeUnavailable`** comes with a new stream when the server cannot prove the gap. Re-read your orders with the [catch-up read](/trade/read-orders#catch-up-after-a-gap); nothing is replayed partially.
+- **`resync` with reason `missed`**, a `seq` gap you observe, or an unknown `reason`: treat it like `resumeUnavailable`.
+- **`heartbeat`** arrives every 30 seconds with each stream's current `seq`. If nothing arrives for about 60 seconds, reconnect and resume.
 
 <Accordion title="Venue display frames (working orders)">
 
-When the venue's private stream reports a working order of the subscribed workspace (placed, filled, cancelled, expired), the server sends its view at once, as an `orderDisplay` frame, before TetraFi has read and recorded the change. It is display only: `recorded` is always false, nothing is stored, and no webhook or signal follows it. The recorded change follows as the usual `event` frame (on the Binance spot testnet, about 1 to 2 s later). Figures are the venue's own decimal strings, null when the venue sent none; `venueExecution` and `venueStatus` are the venue's own values (an open set); `asOf` is the recorded order's own `asOf`, which a display frame never advances.
+When the venue's private stream reports a change to a working order, the server sends the venue's view at once as an `orderDisplay` frame, before TetraFi records it. It is display only: `recorded` is always false, nothing is stored and no webhook follows. The recorded change follows as the usual `event` frame. Figures are the venue's own decimal strings, `null` when it sent none.
 
 An `orderDisplay` frame of `GET /api/v1/ws`:
 
@@ -72,18 +75,17 @@ A refused client frame gets an `error` frame; the socket stays open.
 
 | Code | What it means and what to do |
 | :--- | :--- |
-| `INVALID_TOPIC` | The topic is malformed or uses an unknown prefix. The `venue-trades:` topics are retired: subscribing answers `INVALID_TOPIC` naming `orders:` |
-| `SUBSCRIPTION_LIMIT` | The connection already holds 50 subscriptions: open another connection |
-| `INVALID_MESSAGE` | The message is not valid JSON or has an unknown `type` |
-| `UNAUTHORIZED` | The credential may not subscribe to this topic |
-| `ORDER_STREAM_UNAVAILABLE` | This server cannot stream order changes (it keeps no order log): read `GET /api/v1/orders` instead |
-| `AUTHORIZATION_UNAVAILABLE` | The socket's current access to a `quotes` or `prices:` topic could not be read: nothing opened; subscribe again shortly |
+| `INVALID_TOPIC` | The topic is malformed or has an unknown prefix. Use `orders:`. |
+| `SUBSCRIPTION_LIMIT` | The connection holds 50 subscriptions. Open another connection. |
+| `INVALID_MESSAGE` | Not valid JSON, or an unknown `type`. |
+| `UNAUTHORIZED` | The credential may not subscribe to this topic. |
+| `ORDER_STREAM_UNAVAILABLE` | This server cannot stream order changes. Read `GET /api/v1/orders` instead. |
 
-| Close | What to do |
-| :--- | :--- |
-| **1001** (going away): a deploy or rollout | Reconnect and subscribe again. Quote and price topics first end with `subscriptionEnded` or `end`, reason `serverClosed` |
-| **1008** (policy violation): order access refused, checked on every order frame and every 30 s heartbeat (a revoked API key, a removed member, a lost order-read permission or scope) | Reconnect only with a credential that still reads orders. A momentary failure to read that access keeps the socket open; a frame due then is not sent |
-| **4009** (stream taken over): a newer connection resumed this stream | Do not reconnect it: the newer connection owns the stream |
+**When the socket closes:**
+
+- **1001** (a deploy): reconnect and resume.
+- **1008** (order access lost, such as a revoked key or a removed member): reconnect only with a credential that still reads orders.
+- **4009** (a newer connection resumed this stream): do not reconnect it; the newer one owns the stream.
 
 Connection and subscription limits: [The WebSocket](/trade/websocket#limits).
 
