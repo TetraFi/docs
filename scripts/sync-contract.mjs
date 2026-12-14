@@ -1127,6 +1127,16 @@ if (assetKinds) outputs.push([path.join('snippets', 'generated', 'asset-kinds.md
 const networks = networksSnippet();
 if (networks) outputs.push([path.join('snippets', 'generated', 'networks.mdx'), networks]);
 if (reference.spec) outputs.push([path.join('api-reference', 'openapi.json'), reference.spec]);
+// The order-check vectors (one case per check and bound, with the answer each gets) are published as rfq wrote
+// them, under the same leak rules as the spec; withheld, never scrubbed.
+const orderChecks = (() => {
+  const raw = sourceText('integrator/order-checks.vectors.json');
+  if (raw === null) return { text: null, withheld: 'not published yet' };
+  const hits = scanText(raw, rulesFor(root, allowedInternalNames(path.join(source, 'integrator', 'order-checks.vectors.json'))));
+  if (hits.length) return { text: null, withheld: `${hits.length} leak hits (${[...new Set(hits.map((h) => h.match))].slice(0, 5).join(', ')})` };
+  return { text: `${JSON.stringify(JSON.parse(raw), null, 2)}\n`, withheld: null };
+})();
+if (orderChecks.text) outputs.push([path.join('api-reference', 'order-checks.vectors.json'), orderChecks.text]);
 // The changelog page's newest entries come from the changelog the export assembles, so it never lags.
 const changelogSource = sourceText('CHANGELOG.md');
 if (changelogSource && existsSync(path.join(root, 'changelog.mdx'))) {
@@ -1152,6 +1162,7 @@ const staleWebhookEvents = !webhookEvents.page && existsSync(path.join(root, 're
 const stalePermissions = !permissions.page && existsSync(path.join(root, 'reference', 'permissions.mdx'));
 function reportWithheld() {
   if (reference.withheld) console.log(`REFERENCE_WITHHELD ${reference.withheld}`);
+  if (orderChecks.withheld) console.log(`ORDER_CHECKS_WITHHELD ${orderChecks.withheld}`);
   if (errorCodes.withheld) console.log(`ERROR_CODES_WITHHELD ${errorCodes.withheld}`);
   for (const hit of errorCodes.hits) console.log(`ERROR_CODE_ROW_WITHHELD ${hit.row} ${hit.rule}`);
   for (const row of errorCodes.unexplained ?? []) console.log(`ERROR_CODE_ROW_UNEXPLAINED ${row} (record why in samples/withheld-rows.json, or fix the API text)`);
