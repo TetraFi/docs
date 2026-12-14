@@ -52,6 +52,7 @@ same way and yields each event; cURL needs none, since `tetrafi` passes `-N` and
 | `*/quotes.*`, `python/quotes.py` | Pairs and assets, Prices, Ask venues for quotes, Filter and sort, Stream live quotes, Requote |
 | `*/balances.*` | Balances (workspace and exchange-account reads), Fees |
 | `*/credit.*` | Trade on a credit account |
+| `*/webhooks.*` | Webhooks: create an endpoint and keep its secret, send a test delivery, read deliveries |
 | `node/price-stream.mjs` | Prices: follow the stream and apply each delta (Node.js only) |
 | `answers/*.json`, `answers/*.http` | The answer under each snippet of the same name |
 
