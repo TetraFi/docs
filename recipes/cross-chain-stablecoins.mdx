@@ -2,7 +2,7 @@
 title: "Move stablecoins across chains"
 sidebarTitle: "Cross-chain stablecoins"
 keywords: ["cross-chain", "bridge", "USDC", "move stablecoins", "organisation wallet"]
-description: "Move USDC from one chain to another with an API key, from an organisation wallet (not in the app yet). Find its chains, quote the move, order it and confirm it arrived."
+description: "Move USDC from one chain to another through a bridge, with an API key and an organisation wallet."
 ---
 
 import CrossChainChains from '/snippets/samples/recipe-cross-chain-chains.mdx';
@@ -11,7 +11,7 @@ import CrossChainOrder from '/snippets/samples/recipe-cross-chain-order.mdx';
 import CrossChainStatus from '/snippets/samples/recipe-cross-chain-status.mdx';
 import CrossChainArrival from '/snippets/samples/recipe-cross-chain-arrival.mdx';
 
-Move USDC to another chain through a bridge, from an organisation wallet granted to your key: find the route, quote it, order it and confirm it arrived. Each step links the how-to that explains it.
+At the end, your USDC sits on the other chain, and the order reads `filled` and `settled`. Each step links the guide that explains it.
 
 <View title="With the API" icon="code">
 
@@ -23,7 +23,12 @@ flowchart LR
   D --> E[Confirm arrival]
 ```
 
-**Needs:** `bash`, `curl`, `jq` and `openssl`; an API key with Read quotes, Submit orders, Read orders, [venue trading](/authentication#trade-on-your-venue-accounts) and [signed requests](/sign-requests); and an organisation wallet [granted to the key](/before-you-trade#give-a-key-organisation-wallets), holding USDC and gas on the sell chain.
+**Needs:**
+
+- `bash`, `curl`, `jq` and `openssl`.
+- An API key with Read quotes, Submit orders, Read orders, [venue trading](/authentication#trade-on-your-venue-accounts) and [signed requests](/sign-requests).
+- An organisation wallet [granted to the key](/before-you-trade#give-a-key-organisation-wallets), holding USDC and gas on the sell chain.
+- A few minutes: the test move below took about two and a half minutes.
 
 Export your environment, as in the [Quickstart](/quickstart):
 
@@ -41,7 +46,11 @@ This recipe places a real order that moves funds out of your organisation wallet
 
 <Steps>
   <Step title="Find the chains you can move USDC between">
-    [`GET /api/v1/pairs`](/api-reference/trading/list-pairs) with USDC on both sides lists your venues' routes ([Find pairs and assets](/search/pairs-and-assets)). Each `crossChain` route names its `sellNetwork` and `buyNetwork`. **Check:** your direction is listed; A to B does not imply B to A. Outputs here come from test networks, Ethereum Sepolia (`eip155:11155111`) and Base Sepolia (`eip155:84532`); production routes name main networks ([Coverage](/supported-chains#networks)).
+    [`GET /api/v1/pairs`](/api-reference/trading/list-pairs) with USDC on both sides lists your venues' routes ([Find pairs and assets](/search/pairs-and-assets)). Each `crossChain` route names its `sellNetwork` and `buyNetwork`.
+
+    **Check:** your direction is listed. A to B does not imply B to A.
+
+    Outputs here come from test networks, Ethereum Sepolia (`eip155:11155111`) and Base Sepolia (`eip155:84532`). Production routes name main networks ([Coverage](/supported-chains#networks)).
 
     <CrossChainChains />
 
@@ -51,7 +60,13 @@ This recipe places a real order that moves funds out of your organisation wallet
   </Step>
 
   <Step title="Quote the move">
-    [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with USDC on both sides, each pinned to its chain, and `filters.locations: ["crossChain"]` ([Chains and routes](/search/filter-and-sort#chains-and-routes)). **Check:** pick a quote whose `next` is `order`. A bridge's move is a market quote: `minReceive` is the least it delivers, `tradingSource` the wallet it trades from ([Choose what a trade spends](/trade/choose-source-and-destination)), and `settles` when it is expected to arrive.
+    [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with USDC on both sides, each pinned to its chain. Add `filters.locations: ["crossChain"]` ([Chains and routes](/search/filter-and-sort#chains-and-routes)).
+
+    **Check:** pick a quote whose `next` is `order`. A bridge's move is a market quote:
+
+    - `minReceive` is the least it delivers.
+    - `tradingSource` is the wallet it trades from ([Choose what a trade spends](/trade/choose-source-and-destination)).
+    - `settles` says when it is expected to arrive.
 
     <CrossChainQuote />
 
@@ -75,7 +90,9 @@ This recipe places a real order that moves funds out of your organisation wallet
   </Step>
 
   <Step title="Follow it until it ends">
-    Read `statusUrl` until `terminal` is `true` ([Order lifecycle](/trade/order-status)). **Check:** `status` is `filled` and `settlementStatus` is `settled`. On test networks, Base Sepolia to Ethereum Sepolia finished about two and a half minutes after the order.
+    Read `statusUrl` until `terminal` is `true` ([Order lifecycle](/trade/order-status)).
+
+    **Check:** `status` is `filled` and `settlementStatus` is `settled`. On test networks, Base Sepolia to Ethereum Sepolia finished about two and a half minutes after the order.
 
     <CrossChainStatus />
 
@@ -86,7 +103,9 @@ This recipe places a real order that moves funds out of your organisation wallet
   </Step>
 
   <Step title="Confirm it arrived">
-    **Check:** `dispatch.outputReceived` under `operation` is what arrived; `bounds` are your accepted limits, not settled amounts ([What the order did](/trade/order-status#what-the-order-did)). Each on-chain fill's transaction hash is in the order's `fills[].txHash`, with its `network`. To confirm independently, read the receiving wallet's [balance](/trade/balances).
+    **Check:** `dispatch.outputReceived` under `operation` is what arrived. `bounds` are your accepted limits, not settled amounts ([What the order did](/trade/order-status#what-the-order-did)).
+
+    Each on-chain fill's transaction hash is in the order's `fills[].txHash`, with its `network`. To confirm independently, read the receiving wallet's [balance](/trade/balances).
 
     <CrossChainArrival />
 
@@ -103,19 +122,27 @@ This recipe places a real order that moves funds out of your organisation wallet
   </Step>
 </Steps>
 
-## If something goes wrong
+## Move it back
+
+Run the same steps with the two chains swapped. Check in step 1 that the return direction is listed first.
+
+## If it fails
+
+<Accordion title="What to do when a step is refused">
 
 | You see | What to do |
 | --- | --- |
 | `apiKeyOrganisationWalletScopeRequired` or `onchainWalletNotUsable` | [Grant the key a suitable organisation wallet](/before-you-trade#give-a-key-organisation-wallets). |
-| `amountBelowMinimum` | Request at least `fix.amount`; `detail` says it in words. |
-| `next` is `preflight` | Advanced, not open yet: use a quote whose `next` is `order`. |
+| `amountBelowMinimum` | Request at least `fix.amount`. `detail` says it in words ([Quote sources and limits](/search/quote-sources)). |
+| `next` is `preflight` | That route is Advanced, which is not open yet. Use a quote whose `next` is `order`. |
 | `indicative` with `venueTradeScopeRequired` | Set up [venue trading](/authentication#trade-on-your-venue-accounts). |
-| `400 PROTECTION_REQUIRED` | None, or more than one, where the route needs one. Send one, as `details.field` names. Nothing was sent. |
+| `400 PROTECTION_REQUIRED` | You sent no protection, or more than one, where the route needs one. Send one, as `details.field` names. Nothing was sent. |
 | `429 RATE_LIMITED` | Wait `details.retryAfter` ([Rate limits](/reference/rate-limits)). |
 
+</Accordion>
+
 <Accordion title="A bridge minimum blocks the quote">
-  The minimum follows the bridge's fees, so it moves. Quote again with `fix.amount`:
+  The minimum follows the bridge's fees, so it moves. Quote again with `fix.amount` ([Quote sources and limits](/search/quote-sources)):
 
   ```json Example output (shortened)
   {"venue":{"id":"cctp"},"status":"unavailable","reason":"amountBelowMinimum","asked":"consulted","fix":{"kind":"changeAmount","amount":"5.943624"},"detail":"Request at least 5.943624 USDC to get a price."}
@@ -130,7 +157,7 @@ This recipe places a real order that moves funds out of your organisation wallet
 
 <View title="In the app" icon="browser">
 
-Moving USDC across chains is not open in the app yet. You can [create the hosted wallet](/trade/create-wallet) in the app today; the move itself runs through the API, from that organisation wallet once it is granted to your key. Signing each step with [your own wallet](/recipes/own-wallet-trade) is not live yet.
+Moving USDC across chains is not open in the app yet. You can [create the hosted wallet](/trade/create-wallet) in the app today. The move itself runs through the API, from that organisation wallet once it is granted to your key. Signing each step with [your own wallet](/recipes/own-wallet-trade) is not live yet.
 
 </View>
 
