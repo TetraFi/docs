@@ -189,6 +189,23 @@ export const SHAPES = {
       'Name one venue account in `venues`, at a venue whose route offers TWAP.',
     ],
   },
+  AdjustOrderRequest: {
+    rules: [
+      'Send only what the order\'s `actions.adjust.fields` lists.',
+      'A limit order takes `limitPrice` and `quantity`; a waiting order `trigger` and `then`; a running TWAP `schedule` alone.',
+      '`quantity` is the new total, what already filled included, and must be above what filled (ADJUST_BELOW_FILLED).',
+      '`schedule` takes one or two of `endAt`, `slicesLeft` and `intervalSeconds`; the third follows from them.',
+    ],
+  },
+  OrderCancelAllRequest: {
+    rules: [
+      'Send `{}` to cancel every working order; each field narrows the set.',
+      '`clientOrderId` goes alone, and cancels the one order holding it.',
+      '`accountId` is the `acct_…` id; a connection id or a venue-accounts UUID is refused.',
+      'At most 500 orders per call: call again until `remaining` is 0.',
+      'Orders placed outside TetraFi are never touched.',
+    ],
+  },
   OrderRequestBodyOco: {
     rules: [
       'Send exactly two `legs`, each a `limit`, `stop`, `takeProfit` or `trailingStop` body with its own `kind` (LIST_LEGS_INVALID).',
@@ -237,6 +254,9 @@ export const SHAPES = {
 
 // Query parameters in purpose order (what, when, who, identity, paging last), for list pages.
 export const PARAMETER_ORDER = {
+  'GET /api/v1/orders:aggregate': ['status', 'terminal', 'kind', 'sell', 'buy', 'base', 'quote', 'timeInForce', 'routing', 'mode',
+    'from', 'to', 'accountId', 'owner', 'origin', 'clientOrderId', 'quoteRequestId', 'metric'],
+  'GET /api/v1/orders/{orderId}/fills': ['childId', 'sort', 'limit', 'cursor'],
   'GET /api/v1/orders': ['status', 'terminal', 'kind', 'sell', 'buy', 'base', 'quote', 'timeInForce', 'routing', 'mode',
     'from', 'to', 'endedFrom', 'endedTo', 'accountId', 'owner', 'origin', 'clientOrderId', 'quoteRequestId', 'sort', 'fields', 'limit', 'cursor'],
 };

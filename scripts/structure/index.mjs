@@ -17,7 +17,8 @@
 //
 // A key two sections declare is refused (STRUCTURE_DUPLICATE): one home per operation, component and object.
 import { ENDPOINTS as ORDER_ENDPOINTS } from './endpoints.mjs';
-import { KIND_ANSWERS, KIND_REQUESTS, MARKET_ORDER, MARKET_REQUESTS, ORDER_PAGE } from './examples.mjs';
+import { ADJUST_REQUESTS, ADJUSTING_LIMIT, CANCEL_ALL_ANSWER, CANCEL_ALL_REQUESTS, CANCELLING_LIMIT, FILL_PAGE, KIND_ANSWERS, KIND_REQUESTS, MARKET_ORDER,
+  MARKET_REQUESTS, ORDER_COUNT, ORDER_PAGE, QUOTE_RECOVERY, RETRY_REQUESTS } from './examples.mjs';
 import { MEMBER_ONLY_HEADERS, OBJECTS as ORDER_OBJECTS, PARAMETER_ORDER as ORDER_PARAMETERS, RANKS as ORDER_RANKS, SHAPES as ORDER_SHAPES } from './fields.mjs';
 import marketData from './sections/market-data.mjs';
 import quotes from './sections/quotes.mjs';
@@ -32,6 +33,13 @@ const orders = {
     'POST /api/v1/orders kind=market': { requests: MARKET_REQUESTS, answer: MARKET_ORDER, answerName: 'Filled market order' },
     'GET /api/v1/orders/{orderId}': { answer: MARKET_ORDER, answerName: 'Filled market order' },
     'GET /api/v1/orders': { answer: ORDER_PAGE, answerName: 'One page, the last' },
+    'GET /api/v1/orders:aggregate': { answer: ORDER_COUNT, answerName: 'One order' },
+    'GET /api/v1/orders/{orderId}/fills': { answer: FILL_PAGE, answerName: 'One page, the last' },
+    'GET /api/v1/orders/by-quote/{quoteId}': { answer: QUOTE_RECOVERY, answerName: 'The quote was ordered' },
+    'POST /api/v1/orders/{orderId}/cancel': { answer: CANCELLING_LIMIT, answerName: 'Cancel on its way to the venue', answerStatus: 202 },
+    'POST /api/v1/orders/{orderId}/adjust': { requests: ADJUST_REQUESTS, answer: ADJUSTING_LIMIT, answerName: 'Change on its way to the venue', answerStatus: 202 },
+    'POST /api/v1/orders/{orderId}/retry': { requests: RETRY_REQUESTS },
+    'POST /api/v1/orders:cancel': { requests: CANCEL_ALL_REQUESTS, answer: CANCEL_ALL_ANSWER, answerName: 'One order cancelled' },
     // Every other order type: its request, and (but a firm quote, whose answer depends on its venue) what placing it
     // answers while it works.
     ...Object.fromEntries(Object.entries(KIND_REQUESTS).map(([kind, requests]) => [`POST /api/v1/orders kind=${kind}`,
@@ -45,6 +53,14 @@ const orders = {
     ORDER_PAGE: { value: ORDER_PAGE, schema: { $ref: '#/components/schemas/OrderListResponse' } },
     ...Object.fromEntries(Object.entries(KIND_REQUESTS).map(([kind, requests]) => [`KIND_REQUESTS.${kind}`,
       { value: Object.values(requests), schema: { type: 'array', items: { $ref: `#/components/schemas/OrderRequestBody${kind[0].toUpperCase()}${kind.slice(1)}` } } }])),
+    ORDER_COUNT: { value: ORDER_COUNT, schema: { $ref: '#/components/schemas/OrdersAggregateResponse' } },
+    FILL_PAGE: { value: FILL_PAGE, schema: { $ref: '#/components/schemas/OrderFillList' } },
+    QUOTE_RECOVERY: { value: QUOTE_RECOVERY, schema: { $ref: '#/components/schemas/QuoteOrderRecovery' } },
+    CHANGING_LIMIT: { value: [CANCELLING_LIMIT, ADJUSTING_LIMIT], schema: { type: 'array', items: { $ref: '#/components/schemas/Order' } } },
+    ADJUST_REQUESTS: { value: Object.values(ADJUST_REQUESTS), schema: { type: 'array', items: { $ref: '#/components/schemas/AdjustOrderRequest' } } },
+    RETRY_REQUESTS: { value: Object.values(RETRY_REQUESTS), schema: { type: 'array', items: { $ref: '#/components/schemas/RetryOrderRequest' } } },
+    CANCEL_ALL_REQUESTS: { value: Object.values(CANCEL_ALL_REQUESTS), schema: { type: 'array', items: { $ref: '#/components/schemas/OrderCancelAllRequest' } } },
+    CANCEL_ALL_ANSWER: { value: CANCEL_ALL_ANSWER, schema: { $ref: '#/components/schemas/OrderCancelAllResponse' } },
     KIND_ANSWERS: { value: Object.values(KIND_ANSWERS), schema: { type: 'array', items: { $ref: '#/components/schemas/Order' } } },
   },
 };

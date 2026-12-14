@@ -20,6 +20,8 @@ export const IDS = {
   apiKey: 'a1b2c3d4',
   preTradeEvidence: '0193c4b2-7e14-7f20-a1b5-4c3d2e1f0a98',
   clientOrderId: 'bot-0001',
+  // The venue connection of that account (the same id the Accounts section's examples use).
+  connection: 'c41d7e2a-9b85-4f06-a3e1-7d2c5b9f0e64',
   // A price level's id is opaque; this one has the format GET /prices returns.
   level: 'lv_v1~binance-orderbook~6f1c2a7e-3b4d-4c8e-9a51-2d7e0b9c4f10~BTC~USDT~a~0.00045~47926.76~9b1f…',
 };
@@ -120,3 +122,20 @@ export const KIND_ANSWERS = {
   oto: pending('oto', 'bot-0010'),
   bracket: pending('bracket', 'bot-0011'),
 };
+
+// ---- Follow and change orders -------------------------------------------------------------------------------------
+// Count orders: the story's one order, in the one bucket an unbucketed count answers.
+export const ORDER_COUNT = { buckets: [{ key: {}, start: null, end: null, values: { count: 1 } }], readAt: '2026-12-13T15:52:10.204118Z' };
+// List order fills: the story order's one fill, the last page.
+export const FILL_PAGE = { items: MARKET_ORDER.fills, nextCursor: null };
+// Get order by quote: the market quote produced the story's order (an order-book market order has no operationId).
+export const QUOTE_RECOVERY = { status: 'ordered', orderId: IDS.order, statusUrl: `/api/v1/orders/${IDS.order}`, order: { mode: 'basic', connectionId: IDS.connection } };
+// Cancel and adjust the working limit order: the venue confirms later (202, pendingAction).
+export const CANCELLING_LIMIT = { ...KIND_ANSWERS.limit, status: 'working', pendingAction: 'cancel' };
+export const ADJUST_REQUESTS = { 'New price': { limitPrice: '47100.00' } };
+export const ADJUSTING_LIMIT = { ...KIND_ANSWERS.limit, status: 'working', pendingAction: 'adjust' };
+// Cancel orders: the account's orders on BTC/USDT; the limit order was the one working.
+export const CANCEL_ALL_REQUESTS = { 'One account, one pair': { accountId: IDS.account, base: 'BTC', quote: 'USDT' }, Everything: {} };
+export const CANCEL_ALL_ANSWER = { orderIds: [KIND_IDS.limit], alreadyWaiting: [], underReview: [], refused: [], skipped: [], remaining: 0 };
+// Retry order: a held route's second leg sent again within 50 basis points of its quoted rate.
+export const RETRY_REQUESTS = { 'New bound': { slippageBps: 50 }, 'Its own bound': {} };
