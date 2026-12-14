@@ -83,7 +83,7 @@ export const REFERENCE = [
       ['POST /api/v1/orders/{orderId}/retry', 'Retry order', { guide: '/trade/cancel-or-adjust' }],
       ['POST /api/v1/orders/{orderId}/steps/{stepId}', 'Send order step', { guide: '/trade/sign-with-your-own-wallet' }],
       ['GET /api/v1/orders/{orderId}/fills', 'List order fills', SUB],
-      ['GET /api/v1/ws', 'Stream order changes', { guide: '/trade/order-status' }],
+      ['GET /api/v1/ws', 'Stream order changes', { guide: '/trade/streaming' }],
     ] },
     { resource: 'Events', guide: '/trade/read-orders', ops: [[`GET ${W}/events`, 'List events']] },
   ] },

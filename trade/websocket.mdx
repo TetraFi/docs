@@ -1,0 +1,69 @@
+---
+title: "The WebSocket"
+description: "One socket for order changes, quote subscriptions and price streams: its topics, who may read each, how streams are numbered, and its limits."
+keywords: ["WebSocket", "GET /api/v1/ws", "topics", "orders topic", "quotes topic", "prices topic", "WsClientMessage", "WsServerMessage", "WsEventFrame", "renewal", "connection limits", "CONNECTION_LIMIT", "SUBSCRIPTION_LIMIT"]
+---
+
+`GET /api/v1/ws` upgrades to one WebSocket that carries three kinds of topic: each committed change of your workspace's orders, the events of a quote subscription, and a pair's price stream. Every frame is a JSON text message with a `type`: you send `WsClientMessage`, the server sends `WsServerMessage`. Both are open: skip a frame `type` or a field you do not know. Following orders step by step: [Stream order changes](/trade/streaming).
+
+## Topics
+
+| Topic | API key scope | Reads |
+| :--- | :--- | :--- |
+| `orders:<orderId>` | `orders_read` | Each change of one order, as the whole order; for a working order also its venue display frames |
+| `orders:*` | `orders_read` | Each change of every order of the workspace, as the whole order |
+| `quotes` | `quotes_write` | The event stream of one `POST /api/v1/quotes` body, a subscription included |
+| `prices:BASE-QUOTE` | `prices_read` | The event stream of `GET /api/v1/prices/stream` for one pair |
+
+**Workspace and access.** Every topic reads one workspace: an API key's own, which it implies. A signed-in session names it with `?workspaceId=<id>`; if a key sends `workspaceId`, it must be its own, and another workspace is refused at the handshake (`WORKSPACE_SCOPE_MISMATCH`). Order topics need effective `ViewOrders` permission, and events are filtered against that workspace before delivery. `quotes` and `prices:` topics need the scope and permission their routes need. An anonymous connection is accepted but cannot subscribe.
+
+## Streams and numbering
+
+Each subscription is a stream with an opaque `stream` id and a `seq` that rises by exactly 1 per frame for this connection. An `orders:` stream can be resumed after a drop, within 5 minutes ([how](/trade/streaming#resume-after-a-drop)). A quote or price topic never replays: after a drop, subscribe again (a `resumeFrom` is answered with a new stream, `resumed: false`); its first frames are the whole state: the opening round, the current snapshot.
+
+## Quotes and prices on the socket
+
+`quotes` runs one `POST /api/v1/quotes` body, sent as `request`; `prices:BASE-QUOTE` runs `GET /api/v1/prices/stream` for that pair, its other query parameters sent as `query`. Each `event` frame carries the route's event: `event` is its name and `data` its data, byte for byte what the route's event stream sends.
+
+```json Request frames
+{"type": "subscribe", "topic": "quotes", "request": {"sell": {"asset": "USDT"}, "buy": {"asset": "USDC"}, "sellAmount": "5.1", "subscribe": "PT60S"}}
+{"type": "subscribe", "topic": "prices:BTC-USDT", "query": {"throttleMs": "1000", "depth": "5"}}
+```
+
+- **Events:** `subscribed`, `quote`, `marketQuote`, `source`, `complete`, `pushedMarketQuote`, `marketQuoteWithdrawn`, `subscriptionEnded`, `snapshot`, `delta`, `end`, `error`, an open set. `WsEventFrame` types `data` for each `event`; skip an `event` you do not know.
+- **Same gates as the routes:** a quote subscription's window is at most 120 seconds, with at most one push per second per card. Each `prices:` topic takes one of the open price-stream places of `GET /api/v1/prices/stream`: 4 per API key or signed-in session, 16 per workspace, across every server.
+- **Refusal before the topic opens:** one `event` frame named `error` carrying the error body the route answers (its code and `details`, for example `RATE_LIMITED` with `details.limit` `priceStreams`), and no `subscribed` frame.
+- **Renewal:** send the same `request` again on the same socket, after `subscriptionEnded` or before it. The renewal asks market quotes only, so no desk is asked for a firm price twice, and it replaces the running subscription.
+- **Access is re-checked** while a topic is open, prices moving or not: within 15 seconds of the socket's key being revoked or expiring, its session ending, or its membership or permission being removed, a `quotes` topic ends with `subscriptionEnded` reason `authorityLost` and a `prices:` topic with an `error` event naming the refusal's code.
+
+<Accordion title="Example quote and price frames">
+
+Two `event` frames of `GET /api/v1/ws`:
+
+```json
+{"type": "event", "topic": "quotes", "stream": "qs_5b0e…", "seq": 7, "event": "pushedMarketQuote", "data": {"marketQuoteId": "mq_…", "replaces": "mq_…", "pushedAt": "2026-12-04T19:09:05.118Z", "…": "…"}}
+{"type": "event", "topic": "prices:BTC-USDT", "stream": "ps_91c2…", "seq": 3, "event": "snapshot", "data": {"base": {"asset": "BTC"}, "quote": {"asset": "USDT"}, "seq": 3, "…": "…"}}
+```
+
+</Accordion>
+
+## Limits
+
+| Limit | What to do |
+| :--- | :--- |
+| 5 concurrent connections per user per server process (each API replica has its own cap) | Reuse a connection; the upgrade answers 429 `CONNECTION_LIMIT` over it |
+| 50 subscriptions per connection | Open another connection; a subscribe over it answers `SUBSCRIPTION_LIMIT` |
+| Idle for 5 minutes | The server closes it; the server pings every 30 seconds, reply with pong |
+
+Close codes and error frames: [Stream order changes](/trade/streaming#errors-you-may-see).
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="Stream order changes" icon="tower-broadcast" href="/trade/streaming">
+    Follow every order change and resume without a gap.
+  </Card>
+  <Card title="Stream live quotes" icon="bolt" href="/trade/quote-subscriptions">
+    Keep quotes refreshing while you decide.
+  </Card>
+</CardGroup>
