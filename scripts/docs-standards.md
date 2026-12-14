@@ -58,7 +58,7 @@ gate cannot check is still the rule.
 
 ## 8. Examples
 
-- One example trade site-wide where it fits: sell 10 USDC for USDT. Samples run as written against a devbox.
+- One example trade site-wide where it fits: sell 10 USDC for USDT. Samples run as written against a test environment.
 - A response example shows only the fields the reader acts on, with `"…": "…"` for the rest.
 
 ## 9. Wayfinding
