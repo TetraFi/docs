@@ -32,15 +32,19 @@ test('pending-truth rows carry no assertion and are skipped; an active row witho
   assert.throws(() => compileFacts({ facts: [requote, requote] }), /duplicate id/);
 });
 
-test('the real facts table: 30 to 50 rows, seven pending truth with no assertion, every home page exists', () => {
+// The seven contested facts were settled by 632a7a0 (2026-12-14); a fact contested later returns as pending-truth.
+test('the real facts table: 30 to 50 rows, any pending truth with no assertion, every home page exists', () => {
   const root = path.resolve(import.meta.dirname, '..');
   const real = JSON.parse(readFileSync(path.join(root, 'scripts', 'structure', 'facts.json'), 'utf8'));
   assert.ok(real.facts.length >= 30 && real.facts.length <= 50, String(real.facts.length));
   const open = real.facts.filter((f) => f.status === 'pending-truth');
-  assert.equal(open.length, 7);
   for (const f of open) assert.ok(f.fact === null && f.allowed.length === 0, f.id);
+  for (const id of ['final-statuses', 'test-environment', 'order-408', 'market-order-no-protection', 'sample-default-protection', 'venue-trading-later', 'treasury-write']) {
+    const settled = real.facts.find((f) => f.id === id);
+    assert.ok(settled?.status === 'active' && settled.fact && settled.allowed.length, id);
+  }
   for (const f of real.facts) assert.ok(existsSync(path.join(root, `${f.homeToday}.mdx`)), f.homeToday);
-  assert.equal(compileFacts(real).length, real.facts.length - 7);
+  assert.equal(compileFacts(real).length, real.facts.length - open.length);
 });
 
 test('the check reports and exits 0, and fails under --strict', () => {
