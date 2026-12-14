@@ -72,15 +72,15 @@ export const REFERENCE = [
       ['GET /api/v1/quotes/requests/{quoteRequestId}', 'Get quote request'],
     ] },
     { resource: 'Orders', intro: 'api-reference/intros/orders', guide: '/trade/orders', ops: [
-      ['POST /api/v1/orders', 'Place order'],
+      ['POST /api/v1/orders', 'Place order', { guide: '/trade/market-orders' }],
       ['GET /api/v1/orders/{orderId}', 'Get order', { guide: '/trade/read-orders' }],
       ['GET /api/v1/orders/by-quote/{quoteId}', 'Get order by quote'],
       ['GET /api/v1/orders', 'List orders', { guide: '/trade/read-orders' }],
       ['GET /api/v1/orders:aggregate', 'Count orders', { guide: '/trade/read-orders' }],
-      ['POST /api/v1/orders/{orderId}/adjust', 'Adjust order', { guide: '/trade/limit-orders#change-cancel-read-fills' }],
-      ['POST /api/v1/orders/{orderId}/cancel', 'Cancel order'],
-      ['POST /api/v1/orders:cancel', 'Cancel orders', { guide: '/trade/limit-orders#change-cancel-read-fills' }],
-      ['POST /api/v1/orders/{orderId}/retry', 'Retry order'],
+      ['POST /api/v1/orders/{orderId}/adjust', 'Adjust order', { guide: '/trade/cancel-or-adjust' }],
+      ['POST /api/v1/orders/{orderId}/cancel', 'Cancel order', { guide: '/trade/cancel-or-adjust' }],
+      ['POST /api/v1/orders:cancel', 'Cancel orders', { guide: '/trade/cancel-or-adjust' }],
+      ['POST /api/v1/orders/{orderId}/retry', 'Retry order', { guide: '/trade/cancel-or-adjust' }],
       ['POST /api/v1/orders/{orderId}/steps/{stepId}', 'Send order step', { guide: '/trade/sign-with-your-own-wallet' }],
       ['GET /api/v1/orders/{orderId}/fills', 'List order fills', SUB],
       ['GET /api/v1/ws', 'Stream order changes', { guide: '/trade/order-status' }],
@@ -91,40 +91,40 @@ export const REFERENCE = [
     { resource: 'Trades', guide: '/trade/trade-history', ops: [
       [`GET ${W}/trades/{tradeId}`, 'Get trade'],
       [`GET ${W}/trades`, 'List trades'],
-      [`GET ${W}/trades/{tradeId}/settlement`, 'Get trade settlement', { sub: true, guide: '/trade/settlement-and-credit' }],
+      [`GET ${W}/trades/{tradeId}/settlement`, 'Get trade settlement', { sub: true, guide: '/trade/trade-history#read-one-trade' }],
     ] },
-    { resource: 'Obligations', guide: '/trade/settlement-and-credit', ops: [
+    { resource: 'Obligations', guide: '/trade/trade-history#follow-what-an-account-owes', ops: [
       [`GET ${ACCOUNT}/settlement/obligations/{obligationId}`, 'Get account obligation'],
       [`GET ${ACCOUNT}/settlement/obligations`, 'List account obligations'],
       [`GET ${W}/trades/{tradeId}/settlement/obligations`, 'List trade obligations'],
     ] },
-    { resource: 'Settlement windows', guide: '/trade/settlement-and-credit', ops: [
+    { resource: 'Settlement windows', guide: '/trade/trade-history#follow-what-an-account-owes', ops: [
       [`GET ${ACCOUNT}/settlement/windows/{windowId}`, 'Get settlement window'],
       [`GET ${ACCOUNT}/settlement/windows`, 'List settlement windows'],
       [`GET ${ACCOUNT}/settlement/windows/{windowId}/matches`, 'List window matches', SUB],
     ] },
-    { resource: 'Settlement schedules', guide: '/trade/settlement-and-credit', ops: [
+    { resource: 'Settlement schedules', guide: '/trade/trade-history#follow-what-an-account-owes', ops: [
       [`GET ${ACCOUNT}/settlement/schedule-selection`, 'Get schedule selection'],
       [`GET ${ACCOUNT}/settlement/schedules`, 'List settlement schedules'],
     ] },
-    { resource: 'Settlement plan', guide: '/trade/settlement-and-credit', ops: [[`GET ${W}/settlement/plan`, 'Get settlement plan']] },
+    { resource: 'Settlement plan', guide: '/trade/trade-history#follow-what-an-account-owes', ops: [[`GET ${W}/settlement/plan`, 'Get settlement plan']] },
   ] },
   { section: 'Balances and accounts', overview: 'api-reference/intros/balances-and-accounts', purpose: 'What each account holds, what moved, how to deposit, and the credit you trade on.', items: [
     { resource: 'Balances', guide: '/trade/balances', ops: [[`GET ${W}/balances`, 'List balances']] },
-    { resource: 'Accounts', guide: '/trade/wallets-and-accounts', ops: [
+    { resource: 'Accounts', guide: '/trade/balances#list-your-exchange-accounts', ops: [
       [`GET ${W}/accounts/{accountId}`, 'Get account'],
       [`GET ${W}/accounts`, 'List accounts'],
     ] },
-    { resource: 'Movements', guide: '/trade/settlement-and-credit', ops: [
+    { resource: 'Movements', guide: '/trade/trade-history#follow-what-an-account-owes', ops: [
       [`GET ${W}/movements/{movementId}`, 'Get movement'],
       [`GET ${W}/movements`, 'List movements'],
     ] },
     { resource: 'Venue accounts', guide: '/trade/balances', ops: [
       [`GET ${ACCOUNT}/deposit-instructions`, 'Get deposit instructions', { guide: '/before-you-trade' }],
-      [`GET ${ACCOUNT}/ledger`, 'Get account ledger'],
+      [`GET ${ACCOUNT}/ledger`, 'Get account ledger', { guide: '/trade/trade-history#read-the-ledger' }],
       [`GET ${ACCOUNT}/deposit-history`, 'List account deposits', { guide: '/before-you-trade' }],
     ] },
-    { resource: 'Credit', guide: '/trade/settlement-and-credit', ops: [
+    { resource: 'Credit', guide: '/trade/trade-history#monitor-credit-per-account', ops: [
       [`GET ${W}/credit`, 'Get workspace credit'],
       [`GET ${ACCOUNT}/credit`, 'Get account credit'],
       [`GET ${W}/venue-account-credit`, 'List account credit'],
@@ -132,8 +132,8 @@ export const REFERENCE = [
   ] },
   { section: 'Workspace', purpose: 'What your workspace can do, its venue connections, wallets and webhooks.', items: [
     { resource: 'Capabilities', guide: '/before-you-trade', ops: [[`GET ${W}/capabilities`, 'Get capabilities']] },
-    { resource: 'Fee schedule', guide: '/trade/balances', ops: [[`GET ${W}/fee-schedule`, 'Get fee schedule']] },
-    { resource: 'Venue connections', guide: '/before-you-trade', ops: [[`GET ${W}/venue-connections/{connectionId}`, 'Get venue connection']] },
+    { resource: 'Fee schedule', guide: '/trade/fees', ops: [[`GET ${W}/fee-schedule`, 'Get fee schedule']] },
+    { resource: 'Venue connections', guide: '/trade/balances#read-a-venue-connection', ops: [[`GET ${W}/venue-connections/{connectionId}`, 'Get venue connection']] },
     { resource: 'Wallets', intro: 'api-reference/intros/wallets', guide: '/trade/create-wallet', ops: [
       [`POST ${W}/wallets`, 'Create wallet'],
       [`GET ${W}/wallets/{walletId}`, 'Get wallet creation'],

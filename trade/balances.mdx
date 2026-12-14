@@ -1,7 +1,7 @@
 ---
-title: "Balances and fees"
-description: "Read every balance your workspace holds across wallets and exchange accounts, one exchange account's balances, deposits and key permissions, and the fees you pay."
-keywords: ["balance", "balances", "holdings", "available balance", "exchange account", "venue account", "deposit address", "deposit history", "venue connection", "key permissions", "unreachable", "freshness", "fees", "fee schedule", "ratePpm"]
+title: "Read balances"
+description: "Read every balance your workspace holds across wallets and exchange accounts, list your exchange accounts, and read one account's balances, deposits and key permissions."
+keywords: ["balance", "balances", "holdings", "available balance", "exchange account", "venue account", "deposit address", "deposit history", "venue connection", "key permissions", "unreachable", "freshness"]
 ---
 
 import BalancesList from '/snippets/samples/balances-list.mdx';
@@ -11,9 +11,81 @@ import VenueAccountsList from '/snippets/samples/venue-accounts-list.mdx';
 import VenueBalances from '/snippets/samples/venue-balances.mdx';
 import VenueDepositHistory from '/snippets/samples/venue-deposit-history.mdx';
 import VenueConnection from '/snippets/samples/venue-connection.mdx';
-import FeeScheduleRead from '/snippets/samples/fee-schedule-read.mdx';
 
-See what each wallet and exchange account holds, and the TetraFi fees you pay. Reading a balance never moves money.
+See what each wallet and exchange account holds. Reading a balance never moves money. Credit and positions: [Read the ledger](/trade/trade-history#read-the-ledger); fees: [Read your fee schedule](/trade/fees).
+
+## What you need
+
+- **Permission:** Treasury read ([permissions](/authentication#permissions)).
+- **Your `workspaceId`**, from [`GET /api/v1/me`](/api-reference/auth/get-current-credential). Paths below are under `/api/v1/workspaces/{workspaceId}`.
+
+<View title="With the API" icon="code">
+
+## Every balance in one list
+
+[`GET …/balances`](/api-reference/treasury/list-balances) returns one row per account, asset and chain, from TetraFi's last reading: it asks no chain or venue. Filter with `asset`, `accountKind`, `accountId` and `network`; page with `limit` (1 to 100) and `cursor` until `nextCursor` is `null`, and if accounts change mid-paging, restart without a cursor. Personal wallets are never listed; bank account balances cannot be observed.
+
+| Read | It tells you |
+| --- | --- |
+| `amount`, `available`, `locked` | Everything held (negative at an exchange account for what it owes); what you can spend or move now, after TetraFi's commitments to open trades and withdrawals; what the provider holds back. `available` and `locked` are `null` when unknown. |
+| `freshness`, `observedAt`, `source` | `fresh`, `stale` or `partial` (treat an unknown value as `stale`); when the source observed it; where it came from, such as `providerApi`, `onChain` or `providerStream` (the venue's private stream, after which `available` is `null` until the next API reading). |
+| `accountId`, `venueAccountId` | The account's `acct_…` id, which the `accountId` filter takes; an exchange account's own id, which the `venue-accounts/{venueAccountId}` reads take. |
+| `valueUsd` | The US dollar value; `null` without a reference price, never `0`. |
+
+Every field: [List balances](/api-reference/treasury/list-balances).
+
+<BalancesList />
+
+<BalancesFilter />
+
+**An account TetraFi cannot state is in `unreachable`, never a zero row.** It repeats on every page: show each account in it as unavailable, not empty. Each entry has a `source` (`wallets/…`, `venueAccounts/…` or `bankAccounts/…`) and a `reason`. An entry with `source` `accessSettings` (`reason` `accessSettingsUnavailable`) means access settings could not be read, so the list may leave accounts out: read again shortly.
+
+<BalancesUnavailable />
+
+## List your exchange accounts
+
+[`GET …/accounts?kind=venueAccount`](/api-reference/treasury/list-accounts) lists them. Each item's `accountId` (`acct_…`) is the id balances and orders take; its `ref.resourceId` is the `venueAccountId` the deposit, settlement and credit reads take (`ref` is absent when you may not read the account's detail). `connections[]` lists its venue connections. Filter with `venue`, such as `binance`, or `environment` (`production`, `testnet`, `sandbox` or `unknown`); page with `limit` (20 by default, at most 500) and `cursor`.
+
+<VenueAccountsList />
+
+## One exchange account
+
+`GET …/balances?accountId=acct_…` returns what the venue last reported, one row per asset. Each row's `freshness` and `observedAt` say how old it is; `Cache-Control` changes nothing. Reading the venue now (`read=live`) is a signed-in member's withdrawal step: a key sending it is refused `403 VENUE_PAYMENT_ACTION_MEMBER_SESSION_REQUIRED`. A venue that refuses the read answers a named error, such as `VENUE_CONNECTION_INVALID` when its key no longer verifies; the recorded rows still stand.
+
+<VenueBalances />
+
+## Deposits
+
+[`GET …/venue-accounts/{venueAccountId}/deposit-instructions`](/api-reference/venue-accounts/get-deposit-instructions) answers the asset and network pairs it takes deposits on, in `options`. [`…/deposit-history`](/api-reference/venue-accounts/list-account-deposits) answers the deposits the venue credited, oldest first, from `from` (1 to 30 whole days back, 7 by default). Empty `items` is truly empty only when `unreachable` is empty too; otherwise its entry names why in `reason`, such as `VENUE_ENDPOINT_UNAVAILABLE`.
+
+<Warning>
+A venue that publishes no networks answers `options: []` and lists its assets in `unconfirmedNetworkAssets`. Their networks are not verified: never send real funds on them.
+</Warning>
+
+<VenueDepositHistory />
+
+## Read a venue connection
+
+[`GET …/venue-connections/{connectionId}`](/api-reference/venue-connections/get-venue-connection) shows what the venue reported about a connection's key: one `capabilities` row per permission (read, trade, withdrawal and others) with its `status` and `reasonCode` (such as `PERMISSION_DISABLED`), with every grant the venue reported in `grants`, and `checks` (whether trading, deposits and withdrawals work now, and why not). Take the id from an account's `connections[].connectionId`. The answer never holds a key, secret, passphrase or FIX credential. Connecting, replacing or removing a connection is done by a person in the app: a key is refused `403 JWT_REQUIRED`.
+
+<VenueConnection />
+
+## Errors you may see
+
+<span id="refusals" />
+
+| Code | What it means and what to do |
+| --- | --- |
+| `400 BALANCE_LIST_QUERY_INVALID` | An unknown or malformed parameter, or an `accountKind` other than `wallet`, `venueAccount` or `bankAccount`. Fix the parameter `details.field` names. |
+| `404 ACCOUNT_NOT_FOUND` | The balances `accountId` names no account you can read, a venue account's own id included. Send its `acct_…` id. |
+| `404 VENUE_ACCOUNT_NOT_FOUND` | A `venue-accounts/{venueAccountId}` read names no exchange account in the workspace. |
+| `409 VENUE_ACCOUNT_REVERIFY_REQUIRED`, `409 VENUE_ACCOUNT_REVOKED` | No current venue key reads the account, or it was disconnected. Reconnect it in the app. |
+| `409 VENUE_ACCOUNT_FUNDS_IN_WALLETS` | The money is in your own wallets. Read those. |
+| `503 INVENTORY_UNAVAILABLE` | A dependency was briefly unavailable. Retry shortly. |
+
+Every other code: [Funding, balances and treasury](/reference/errors/funding-balances-and-treasury). Script: [balances](https://github.com/TetraFi/docs/blob/main/samples/http/venue-balances.sh).
+
+</View>
 
 <View title="In the app" icon="browser">
 
@@ -34,307 +106,11 @@ Open a venue account in **Treasury**; opening it reads the venue now. Its tabs: 
   </Step>
 </Steps>
 
-Credit and settlement: [Settlement and credit](/trade/settlement-and-credit).
-
-## Fee schedule
-
-The app does not show your fee schedule yet; read it with the API.
-
-</View>
-
-<View title="With the API" icon="code">
-
-Paths are under `/api/v1/workspaces/{workspaceId}`. Take the `workspaceId` from [`GET /api/v1/me`](/api-reference/auth/get-current-credential).
-
-| Read | Call | Permission |
-| --- | --- | --- |
-| Every balance | [`GET …/balances`](/api-reference/treasury/list-balances) | Treasury read |
-| Your exchange accounts | [`GET …/accounts?kind=venueAccount`](/api-reference/treasury/list-accounts) | Treasury read |
-| One account's balances | `GET …/balances?accountId=acct_…` | Treasury read |
-| Deposits | [`…/deposit-instructions`](/api-reference/venue-accounts/get-deposit-instructions), [`…/deposit-history`](/api-reference/venue-accounts/list-account-deposits) | Treasury read |
-| Credit and positions | [`…/credit`, `…/ledger`](/trade/settlement-and-credit#credit-and-the-ledger) | Treasury read |
-| Fees | [`GET …/fee-schedule`](/api-reference/workspaces/get-fee-schedule) | Read fee schedule |
-
-## Every balance in one list
-
-`GET …/balances` returns one row per account, asset and chain, from TetraFi's last reading. It asks no chain or venue. An account TetraFi cannot state is listed in `unreachable`, never as a zero row.
-
-<AccordionGroup>
-  <Accordion title="Fields, filters and paging">
-    Filter with `asset`, `accountKind`, `accountId` and `network`. Personal wallets are never listed; bank account balances cannot be observed.
-
-<ResponseField name="id" type="string">Opaque: never parse or build one.</ResponseField>
-<ResponseField name="accountKind" type="string">`wallet`, `venueAccount` or `bankAccount`; show an unknown kind as it is.</ResponseField>
-<ResponseField name="accountId" type="string">The account's `acct_…` id from the accounts list, for every kind: the id the `accountId` filter takes.</ResponseField>
-<ResponseField name="venueAccountId" type="string">An exchange account's own id, which the `venue-accounts/{venueAccountId}` reads take. Absent for wallets and bank accounts.</ResponseField>
-<ResponseField name="asset, network, networkRef" type="string">The asset; `network` is the CAIP-2 network, `null` off-chain (such as at an exchange) or when the source does not name exactly one; `networkRef` is the source's own network spelling.</ResponseField>
-<ResponseField name="nativeAssetId" type="string">The asset's id at its source, such as a token contract, if known.</ResponseField>
-<ResponseField name="amount" type="string">Everything held, locked included, a decimal string in whole units. Negative at an exchange account for what it owes.</ResponseField>
-<ResponseField name="available" type="string">What you can spend or move now. At an exchange account, the venue's free amount less TetraFi's commitments to open trades and withdrawals. `null` when unknown.</ResponseField>
-<ResponseField name="locked" type="string">What the provider itself holds back; `null` when it states none, such as on a credit line.</ResponseField>
-<ResponseField name="observedAt, expiresAt" type="string">When the source observed it (an exchange: when it reported it), and when that reading stops being current; `expiresAt` is `null` when the source states no expiry.</ResponseField>
-<ResponseField name="source" type="string">Where the reading came from, such as `providerApi`, `providerApiLastKnown` or `onChain`; `providerStream` when the venue's private stream pushed the figure after its last API reading (then `available` is `null` until the next API reading). `null` when unnamed. Treat an unknown value as other.</ResponseField>
-<ResponseField name="freshness" type="string">`fresh`, `stale` or `partial` (treat an unknown value as `stale`).</ResponseField>
-<ResponseField name="valueUsd, valuedAt" type="string">US dollar value and when its price was observed; both `null` without a reference price, never `0`.</ResponseField>
-
-Page with `limit` (1 to 100) and `cursor` until `nextCursor` is `null`; if accounts change mid-paging, restart without a cursor.
-
-  </Accordion>
-  <Accordion title="Request and response">
-
-<BalancesList />
-
-```json Response (shortened)
-{
-  "items": [
-    { "id": "…", "accountKind": "wallet", "accountId": "…", "asset": "USDC",
-      "networkRef": "eip155:84532", "network": "eip155:84532",
-      "nativeAssetId": "0x036c…", "amount": "12.200749",
-      "available": "12.200749", "locked": null,
-      "observedAt": "2026-11-05T21:40:11Z", "expiresAt": null,
-      "source": "onChain", "freshness": "fresh" }
-  ],
-  "nextCursor": null,
-  "unreachable": []
-}
-```
-
-<BalancesFilter />
-
-  </Accordion>
-  <Accordion title="Balances that are unknown">
-    `unreachable` repeats on every page: show each account in it as unavailable, not empty. Each entry has a `source` (`wallets/…`, `venueAccounts/…` or `bankAccounts/…`) and a `reason`, with `accountKind`, `accountId`, `asset` and `networkRef` when known, and the `readAt` of the source's last answer.
-
-    An entry with `source` `accessSettings` (`reason` `accessSettingsUnavailable`) means access settings could not be read, so the list may leave accounts out. Read again shortly.
-
-<BalancesUnavailable />
-
-```json Response (shortened)
-{
-  "items": [],
-  "nextCursor": null,
-  "unreachable": [
-    { "source": "venueAccounts/169e142e-…", "reason": "…",
-      "accountKind": "venueAccount", "accountId": "169e142e-…" },
-    { "source": "accessSettings", "reason": "accessSettingsUnavailable" }
-  ]
-}
-```
-
-  </Accordion>
-</AccordionGroup>
-
-## List your exchange accounts
-
-`GET …/accounts?kind=venueAccount` lists your exchange accounts. Each item's `accountId` (`acct_…`) is the id balances and orders take. Its `ref.resourceId` is the `venueAccountId` the deposit reads take.
-
-<AccordionGroup>
-  <Accordion title="Fields and paging">
-    Page with `limit` (20 by default, at most 500) and `cursor` until `nextCursor` is `null`. Filter with `venue`, such as `binance`, or `environment`.
-
-<ResponseField name="ref.resourceId" type="string">The `venueAccountId`. `ref` is absent when you may not read the account's detail.</ResponseField>
-<ResponseField name="accountId" type="string">The account's own id in this list, for [`GET …/accounts/{accountId}`](/api-reference/treasury/get-account); not a `venueAccountId`.</ResponseField>
-<ResponseField name="provider, displayName" type="string">The venue, such as `binance`, and the account's name in the app.</ResponseField>
-<ResponseField name="environment" type="string">`production`, `testnet`, `sandbox` or `unknown`.</ResponseField>
-<ResponseField name="readingState" type="object">How current its balances are: `status`, `freshness` and `observedAt`.</ResponseField>
-<ResponseField name="connections" type="object[]">Each of the account's venue connections: `connectionId` and `executionTypeId`. Read one with [`GET …/venue-connections/{connectionId}`](#read-a-venue-connection). Empty when the account has none; absent when you may not read the account's detail.</ResponseField>
-
-  </Accordion>
-  <Accordion title="Request and output">
-
-<VenueAccountsList />
-
-```json Example output
-{"venueAccountId":"fb181171-…","provider":"valr","displayName":"VALR account",
- "environment":"production","reading":"reported"}
-{"venueAccountId":"b68bf848-…","provider":"keyrock",
- "displayName":"Keyrock account","environment":"sandbox","reading":"reported"}
-{"venueAccountId":"8ca3ef98-…","provider":"binance",
- "displayName":"Binance account","environment":"sandbox","reading":"reported"}
-```
-
-  </Accordion>
-</AccordionGroup>
-
-## Read a venue connection
-
-[`GET …/venue-connections/{connectionId}`](/api-reference/venue-connections/get-venue-connection) (Treasury read) shows what the venue reported about a connection's key. Take the id from an account's `connections[].connectionId`.
-
-<Accordion title="What it answers, with an example">
-
-- `capabilities`: one row per permission (read, trade, withdrawal and others), each with its `status`, `reasonCode`, `observedAt` and `expiresAt`. The key's permission row lists every grant the venue reported in `grants`.
-- `checks`: whether trading, deposits and withdrawals work now, and why not.
-- `lifecycle`, `tradingStatus`, `withdrawalStatus` and `control` (the venue's last good answers, the key's safety facts, FIX sessions).
-
-<VenueConnection />
-
-`tetrafi` is the [request helper](/quickstart): it sends your key and signs the request when your key signs. Run it with `bash`.
-
-```text Output (shortened)
-a4c0b66b-…	bybit-orderbook	Bybit Exchange account
-f82f1a8d-…	kraken-orderbook	Kraken Exchange account
-752fbe8a-…	kraken-rfq	Kraken Exchange account
-{"venue":"bybit-orderbook","lifecycle":"configured","tradingStatus":"active",
- "permissions":[
-  {"capability":"trade_permission","status":"supported",
-   "reasonCode":"PERMISSION_REPORTED"},
-  {"capability":"withdrawal_permission","status":"unsupported",
-   "reasonCode":"PERMISSION_DISABLED"},
-  {"capability":"transfer_permission","status":"unverified",
-   "reasonCode":"PERMISSION_NOT_REPORTED"}],
- "grants":["derivatives trading","convert","spot trading",
-   "transfers between accounts","transfers to subaccounts"]}
-```
-
-The answer never holds a key, secret, passphrase or FIX credential. A key reads no key fingerprint or revision, and a funding link to an account it doesn't read is named in `unreachable` (`PROGRAMMATIC_READ_WITHHELD`). Another workspace's connection, or an unknown id, is `404 VENUE_CONNECTION_NOT_FOUND`. Connecting, replacing or removing a connection is done by a person in the app: a key is refused `403 JWT_REQUIRED`.
-
-</Accordion>
-
-## One exchange account
-
-`GET …/balances?accountId=acct_…` returns what the venue last reported, one row per asset, with the [fields above](#every-balance-in-one-list). Take the `acct_…` id from the [account list](#list-your-exchange-accounts).
-
-<AccordionGroup>
-  <Accordion title="Freshness and reading the venue now">
-    Each row's `freshness` and `observedAt` say how old it is. `Cache-Control` changes nothing.
-
-    **Reading the venue now** (`read=live`) is a signed-in member's withdrawal step. A key sending it is refused `403 VENUE_PAYMENT_ACTION_MEMBER_SESSION_REQUIRED` before any venue read.
-  </Accordion>
-  <Accordion title="Request and output">
-
-<VenueBalances />
-
-```json Example output (shortened)
-{"rows":[{"asset":"0G","amount":"1630","available":"1630","locked":"0",
- "valueUsd":null,"observedAt":"2026-11-23T10:45:27.006Z",
- "source":"providerApi","freshness":"fresh"},…],"unreachable":[]}
-{"rows":20,"observedAt":"2026-11-23T10:46:03.421Z",
- "expiresAt":"2026-11-23T10:51:03.421Z","unreachable":[]}
-```
-
-A venue that refuses the read now answers a named error, such as `VENUE_CONNECTION_INVALID` when its key no longer verifies; the recorded rows still stand.
-
-  </Accordion>
-  <Accordion title="Deposits">
-
-| Read | Answers |
-| --- | --- |
-| [`GET …/venue-accounts/{venueAccountId}/deposit-instructions`](/api-reference/venue-accounts/get-deposit-instructions) | The asset and network pairs it takes deposits on, in `options`. |
-| [`GET …/venue-accounts/{venueAccountId}/deposit-history`](/api-reference/venue-accounts/list-account-deposits) | Deposits the venue credited, every asset and network in one request: `asset` and `network` (CAIP-2) are optional comma lists; omit them for the whole account. From `from` (RFC 3339, 1 to 30 whole days back, 7 by default) until now. The credits are in `items`, oldest first, each with its `asset` and `network`; without paging, the whole window. With `limit` (1 to 200), follow `nextCursor` until `null`; a cursor keeps its window. A pair not read is in `unreachable` with its `id`. Add `include=observation` for each pair's own window (`since`, `until`), status and reason in `included.observation[<pair>].value`. |
-
-Empty `items` is truly empty only when `unreachable` is empty too; otherwise the history was not read, and its one `unreachable` entry names why in `reason`. A window of more than 1,000 venue records is not read (`DEPOSIT_HISTORY_WINDOW_TOO_LARGE`): read a shorter window.
-
-<VenueDepositHistory />
-
-```json Example output (shortened)
-{"deposits":0,
- "pairs":[{"pair":"1INCH","status":"unsupported",
-   "since":"2026-11-15T12:34:28.283954Z"},…],
- "unreachable":[{"id":"1INCH","reason":"VENUE_ENDPOINT_UNAVAILABLE"},…]}
-```
-
-  </Accordion>
-</AccordionGroup>
-
-<Warning>
-A venue that publishes no networks answers `options: []` and lists its assets in `unconfirmedNetworkAssets`. Their networks are not verified: never send real funds on them.
-</Warning>
-
-## Fee schedule
-
-`GET …/fee-schedule` answers the schedule in force (`current`) and every scheduled change (`upcoming`). Every member can read fees; a key needs Read fee schedule, which no other permission includes.
-
-<AccordionGroup>
-  <Accordion title="Request and response">
-
-<FeeScheduleRead />
-
-```json Response (shortened)
-{
-  "workspaceId": "36ff6481-…",
-  "current": {
-    "defaultRates": {
-      "platform": { "ratePpm": "100", "effectiveFrom": "2026-10-27T00:00:00Z" },
-      "grossPlatform": {
-        "ratePpm": "100", "effectiveFrom": "2026-10-27T00:00:00Z" },
-      "takerIncentive": null,
-      "makerShare": null
-    },
-    "venues": [],
-    "partnerArrangementApplies": false
-  },
-  "upcoming": []
-}
-```
-
-  </Accordion>
-  <Accordion title="Schedule fields and rates">
-
-<ResponseField name="current" type="object">
-  The schedule in force.
-  <Expandable title="schedule">
-    <ResponseField name="defaultRates" type="object">The rates every venue uses unless it is listed in `venues`.</ResponseField>
-    <ResponseField name="venues" type="array">The venues whose rates differ, each with its own `rates`.</ResponseField>
-    <ResponseField name="partnerArrangementApplies" type="boolean">`true` when your workspace has a partner arrangement with the venue.</ResponseField>
-  </Expandable>
-</ResponseField>
-<ResponseField name="upcoming" type="array">
-  Scheduled changes, oldest first, each with its `effectiveFrom` and the whole `schedule` from then. `[]` means none.
-</ResponseField>
-
-| Rate | Meaning |
-| --- | --- |
-| `platform` | Your charged rate, after any taker incentive. |
-| `grossPlatform` | The rate before the taker incentive. |
-| `takerIncentive` | The share of the gross fee rebated to you; `null` if none. |
-| `makerShare` | The fee share you earn as the venue's partner maker; `null` if none. Never shows another workspace's arrangement. |
-
-Each rate has `ratePpm` and `effectiveFrom`:
-
-- `ratePpm`: a decimal string in parts per million (100 ppm is one basis point, 0.01%). Read it as a decimal, not a float.
-- `effectiveFrom`: the RFC 3339 date-time it applies from.
-
-</Accordion>
-</AccordionGroup>
-
-## Refusals
-
-<AccordionGroup>
-  <Accordion title="Balances and exchange accounts">
-
-| Code | When | What to do |
-| --- | --- | --- |
-| `400 BALANCE_LIST_QUERY_INVALID` | An unknown or malformed query parameter, or an `accountKind` other than `wallet`, `venueAccount` or `bankAccount`. | Fix the parameter `details.field` names; `message` lists the parameters the list takes. |
-| `404 ACCOUNT_NOT_FOUND` | The balances `accountId` names no account you can read, a venue account's own id included. | Send its `acct_…` id from the [account list](#list-your-exchange-accounts). |
-| `400 LIMIT_INVALID`, `400 CURSOR_INVALID` | A bad `limit` or cursor. | Send a valid `limit`, or start again without a cursor. |
-| `403 OBSERVATION_AUTHORITY_REQUIRED`, `403 VENUE_READ_AUTHORITY_REFUSED` | The key has no current authority to read the account, or lost it mid-read. | Restore its Treasury read access. |
-| `403 WALLET_ACCESS_CHANGED` | The key's access changed mid-read. | Read again. |
-| `403 WORKSPACE_ACCESS_REQUIRED` | The key's owner left the workspace. | Use a current member's key. |
-| `404 VENUE_ACCOUNT_NOT_FOUND` | A `venue-accounts/{venueAccountId}` read names no exchange account in the workspace. | Take the id from the [account list](#list-your-exchange-accounts). |
-| `409 VENUE_ACCOUNT_ELIGIBILITY_CHANGED` | An account was disconnected mid-read. | Read again. |
-| `409 VENUE_ACCOUNT_REVERIFY_REQUIRED`, `409 VENUE_ACCOUNT_REVOKED` | No current venue key reads the account, or it was disconnected. | Reconnect it in the app. |
-| `409 VENUE_ACCOUNT_FUNDS_IN_WALLETS` | The money is in your own wallets. | Read those. |
-| `503 INVENTORY_UNAVAILABLE`, `503 VENUE_ACCOUNT_ELIGIBILITY_UNAVAILABLE` | A dependency was briefly unavailable. | Retry shortly. |
-
-  </Accordion>
-  <Accordion title="Fee schedule">
-
-| Code | When | What to do |
-| --- | --- | --- |
-| `400 INVALID_REQUEST` | The path's workspace id is malformed. | Use the id from `GET /api/v1/me`. |
-| `403 INSUFFICIENT_SCOPE` | The key lacks Read fee schedule. | Use a key that holds it. |
-| `503 FEE_SCHEDULE_UNAVAILABLE` | Unreadable; no partial or zero schedule is sent. | Retry shortly. |
-
-  </Accordion>
-</AccordionGroup>
-
-Each call's API reference page has the rest; scripts: [balances](https://github.com/TetraFi/docs/blob/main/samples/http/venue-balances.sh), [fees](https://github.com/TetraFi/docs/blob/main/samples/http/fee-schedule.sh).
-
 </View>
 
 ## Next
 
 <CardGroup cols={2}>
-  <Card title="Credit and settlement" icon="scale-balanced" href="/trade/settlement-and-credit" />
-  <Card title="Errors" icon="triangle-exclamation" href="/trade/errors" />
+  <Card title="Read your fee schedule" icon="percent" href="/trade/fees" />
+  <Card title="Read trade history and settlement" icon="clock-rotate-left" href="/trade/trade-history" />
 </CardGroup>

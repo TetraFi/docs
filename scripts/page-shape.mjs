@@ -65,20 +65,10 @@ const REFERENCE_BUDGET_EXCEPTIONS = {
 };
 // Guides at their word count when the 2026-12-14 Guides IA began. A page here may only shrink.
 const PENDING_TRIM = {
-  'trade/how-a-trade-runs': 1042,
   'search/firmness-and-lifetime': 1779,
-  'trade/slippage': 1200, // grew 2026-12-14: took the bound and desk-ask rules from trade/market-orders
-  'trade/settlement-and-credit': 2092,
-  'trade/errors': 1487,
   'search/prices': 2409,
   'search/how-it-works': 3621,
   'trade/quote-subscriptions': 1273,
-  'trade/request-for-quote': 612,
-  'trade/limit-orders': 1716,
-  'trade/orders': 2867,
-  'trade/balances': 1499,
-  'trade/trade-history': 536,
-  'trade/webhooks': 1417,
   'recipes/cross-chain-stablecoins': 491,
   'recipes/own-wallet-trade': 622,
 };

@@ -1,27 +1,18 @@
 ---
-title: "Credit and settlement"
-description: "Monitor your venue accounts' credit, trade on credit, follow each trade into its settlement window, and react to settlement and credit webhooks."
-keywords: ["netting", "credit line", "settlement window", "net settlement", "ledger", "obligations", "movements", "settlement plan", "settlementWindowId", "credit account", "OTC"]
+title: "Settlement and credit"
+description: "How a trade on a credit account settles: settlement windows, obligations and movements, the credit line and ledger, why funding is derived rather than chosen, and who may act on settlement."
+keywords: ["netting", "credit line", "settlement window", "net settlement", "ledger", "obligations", "movements", "settlement plan", "settlementWindowId", "credit account", "fundingModel", "creditPortion", "OTC"]
 ---
 
-import CreditMonitor from '/snippets/samples/credit-monitor.mdx';
-import CreditLedger from '/snippets/samples/credit-ledger.mdx';
-import SettlementPlan from '/snippets/samples/settlement-plan.mdx';
-import SettlementWindows from '/snippets/samples/settlement-windows.mdx';
-import SettlementObligations from '/snippets/samples/settlement-obligations.mdx';
-import SettlementMovements from '/snippets/samples/settlement-movements.mdx';
-import TradeSettlement from '/snippets/samples/trade-settlement.mdx';
-import CreditQuoteFunding from '/snippets/samples/credit-quote-funding.mdx';
-import CreditQuoteRefusal from '/snippets/samples/credit-quote-refusal.mdx';
-import CreditOrderWindow from '/snippets/samples/credit-order-window.mdx';
-import CreditOrderRefusals from '/snippets/samples/credit-order-refusals.mdx';
-import CreditTradeReadback from '/snippets/samples/credit-trade-readback.mdx';
+On a credit account you **trade first and pay later**. What you and the liquidity provider (LP) owe each other is netted over a settlement window, then paid. A trade from a venue balance or a wallet settles at once; this page is about the rest.
 
-On a credit account you **trade first and pay later**. What you and the liquidity provider (LP) owe each other is netted over a settlement window, then paid.
+<Note>
+No credit line is needed to trade; contact support to discuss one.
+</Note>
 
 ## How settlement works
 
-<span id="at-a-glance" /><span id="trade-history" /><span id="read-a-page" /><span id="read-one-trade" />
+<span id="at-a-glance" /><span id="settlement" />
 
 ```mermaid
 flowchart LR
@@ -31,308 +22,48 @@ flowchart LR
   O -->|met or carried| S[Window settled]
 ```
 
-- **Window:** each trade joins the account's open window.
-- **Obligations:** once the window's snapshot is `ready`, its statement nets the trades into what each side owes, by when.
-- **Movements:** deposits and withdrawals are matched to obligations; what is left can carry into a later window.
-
-<View title="In the app" icon="browser">
-
-## Settlement
-
-- **Across accounts:** **Treasury**, **Settlement** shows what is due, in the **Desk** or **Counterparties** view. **Statements** holds each **Period**'s statement; new trades join the **Open period**.
-- **One account:** open it in **Treasury** and select **Settlement**. **Terms and schedule** shows how it settles; **Request a schedule** asks the liquidity provider to change it.
-
-## Credit
-
-A venue account's **Credit** tab shows **Credit with** the liquidity provider: the **Limit** and what is **Left for new trades**, or **Prefunded** for an account that trades only what it holds. Its terms list the **Credit limit**, **Exposure rule** and **Settlement schedule**.
-
-<Note>
-No credit line is needed to trade; contact support to discuss one.
-</Note>
-
-## Trade on a credit account
-
-Quote and order as usual ([Place an order](/trade/orders)). The trade joins the open window and settles with it.
-
-## Settlement actions are for members
-
-In **Treasury**, **Settlement**, members agree or dispute a statement, mark a bank payment sent and pay a window, under your workspace's approvals.
-
-</View>
-
-<View title="With the API" icon="code">
-
-Your backend reads all of this and is told by webhook when something is due.
-
-<Accordion title="Other window types">
-  The diagram shows a window that settles by the clock (`settlesBy`). With `onAgreement`, the LP issues the statement and the window settles once it is agreed, with no clock time. A pay-in trade creates its obligation directly (`payInTrade`), and a carried amount adds a `carryFee` obligation.
-</Accordion>
-
-<AccordionGroup>
-  <Accordion title="What each read needs">
-    Paths are under `/api/v1/workspaces/{workspaceId}`. Every trade is in the [trade history](/trade/trade-history) (Read trades). Told instead of polling: the `settlement.*` and `credit.updated` [webhooks](#webhooks). Settlement reads are `GET …/venue-accounts/{venueAccountId}/settlement/…`, plus [`GET …/settlement/plan`](/api-reference/settlements/get-settlement-plan) and [`GET …/trades/{tradeId}/settlement`](/api-reference/trades/get-trade-settlement).
-
-    Your `workspaceId` comes from [`GET /api/v1/me`](/api-reference/auth/get-current-credential); another answers `404 WORKSPACE_NOT_FOUND`. Take a `venueAccountId` from [`GET …/accounts?kind=venueAccount`](/trade/balances#list-your-exchange-accounts): each item's `ref.resourceId`. Permissions are in [Permissions](/authentication#permissions) and [Before your first trade](/before-you-trade).
-
-| Reads | Key permission; key owner's workspace permission |
+| Object | What it is |
 | --- | --- |
-| Settlement plan, trades, windows, obligations, movements, schedules | Read settlements (`settlements_read`); View settlements |
-| `…/credit` | Treasury read; View wallets and View credit |
-| `…/ledger` | Treasury read; View wallets |
-| [`GET …/venue-account-credit`](/api-reference/venue-accounts/list-account-credit) | Treasury read |
+| **Window** | One settlement period of a venue account. Each trade joins the open window. Once its snapshot is `ready`, it carries an indicative statement: positions, snapshot prices (an unavailable one names its stage and reason) and the minimum-settlement decision. An LP-issued window adds the LP's statement. |
+| **Obligation** | What you and the LP owe each other, with status, deadline and origin: `windowSnapshot` (a window's statement), `payInTrade` or `carryFee`. |
+| **Movement** | A deposit or withdrawal that settles obligations, with its finality and how it matched, as recorded by TetraFi. What is left can carry into a later window. |
+| **Schedule** | The LP's published schedules: the one in effect, with its minimum settlement, and the next window. |
 
-  </Accordion>
-</AccordionGroup>
+The diagram shows a window that settles by the clock (`settlesBy`). With `onAgreement`, the LP issues the statement and the window settles once it is agreed, with no clock time. A pay-in trade creates its obligation directly (`payInTrade`), and a carried amount adds a `carryFee` obligation.
 
-## Settlement
-
-Settlement reads are read-only: none creates a transfer, reservation, approval or LP instruction.
-
-<AccordionGroup>
-  <Accordion title="Every settlement read">
-
-| Read | You want to know |
-| --- | --- |
-| `GET …/workspaces/{workspaceId}/settlement/plan` | What is due across your venue accounts |
-| `GET …/trades/{tradeId}/settlement` and `…/trades/{tradeId}/settlement/obligations` | How one trade settled |
-| [`GET …/venue-accounts/{venueAccountId}/settlement/windows`](/api-reference/settlements/list-settlement-windows), `…/windows/{windowId}` and `…/windows/{windowId}/matches` | An account's settlement windows and statements |
-| [`GET …/venue-accounts/{venueAccountId}/settlement/obligations`](/api-reference/settlements/list-account-obligations) and `…/obligations/{obligationId}` | What each side owes, and by when |
-| [`GET …/movements?kind=settlementTransfer&accountId={venueAccountId}`](/api-reference/treasury/list-movements) and [`…/movements/{movementId}`](/api-reference/treasury/get-movement) | The deposits and withdrawals that settled them |
-| [`GET …/venue-accounts/{venueAccountId}/settlement/schedules`](/api-reference/settlements/list-settlement-schedules) (paged with `limit` and `cursor`) | The LP's published settlement schedules |
-| [`GET …/venue-accounts/{venueAccountId}/settlement/schedule-selection`](/api-reference/settlements/get-schedule-selection) | The schedule in effect, a pending change and the next window |
-| `GET …/venue-account-credit` | Every venue account's credit, in one call |
-| [`GET …/venue-accounts/{venueAccountId}/credit`](/api-reference/venue-accounts/get-account-credit) and `…/ledger` | The account's credit line and positions |
-
-  </Accordion>
-  <Accordion title="The settlement plan">
-    `GET /api/v1/workspaces/{workspaceId}/settlement/plan` is a snapshot of what is due:
-
-    - up to `horizonDays` ahead (1 to 90), as one snapshot that is never paged: a plan of more than 512 windows is refused whole with `422 SETTLEMENT_PLAN_TOO_LARGE`, so ask for a shorter horizon;
-    - a summary per account, with its upcoming `windows`; `venueAccountId` narrows it to the accounts you name;
-    - each window's `carries` (what was netted or carried forward into it, or out of it) and `minimumOutcome` (whether it is below the venue's minimum settlement, and so due or not);
-    - an unknown deadline stays unknown, never a guess.
-
-    `nextTransitionAt` is the earliest time the clock alone changes the plan, such as a deadline passing: read it again then instead of polling.
-
-    A source that could not be read is listed in `failedReads`, with `complete: false`: the plan is partial, not "nothing due". An account whose settlement facts are not ready yet is its own entry, such as `SETTLEMENT_FACTS_PENDING` or `SETTLEMENT_FACTS_LAGGING` (the last good facts, a little behind); read again shortly.
-  </Accordion>
-  <Accordion title="One trade's settlement">
-    - `GET …/trades/{tradeId}/settlement`: your side of the trade, with its lifecycle stages, transactions and the LP's response.
-    - `…/settlement/obligations`: the obligations referencing it, each with venue account, window and state.
-
-    Take `tradeId` from the [trade history](/trade/trade-history). The LP's view is a signed-in member read in the app.
-  </Accordion>
-  <Accordion title="Each settlement object">
-
-| Object | What it is, and how to read it |
-| --- | --- |
-| Window | One settlement period. Once its snapshot is ready, it carries an indicative statement: positions, snapshot prices (an unavailable one names its stage and reason) and the minimum-settlement decision. An LP-issued window adds the LP's statement. Read newest first; filter by `status`, page with `cursor`. `…/windows/{windowId}/matches`: movements matched to its obligations, oldest first. |
-| Obligation | What you and the LP owe each other, with status, deadline and origin: `windowSnapshot` (a window's statement), `payInTrade` or `carryFee`. Filter by `windowId` or `tradeId`. The detail lists its matched movements. |
-| Movement | A deposit or withdrawal that settles obligations, with its finality and how it matched, as recorded by TetraFi. Filter with `windowId` for one window or `subjectId` for one movement. `include=observation` says how current, in `included.observation[{venueAccountId}]` (`lastSuccessfulReadAt`, `observationState`). A key never starts a read from the LP; a signed-in member asks for one with a create on `settlement/observations`. A key reads movements only unsigned: a key that signs its requests is refused. |
-| Schedule | The LP's published schedules: the one in effect, with its minimum settlement, and the next window. |
-
-  </Accordion>
-</AccordionGroup>
-
-### Follow what an account owes
-
-<Tabs>
-  <Tab title="Plan">
-    <SettlementPlan />
-  </Tab>
-  <Tab title="Windows">
-    The SDK's `listSettlementWindowsAll` follows `nextCursor` for you.
-
-    <SettlementWindows />
-  </Tab>
-  <Tab title="Obligations">
-    <SettlementObligations />
-  </Tab>
-  <Tab title="Movements">
-    <SettlementMovements />
-  </Tab>
-  <Tab title="One trade">
-    <TradeSettlement />
-  </Tab>
-</Tabs>
-
-<AccordionGroup>
-  <Accordion title="Example output">
-
-A refused read answers with its code, never an empty page.
-
-```json Example output
-{"status":"incomplete","complete":false,"accounts":38,"windows":50,
- "failedReads":["SETTLEMENT_WALLET_NOT_LINKED"]}
-{"windowId":"d3050000-…-f2","status":"ready",
- "snapshotAt":"2026-10-31T00:00:00Z","paymentDeadlineAt":null,
- "dueStatus":"dueNow"}
-{"windowId":"d3050000-…-f2","status":"ready","provenance":"indicative",
- "prices":["available"],"minimum":"due"}
-{"obligationId":"5b91bc49-…","payer":"workspace","asset":"USD",
- "remainingAmount":"100000","dueAt":"2026-11-04T09:33:49.629345Z",
- "status":"open","dueStatus":"dueNow"}
-{"observation":{"lastSuccessfulReadAt":"2026-11-23T10:40:46.009Z",
-   "observationState":"observed","reasonCode":null,
-   "observationPeriod":null,"completeness":"complete",
-   "walletArrivalGaps":[]},
- "count":0}
-{"tradeId":"d9200000-…-e1",
- "obligations":[{"windowId":null,"obligationId":"d9200000-…-106",
-   "status":"lapsed"}]}
-```
-
-  </Accordion>
-</AccordionGroup>
+**Every settlement read is read-only:** none creates a transfer, reservation, approval or LP instruction. A partial answer is never "nothing due": the settlement plan lists a source it could not read in `failedReads` (such as `SETTLEMENT_WALLET_NOT_LINKED`), with `complete: false`, and an unknown deadline stays unknown, never a guess. How to read each one: [Read trade history and settlement](/trade/trade-history#follow-what-an-account-owes).
 
 ## Credit and the ledger
 
-`…/credit` and `…/ledger` read the last recorded credit line and signed positions. An unreadable part is `unavailable` with its code, never zero.
+A venue account's credit read and ledger read answer the last recorded credit line and signed positions; an unreadable part is `unavailable` with its code, never zero.
 
-<AccordionGroup>
-  <Accordion title="What each read answers">
+- **The credit line** is what the provider reports: `limit`, `used`, `available` and `overrun`, in `asset`, as of `observedAt`. `available` is negative when use exceeds the limit. `observation.state` is `reported`, `notReported` (the provider does not report credit; an agreed `facility` still applies) or `unavailable` (no figures, never zeros; `error` names why).
+- **Positions** are signed: negative is what the account owes. A position with `prefundedOnly: true` is one the venue lets the account hold only long: selling more than its positive balance is refused whatever credit the account has, so deposit first. Without the field, the venue states no such rule.
+- **Freshness:** a key reads the recorded copy (`source: "recorded"`, dated `observedAt`, `stale: true` past an hour) and never starts a venue read. A member opening the account in the app queues one.
 
-| Read | Answers, and how current |
+Readable positions still return when credit does not.
+
+## Funding is derived, not chosen
+
+On a credit account the account's positions and credit decide how a trade is funded, and each quote says which:
+
+| Quote field | Means |
 | --- | --- |
-| `GET …/venue-account-credit` | The same as the credit read, for every venue account (or those named in `venueAccountId`), with the ones that could not be read in `unreachable`. As current as the credit read. |
-| `GET …/venue-accounts/{venueAccountId}/credit` | The provider's reported line (limit, used, available and overrun), the agreed facility, TetraFi's open credit commitments and the signed positions, each with its observation time. From the last recorded ledger observation; no provider call. |
-| [`GET …/venue-accounts/{venueAccountId}/ledger`](/api-reference/venue-accounts/get-account-ledger) | The signed positions and credit line. For a key, the last recorded observation (`source: "recorded"`), dated `observedAt`, `stale: true` past an hour. A key never starts a venue read. |
+| `fundingModel` | `prefunded`: paid from what the account holds. `credit`: the trade creates or increases a negative position. Treat a value you do not know as other ([Conventions](/reference/conventions#values)). |
+| `creditPortion` | On a `credit` trade, the part of the debit that goes negative (`amount`, `asset`). When it is less than the debit, the rest is spent from positive positions: the trade is mixed. |
+| `creditCheck` | The credit decision the funding came from: `decision`, `available`, `effectiveLimit`, `used`, and how fresh it is (`checkedAt`, `observationAgeSeconds` against `maxAgeSeconds`). Present exactly when `creditPortion` is. It is evidence, not a reservation. |
+| `creditReservation` | On a firm ask, the cash and credit held for this quote until `expiresAt` or until your order takes it. |
+| `settlement.window` | On a delayed trade, the window it settles in: `windowId`, `paymentDeadlineAt` and, on a clock window, `settlesBy`. |
 
-Readable positions still return when credit does not. A position with `prefundedOnly: true` is one the venue lets the account hold only long: selling more than its positive balance is refused whatever credit the account has, so deposit first. Without the field, the venue states no such rule.
-
-  </Accordion>
-</AccordionGroup>
-
-### Monitor credit per account
-
-`GET …/venue-account-credit` lists them all; [`credit.updated`](#webhooks) tells you when one changes.
-
-<CreditMonitor />
-
-<Accordion title="Paging and observation.state">
-  It lists newest account first; `venueAccountId` is comma-separated; page with `limit` and `cursor`. An account whose credit cannot be read is one `unreachable` entry (source `venueAccounts/<venueAccountId>`, reason its refusal code) while the others are listed.
-
-  Each item is what `GET …/venue-accounts/{venueAccountId}/credit` answers for that account. `observation.state` says what the provider reported:
-
-  - `reported`: `limit`, `used`, `available` and `overrun`, in `asset`, as of `observedAt`. `available` is negative when use exceeds the limit.
-  - `notReported`: the provider does not report credit. An agreed facility in `facility` still applies.
-  - `unavailable`: the report could not be read; `error` names why. There are no figures, never zeros.
-</Accordion>
-
-### Read the ledger
-
-<CreditLedger />
-
-<AccordionGroup>
-  <Accordion title="Not observed yet, and example output">
-    `409 VENUE_ACCOUNT_READ_NOT_OBSERVED`: TetraFi has no reading of the account's ledger yet (`details.resource` is `ledger`). `details.freshness` says whether a read is queued or running (`refreshing`) and how the last one went (`lastAttempt`). An API key reads the stored copy and never starts a venue read: read again after a few seconds. A member opening the account in the app queues a read.
-
-```json Example output
-{"venueAccountId":"d3050000-…-a1",
- "line":{"limit":"50000","used":"12000","available":"38000",
-   "overrun":"0","asset":"USD",
-   "observedAt":"2026-11-10T17:28:38.983588Z"},
- "facility":"observed",
- "positions":[{"asset":"BTC","netPosition":"0.5"},
-   {"asset":"USD","netPosition":"-12000"}],
- "readAt":"2026-11-12T12:32:19.066Z"}
-{"venueAccountId":"d9200000-…-a1",
- "line":{"status":"unavailable","code":"LEDGER_READ_UNAVAILABLE"},
- "facility":"observed","positions":{"state":"notStarted"},
- "readAt":"2026-11-12T12:32:32.758Z"}
-{"source":"recorded","stale":true,
- "observedAt":"2026-11-10T17:28:38.983588Z",
- "readAt":"2026-11-12T12:32:34.936Z",
- "positions":[{"asset":"BTC","amount":"0.5"},
-   {"asset":"USD","amount":"-12000"}]}
-{"refused":"VENUE_ACCOUNT_READ_NOT_OBSERVED",
- "message":"TetraFi has no reading of this venue account's ledger yet."}
-```
-
-  </Accordion>
-</AccordionGroup>
-
-## Trade on a credit account
-
-Quote and order as on any venue account ([Orders](/trade/orders)). Three things differ:
-
-### Funding is derived, not chosen
-
-The account's positions and credit decide. Each quote's `fundingModel` says which.
-
-<CreditQuoteFunding />
-
-<AccordionGroup>
-  <Accordion title="Funding fields on the quote">
-
-<ResponseField name="fundingModel" type="string">`prefunded`: paid from what the account holds. `credit`: the trade creates or increases a negative position. Treat a value you do not know as other ([Conventions](/reference/conventions#values)).</ResponseField>
-<ResponseField name="creditPortion" type="object">On a `credit` trade, the part of the debit that goes negative, with its `amount` and `asset`. When it is less than the debit, the rest is spent from positive positions: the trade is mixed. Absent otherwise.</ResponseField>
-<ResponseField name="creditCheck" type="object">The credit decision the funding came from: `decision`, `available`, `effectiveLimit`, `used`, and how fresh it is (`checkedAt`, `observationAgeSeconds` against `maxAgeSeconds`). Present exactly when `creditPortion` is. It is evidence, not a reservation.</ResponseField>
-<ResponseField name="creditReservation" type="object">On a firm ask, the cash and credit held for this quote until `expiresAt` or until your order takes it.</ResponseField>
-<ResponseField name="settlement.window" type="object">On a delayed trade, the window it settles in: `windowId`, `paymentDeadlineAt` and, on a clock window, `settlesBy`.</ResponseField>
-
-  </Accordion>
-  <Accordion title="Refused for credit: fix.kind">
-    A card that cannot be ordered says why in `sourceRefusal`. On a credit account, `creditRefusal.fix` is the way forward:
-
-| `fix.kind` | What to do |
-| --- | --- |
-| `reduceAmount` | Ask again for at most `maxAmount` of `asset`. |
-| `reduceExposure` | The account is over its limit by `overBy` of `asset`. Only a trade that reduces what it owes passes. |
-| `retryRead` | The credit figures could not be read fresh enough. Ask again. |
-
-    Treat an unknown `kind` as "request a new quote".
-
-    <CreditQuoteRefusal />
-  </Accordion>
-</AccordionGroup>
-
-### Order with its settlement window
-
-Your order consents to the quote's `settlement.window`: send its `windowId` as `settlementWindowId`, or leave it out.
-
-<CreditOrderWindow />
-
-<AccordionGroup>
-  <Accordion title="If the window changed first">
-    If the window changes first, such as at a cut-off, the order is refused with `409 SETTLEMENT_WINDOW_CHANGED` and nothing is sent. Show `details.currentWindow` (the window now; `details.consentedWindow` is yours) to whoever decides, then send the same quote with `settlementWindowId` set to `details.currentWindow.windowId`.
-  </Accordion>
-  <Accordion title="Order refusals">
-    Nothing was sent on any of these.
-
-| Code | When | What to do |
-| --- | --- | --- |
-| `409 CREDIT_LIMIT_BREACH` | The order needs more credit than is left; `details.creditRefusal.fix` says what passes (`reduceAmount` or `reduceExposure`). | Request a new quote within it. |
-| `503 CREDIT_READ_UNAVAILABLE` | Credit could not be read fresh enough to check the order. | Retry shortly, with backoff. |
-| `409 VENUE_PREFUNDED_BALANCE_INSUFFICIENT` | Free cash does not cover a prefunded trade; `details.maxAmount` is the largest debit that fits now, in `details.maxAmountAsset`. | Request a new quote for at most that. |
-| `422 LP_CREDIT_EXHAUSTED` | The liquidity provider has no credit left for this order. | Lower the amount, or choose another quote. |
-| `409 SETTLEMENT_WINDOW_CHANGED` | The window moved before the order ([above](#order-with-its-settlement-window)). | Consent to `details.currentWindow.windowId` and send again. |
-| `422 SETTLEMENT_WINDOW_NOT_APPLICABLE` | You sent `settlementWindowId` on a quote that settles at once. | Send the order without it. |
-| `422 SETTLEMENT_WINDOW_NOT_CONSENTED` | The trade needed credit at the send, but its quote settled at once and carried no window to consent to. | Request a new quote. |
-
-The SDK reads the details for you: `creditRefusalOf(error)` returns `details.creditRefusal` on `CREDIT_LIMIT_BREACH` and `CREDIT_READ_UNAVAILABLE`, and `prefundedHeadroomOf(error)` returns `{ maxAmount, asset }` on `VENUE_PREFUNDED_BALANCE_INSUFFICIENT`. Both return `null` on any other code.
-
-<CreditOrderRefusals />
-
-  </Accordion>
-</AccordionGroup>
-
-### Read it back
-
-After the fill, read the trade's settlement and the account's credit:
-
-<CreditTradeReadback />
+**Your order consents to that window.** If the window changes first, such as at a cut-off, the order is refused and nothing is sent; you consent to the new window and send again. How: [Trade on a credit account](/trade/credit-orders).
 
 ## Settlement actions are for members
 
-A key or service-account token never takes a settlement action (`403 JWT_REQUIRED`). Members act in the app; the reads and webhooks here tell you when.
+Members agree or dispute a statement, mark a bank payment sent and pay a window in the app, under your workspace's approvals. A key or service-account token never takes a settlement action (`403 JWT_REQUIRED`); the reads and webhooks tell your backend when one is due. A key never starts a read from the LP: a signed-in member asks for one with a create on `settlement/observations`. A key reads movements only unsigned: a key that signs its requests is refused. The LP's view of a trade is a signed-in member read in the app.
 
 ## Webhooks
 
-Payloads carry ids, not statements: read the detail ([delivery rules](/trade/webhooks)).
-
-<Accordion title="Events">
-  A key subscribing to a `settlement.*` event needs Read settlements, and to `credit.updated` needs Treasury read; otherwise it gets `403 INSUFFICIENT_SCOPE`.
+Payloads carry ids, not statements: read the detail ([delivery rules](/trade/webhooks)). A key subscribing to a `settlement.*` event needs Read settlements, and to `credit.updated` needs Treasury read.
 
 | Event and `data.status` (`data.change` for credit) | Then read |
 | --- | --- |
@@ -342,39 +73,19 @@ Payloads carry ids, not statements: read the detail ([delivery rules](/trade/web
 | [`settlement.payment.matched`](/reference/webhook-events#settlement.payment.matched): `paymentReceived`, `deliveryReceived` or `reversed` | The movement (`movementId`) and the window's matches. |
 | [`credit.updated`](/reference/webhook-events#credit.updated): `agreedTermsChanged` or `lpReportedLimitChanged` | The account's credit (`termsVersion` is the new terms version, an integer). |
 
-  Every settlement event's `data` carries `workspaceId`, `venueAccountId`, `windowId` and `status`, plus the ids above when they apply. `credit.updated` carries `workspaceId`, `venueAccountId`, `termsVersion` and `change`. New `status` and `change` values may appear: treat a value you do not know as other ([Conventions](/reference/conventions#values)).
-</Accordion>
+Every settlement event's `data` carries `workspaceId`, `venueAccountId`, `windowId` and `status`, plus the ids above when they apply. `credit.updated` carries `workspaceId`, `venueAccountId`, `termsVersion` and `change`. New values may appear: treat one you do not know as other.
 
-## Refusals
+## In the app
 
-<AccordionGroup>
-  <Accordion title="Settlement and credit">
+| The app shows | Where |
+| --- | --- |
+| What is due across accounts, in the **Desk** or **Counterparties** view; each **Period**'s statement under **Statements**; new trades join the **Open period** | **Treasury**, **Settlement** |
+| How one account settles (**Terms and schedule**), and **Request a schedule** to ask the LP to change it | The account in **Treasury**, **Settlement** |
+| **Credit with** the LP: the **Limit** and what is **Left for new trades**, or **Prefunded** for an account that trades only what it holds; its terms list the **Credit limit**, **Exposure rule** and **Settlement schedule** | The account's **Credit** tab |
 
-| Code | When | What to do |
-| --- | --- | --- |
-| `403 INSUFFICIENT_SCOPE` | The key lacks the scope the message names: `settlements_read` (Read settlements) or `treasury_read` (Treasury read). | Use a key that holds it. |
-| `403 JWT_REQUIRED` | A settlement action was called with a key. | A [signed-in member](#settlement-actions-are-for-members) does it in the app. |
-| `403 INSUFFICIENT_PERMISSION` | The key's owner lacks the [workspace permission](/authentication#permissions). | Ask a workspace admin. |
-| `403 LEDGER_ACCOUNT_FORBIDDEN` | The same, on `…/ledger`. | Ask a workspace admin. |
-| `404 VENUE_ACCOUNT_NOT_FOUND` | No venue account with that id. | Take the id from the accounts list. |
-| `404 WORKSPACE_NOT_FOUND` | The path's workspace is not your key's. | Use the id from `GET /api/v1/me`. |
-| `409 VENUE_ACCOUNT_READ_NOT_OBSERVED` | No reading of the account's ledger yet (`details.resource` `ledger`; `details.freshness` says if a read is queued). An API key never starts a venue read. | Read again after a few seconds, or have a member open the account in the app, which queues one. |
-| `409 LEDGER_UNSUPPORTED` | The venue does not report a ledger. | None. |
-| `409 LEDGER_SETUP_MISSING` | No current key, or the connection needs setup. | A member with Manage credentials adds or verifies the key; read again. |
-| `409 VENUE_ACCOUNT_LEDGER_PENDING` | Setup is unfinished. | A member with Manage credentials finishes it (the `finishVenueAccountSetup` fix); read again. |
-| `409 VENUE_ACCOUNT_FUNDS_IN_WALLETS` | A wallet-based venue keeps funds in linked wallets. | Read `GET …/balances`. |
-
-  </Accordion>
-</AccordionGroup>
-
-Other codes: [Error codes](/reference/error-codes). Full script: [credit-settlement.sh](https://github.com/TetraFi/docs/blob/main/samples/http/credit-settlement.sh).
-
-</View>
-
-## Next
+## Related
 
 <CardGroup cols={2}>
-  <Card title="Trade history" icon="clock-rotate-left" href="/trade/trade-history">Every trade, with its settlement.</Card>
-  <Card title="Webhooks" icon="bell" href="/trade/webhooks">Delivery and signatures.</Card>
-  <Card title="Balances" icon="scale-balanced" href="/trade/balances">What each account holds.</Card>
+  <Card title="Trade on a credit account" icon="file-signature" href="/trade/credit-orders">Quote, consent to the window, order and read it back.</Card>
+  <Card title="Read trade history and settlement" icon="clock-rotate-left" href="/trade/trade-history">Every trade, what each account owes, credit and the ledger.</Card>
 </CardGroup>
