@@ -152,7 +152,7 @@ export const REFERENCE = [
     { resource: 'Capabilities', guide: '/before-you-trade', ops: [[`GET ${W}/capabilities`, 'Get capabilities']] },
     { resource: 'Fee schedule', guide: '/trade/fees', ops: [[`GET ${W}/fee-schedule`, 'Get fee schedule']] },
     { resource: 'Venue connections', guide: '/trade/balances#read-a-venue-connection', ops: [[`GET ${W}/venue-connections/{connectionId}`, 'Get venue connection']] },
-    { resource: 'Wallets', intro: 'api-reference/intros/wallets', guide: '/trade/create-wallet', ops: [
+    { resource: 'Wallets', intro: 'api-reference/intros/wallets', object: 'api-reference/wallets/wallet-creation-object', guide: '/trade/create-wallet', ops: [
       [`POST ${W}/wallets`, 'Create wallet'],
       [`GET ${W}/wallets/{walletId}`, 'Get wallet creation'],
       [`GET ${W}/wallets`, 'List wallet creations'],

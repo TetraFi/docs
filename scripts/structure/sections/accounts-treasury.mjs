@@ -274,6 +274,17 @@ const ranks = {
   }),
 };
 
+// The wallet being created: four calls return it (create, list, get, cancel), and it has 27 fields. Its status has no
+// published list of moves, so the page draws none; each status's meaning is on the field.
+const objects = {
+  WalletCreationView: {
+    page: '/api-reference/wallets/wallet-creation-object',
+    title: 'The Wallet creation object',
+    lead: 'A wallet being created: what was asked for, who still has to approve, and where it stands.',
+    essential: Object.entries(ranks.WalletCreationView).filter(([, rank]) => rank.tier === 'essential').map(([field]) => field),
+  },
+};
+
 // ---- What each page says above its fields -----------------------------------------------------------------------
 
 const page = (tag, slug) => `/api-reference/${tag}/${slug}`;
@@ -581,4 +592,4 @@ const exampleChecks = {
   CANCELLED_WALLET: { value: CANCELLED_WALLET, schema: ref('WalletCreationView') },
 };
 
-export default { endpoints, ranks, shapes, parameterOrder, pageExamples, exampleChecks };
+export default { endpoints, ranks, objects, shapes, parameterOrder, pageExamples, exampleChecks };
