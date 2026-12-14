@@ -1,15 +1,28 @@
 ---
-title: "Quotes: firmness and lifetime"
-sidebarTitle: "Quote firmness"
-description: "A firm quote holds an exact amount until it expires; a market quote is an estimate filled within your bound. What each covers, how it executes, whether the venue can still decline, and how long it lives."
-keywords: ["firm quote", "market quote", "quoteId", "marketQuoteId", "expiresAt", "orderableUntil", "lastLook", "executionStyle", "marketKind", "firmAsk", "risk", "types", "requote"]
+title: "How prices and quotes work"
+sidebarTitle: "How quotes work"
+description: "A price asks no venue; a quote is a venue's offer for your size, firm or market. Which to use (RFQ, RFS or ESP), what each covers, whether the venue can still decline, and how long it lives."
+keywords: ["firm quote", "market quote", "price", "RFQ", "RFS", "ESP", "request for quote", "request for stream", "executable streaming prices", "quoteId", "marketQuoteId", "expiresAt", "orderableUntil", "lastLook", "executionStyle", "marketKind", "firmAsk", "risk", "types", "requote"]
 ---
 
-A quote is either **firm**, an exact amount the venue holds until `expiresAt`, or **market**, an estimate filled at the venue's price when the order runs, never past your bound; each venue gives one quote per request. **Order by the quote's own expiry, never your own timer**, and only when its `next.kind` is `order`.
+A **price** asks no venue and is never firm; a **quote** is one venue's offer for your size, **firm** (an exact amount held until `expiresAt`) or **market** (an estimate filled within your bound). **Order a quote by its own expiry, never your own timer**, and only when its `next.kind` is `order`.
 
 <Warning>
 Firmness does not waive funding, wallet, permission or pre-trade checks, and it does not mean the order will be accepted or settle immediately. A [price](/search/prices) is never firm: only a quote can be.
 </Warning>
+
+| You want | Use | Page |
+| --- | --- | --- |
+| What trades, between which assets and networks | `GET /api/v1/pairs` | [Pairs and assets](/search/pairs-and-assets) |
+| A reference price to show or watch, asking no venue | A price read or `GET /api/v1/prices/stream` | [Prices](/search/prices) |
+| Each source's book, and what a size costs now | The read's books and `sweep` | [Price books](/search/price-books) |
+| Prices for your exact size, firm or market | `POST /api/v1/quotes` | [Request quotes](/search/how-it-works) |
+| Only firm quotes, or quotes ranked your way | `types`, `filters`, `sort` | [Filter and sort](/search/filter-and-sort) |
+| Your size's quotes kept fresh as the market moves | `"subscribe"` on the request | [Quote subscriptions](/trade/quote-subscriptions) |
+| New terms from the same venue, or an expired quote back | `kind: "requote"` | [Requote](/search/requote) |
+| Why a venue did or did not quote | The `sources` rows | [Quote sources](/search/quote-sources) |
+
+**The industry's words** ([MarketFactory](https://confluence.marketfactory.com/pages/viewpage.action?pageId=27329923)): **RFQ**, request for quote, is one price for your size held until it expires, a firm quote here; **RFS**, request for stream, is a short subscription of prices for your size; **ESP**, executable streaming prices, are long-lived size tiers shared by every taker, the book depth and dealer tiers of the prices stream. Your orders as they change are not a quote: follow an [`order.updated` webhook](/trade/webhooks).
 
 ## Firm and market quotes
 
@@ -19,8 +32,6 @@ Firmness does not waive funding, wallet, permission or pre-trade checks, and it 
 | Order it | `{kind: "quote", quoteId}`, no protection | `{kind: "market", marketQuoteId}` with one protection ([Market orders](/trade/market-orders)) |
 | Until | `expiresAt` | `orderableUntil` |
 | Also states | `lastLook`, `executionStyle` | `risk`, `observedAt`, `marketKind`, `executionStyle` |
-
-## What each covers
 
 - **A firm quote** trades at its exact price inside its window or is refused unsent, and is never asked again for you. One whose `next.kind` is `fund` is refused `409 FUNDING_SHORTFALL`.
 - **An `indicative` row** in `sources` is a reference price and cannot be ordered.
@@ -52,19 +63,6 @@ Firmness does not waive funding, wallet, permission or pre-trade checks, and it 
 | `fillWithinLimit` | Within your bound (`minReceive` or `maxPay`), not at the estimate. Every market quote says this. |
 | `approveThenRequote` | Start before `expiresAt`. Your wallet may first approve the exact amount; the venue is then asked again on the same wallet and network, never spending more or delivering less than quoted. |
 
-## Ask for firm quotes
-
-A venue appears in `quotes` or `marketQuotes`, never both; a refused firm ask leaves the desk's market quote standing, with the refusal as a `sources` row.
-
-| `types` | Each venue answers |
-| --- | --- |
-| Unset (the default) | A market quote when it has a market price now (a desk's price stream, a book, a pool, a bridge or a solver); otherwise a firm quote, asked once. |
-| `["firm"]` | A firm quote from every venue that sells one, each asked once; others read `filteredOut` (`typeNotRequested`). |
-| `["market"]` | Market quotes only. No desk is asked, so it is safe for polling. |
-
-- **Unasked desks** read `priceOnRequest` in `sources`: ask one with `{kind: "venue", request, venue, types: ["firm"]}` ([when this happens](/search/quote-sources#unasked-short-lived-or-withdrawn-desks)).
-- **Retired:** `firmness`, `filters.firmOnly` and `filters.executableOnly` answer `400 INVALID_REQUEST`.
-
 ## Quote times
 
 - **`expiresAt`**, on a firm quote: the last instant an order still reaches the venue in time (its expiry less a send margin). It is not a settlement deadline.
@@ -80,14 +78,7 @@ Each venue type sets its own window; network time or an older observation can le
 | Solver | The solver's returned validity. |
 | Bridge (market quote) | 60 seconds, or the provider's expiry if earlier (Across, Relay; native CCTP has a 60-second window). |
 
-## Requote a quote
-
-A quote's id with `kind: "requote"` gets one new quote from the same venue, with other terms or as a firm quote; the original stays orderable until it expires ([how](/search/requote)).
-
-## Refresh an expired quote
-
-- **Up to 10 minutes after expiry:** ordering it answers `410 QUOTE_EXPIRED` with `next.kind: "requote"`, nothing sent. Requote the same id; in the app, **Get new price** or **Refresh estimate**.
-- **After that:** an order or requote answers `410 REQUOTE_WINDOW_CLOSED` with `next.kind: "search"`: search again.
+**After it lapses,** requote the same id for one new quote from the same venue, up to 10 minutes later; after that, search again ([Requote a quote](/search/requote)).
 
 ## Related
 
