@@ -7,6 +7,8 @@
 //   - a JSON "reason": "<token>" pair;
 //   - prose "the reason `<token>`" or "reason `<token>`";
 //   - a table cell "`<status>`, `<token>`" whose status is a source outcome.
+// The changelog's generated entries are not read: they are the rfq changelog fragments verbatim, which also
+// record values on surfaces outside the integrator contract and values a later entry retires.
 // A missing or unreadable catalogue, or a site with no reasons at all, fails rather than passes.
 //
 //   node scripts/reason-coverage.mjs
@@ -14,6 +16,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { listedValues } from './open-enum.mjs';
+import { START as CHANGELOG_START, END as CHANGELOG_END } from './changelog-page.mjs';
 
 const listed = (schema) => listedValues(schema) ?? [];
 
@@ -52,7 +55,11 @@ const TOKEN = '([a-z][A-Za-z0-9]*)';
 
 export function reasonsIn(text, outcomes = OUTCOMES) {
   const found = [];
+  let generated = false;
   text.split('\n').forEach((line, index) => {
+    if (line.includes(CHANGELOG_START)) generated = true;
+    if (line.includes(CHANGELOG_END)) generated = false;
+    if (generated) return;
     const add = (token) => { if (!outcomes.has(token)) found.push({ line: index + 1, token }); };
     for (const m of line.matchAll(new RegExp(`"reason"\\s*:\\s*"${TOKEN}"`, 'g'))) add(m[1]);
     for (const m of line.matchAll(new RegExp(`\\breason \`${TOKEN}\``, 'g'))) add(m[1]);

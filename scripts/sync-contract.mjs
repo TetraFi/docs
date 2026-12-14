@@ -291,6 +291,7 @@ function errorCodesPage() {
       'DESK', 'DISPLAY', 'ELIGIBILITY', 'EXACT', 'FOCUS', 'GAS', 'HOT_CAP', 'MORE', 'NETWORK', 'NO', 'PAIR', 'PRICES', 'PRODUCT', 'QUOTE', 'REFERENCE', 'REQUOTE', 'RFQ', 'ROUTING', 'SAME',
       'UNKNOWN', 'USABLE', 'VENUE_QUOTE_RATE_LIMITED']],
     ['Orders', 'Placing, following and cancelling an order: protection, slippage, time in force, limits, caps, the source it trades from and its execution.', [
+      'BOOK', 'LIST_REPLACE', 'PLACEMENT', 'STANDING_ORDER', 'MAPPING', 'NOTIONAL',
       'ABOVE', 'ACCEPT', 'ADJUST', 'ADVANCED', 'ARCHIVED_ATTEMPT', 'AUTOMATION', 'BELOW', 'BROWSER', 'CANCEL', 'CLIENT', 'DEFAULT_SLIPPAGE', 'DEV_MAINNET', 'DIRECT', 'END', 'EXECUTION', 'EXPIRE',
       'EXPIRY', 'FIRM', 'FOK', 'HELD', 'HIGH', 'IOC', 'LIST_LEGS', 'REFUSAL', 'REPLACE', 'SYSTEM', 'TRAILING', 'TRIGGER', 'TWAP', 'WORKING',
       'INSUFFICIENT_BALANCE', 'INSUFFICIENT_LIQUIDITY', 'INSUFFICIENT_LP_BALANCE', 'LAST_LOOK', 'LEGACY', 'LEVEL', 'MARKET', 'MIN', 'NEAR_INTENTS', 'OPENED', 'OPERATION', 'ORDER',
@@ -301,6 +302,7 @@ function errorCodesPage() {
       'EIP712', 'EXPIRED', 'FUNDER', 'GRANT', 'NATIVE', 'OWNER', 'PERMIT', 'RELEASE', 'SIGNATURE', 'SIGNED', 'SIGNER', 'SIGNING',
       'PREPARATION', 'STEP', 'TRADER']],
     ['Venues and accounts', 'Connecting and reading venue and LP accounts, onboarding and company details.', [
+      'ALLOWLIST', 'DESTINATIONS', 'FIX', 'INDEPENDENT', 'MECHANISM', 'PERMISSION_DISABLED', 'VERIFICATION', 'PUBLIC_RFQ', 'CURRENT_ACCOUNT',
       'ACCOUNT', 'ACTIVATION', 'AGENT', 'BASE', 'COMPANY', 'CONNECTION', 'COUNTERPARTY_STANDING', 'EDD', 'INVENTORY', 'KYC', 'LP', 'NONCE', 'OBSERVATION',
       'ONBOARDED', 'PERMISSION_NOT_REPORTED', 'PERMISSION_REPORTED', 'PERMISSION_UNSCOPED', 'PROFILE', 'TAKER', 'VENUE']],
     ['Wallets and custody', 'Organisation, personal and custody wallets, and which wallet a key may trade from.', [
@@ -318,6 +320,7 @@ function errorCodesPage() {
       'CLOCK', 'COHORT', 'DATABASE', 'EGRESS', 'EVENTS', 'INTEGRITY', 'INTERNAL', 'PAUSED', 'PLATFORM_PROVIDER', 'PROVIDER', 'REQUEST_TIMEOUT', 'RESPONSE', 'SERIALIZATION', 'SERVER',
       'RPC', 'SERVICE_BUSY', 'SERVICE_UNAVAILABLE', 'STORAGE', 'SYNC', 'UPSTREAM']],
     ['Other execution', 'Route continuations, server-side source execution and escrow settlement, mostly Advanced, which is not open yet.', [
+      'ON_CHAIN', 'PROCESS', 'RECEIPT', 'SVM',
       'CONTINUATION', 'COUNTERPARTY_ROUTER', 'DELEGATED', 'DEPLOYMENT', 'PROGRAMMABLE', 'ROUTER', 'SOLANA']],
   ];
   const owner = new Map();

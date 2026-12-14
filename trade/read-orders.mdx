@@ -9,7 +9,7 @@ import OrderStatus from '/snippets/samples/order-status.mdx';
 import OrdersList from '/snippets/samples/orders-list.mdx';
 import OrderHistory from '/snippets/samples/order-history.mdx';
 
-Use reads to follow an order to its end and to rebuild your copy after a gap; what each status means is on [Order lifecycle](/trade/order-status).
+Follow an order to its end, or rebuild your copy after a gap. What each status means: [Order lifecycle](/trade/order-status).
 
 **Needs:** Read orders ([permissions](/authentication#permissions)).
 
@@ -43,6 +43,7 @@ Read its `statusUrl`, or [`GET /api/v1/orders/{orderId}`](/api-reference/orders/
 | `clientOrderId` | The one order placed with that reference |
 | `quoteRequestId` | Orders placed from those quote requests (`rq_…`, up to 100): one page answers whether one was placed |
 | `sell`, `buy`, `from`, `to` | By asset, and by creation time (RFC 3339) |
+| `endedFrom`, `endedTo` | Orders that ended in that window (inclusive), whenever placed; with `kind` and `origin` too |
 
 Follow `nextCursor` until it is `null`: a filtered page can hold fewer than `limit` orders, even none. An order the page could not read is named in `unreachable`.
 
@@ -50,10 +51,10 @@ Follow `nextCursor` until it is `null`: a filtered page can hold fewer than `lim
 
 ## Catch up after a gap
 
-After a restart, a dropped connection or missed webhooks, list `GET /api/v1/orders?sort=-updatedAt` and follow `nextCursor` until an order's `updatedAt` is older than the newest you hold. Webhooks come at least once and in any order, so run this after any gap.
+After a restart, a dropped connection or missed webhooks, list `GET /api/v1/orders?sort=-updatedAt` and follow `nextCursor` until an order's `updatedAt` is older than the newest you hold. Webhooks come at least once and in any order.
 
 - **Replace** your copy of an order when the answer's `version` is higher, and add the `fills` you lack, by `fillId`.
-- **Keep** the newest `updatedAt` you have seen as your next checkpoint; an order that changes while you page shows up in the next catch-up.
+- **Keep** the newest `updatedAt` you have seen as your next checkpoint; what changes while you page comes next time.
 - **Live:** subscribe to `orders:*` on the WebSocket, resuming after a drop (`"resumeFrom": {"stream": "os_8d1f…", "seq": 41}`; the SDK's `streamOrders()` does it for you). On `resync` (`reason: "resumeUnavailable"` or `missed`), run this catch-up ([Stream order changes](/trade/streaming)).
 
 ## Read an order's history
@@ -63,7 +64,7 @@ After a restart, a dropped connection or missed webhooks, list `GET /api/v1/orde
 <OrderHistory />
 
 <Accordion title="Events and who acted">
-  Each event's `id` is `orderHistory:<orderId>:<seq>` and its `data` the `OrderEvent`. `sort=occurredAt` reads oldest first, in `seq` order; the default is newest first. `actor.kind` says who acted: `apiKey` with its key id, `user` (a person of your workspace, never named to an API key: no id, email or IP address), `system`, or `provider` for the venue. An order your key may not read, another workspace's included, answers 404 `ORDER_NOT_FOUND`; an order with no recorded history reads as no events. Treat an unknown `type` as another change.
+  Each event's `id` is `orderHistory:<orderId>:<seq>` and its `data` the `OrderEvent`. `sort=occurredAt` reads oldest first, in `seq` order (default newest first). `actor.kind` says who acted: `apiKey` with its key id, `user` (a person of your workspace, never named to an API key: no id, email or IP address), `system`, or `provider` for the venue. An order your key may not read answers 404 `ORDER_NOT_FOUND`; an order with no recorded history reads as no events. Treat an unknown `type` as another change.
 </Accordion>
 
 ## Errors you may see
@@ -71,7 +72,7 @@ After a restart, a dropped connection or missed webhooks, list `GET /api/v1/orde
 | Code | What it means and what to do |
 | --- | --- |
 | `404 ORDER_NOT_FOUND` | No such order in this workspace. Check the id, or recover it by its quote. |
-| `400 INVALID_REQUEST` | A filter value is unknown; `details.field` names it. |
+| `400 INVALID_REQUEST` | A filter is unknown or unreadable, or `endedFrom` is after `endedTo`; `details.field` names it. |
 | `400 CURSOR_INVALID` | The cursor came from another key or other filters. Start the list again. |
 
 Every other code: [Error codes](/reference/error-codes).

@@ -16,6 +16,12 @@ test('reasons are read only in reason contexts', () => {
   assert.deepEqual(reasonsIn(page, OUTCOMES).map((r) => r.token), ['pairNotServed', 'advancedModeDisabled', 'apiKeyOrganisationWalletScopeRequired']);
 });
 
+test("the changelog's generated entries are not read; its hand-curated ones are", async () => {
+  const { START, END } = await import('./changelog-page.mjs');
+  const page = [START, '- payouts serve `{"kind": "waiting", "reason": "feeAboveApproved"}`', END, '{ "reason": "pairNotServed" }'].join('\n');
+  assert.deepEqual(reasonsIn(page, OUTCOMES).map((r) => [r.line, r.token]), [[4, 'pairNotServed']]);
+});
+
 test('a source outcome is never mistaken for a reason', () => {
   assert.deepEqual(reasonsIn('{ "reason": "unavailable" }', OUTCOMES), []);
 });
