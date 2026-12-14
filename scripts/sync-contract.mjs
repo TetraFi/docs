@@ -19,6 +19,7 @@ import { changelogPage } from './changelog-page.mjs';
 import { checkEndpointNames, endpointGuide, endpointName, referenceNav } from './endpoint-names.mjs';
 import { allowedInternalNames, rulesFor, scanText } from './leak-rules.mjs';
 import { listedValues } from './open-enum.mjs';
+import { specView } from './spec-view.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const source = process.env.TETRAFI_RFQ_API_DOCS ?? path.join(root, '..', 'tetrafi-rfq', 'docs', 'api');
@@ -125,7 +126,8 @@ function referenceSpec() {
   const from = path.join(source, 'integrator', 'openapi.json');
   const raw = sourceText('integrator/openapi.json');
   if (raw === null) return { spec: null, withheld: 'not published yet' };
-  const text = `${JSON.stringify(JSON.parse(raw), null, 2)}\n`;
+  // Leak rules read the spec as rfq wrote it; the page shows its view (spec-view.mjs: prose, null, open sets, choices, auth).
+  const text = `${JSON.stringify(specView(JSON.parse(raw)), null, 2)}\n`;
   const hits = scanText(text, rulesFor(root, allowedInternalNames(from)));
   if (hits.length) return { spec: null, withheld: `${hits.length} leak hits (${[...new Set(hits.map((h) => h.match))].slice(0, 5).join(', ')}, …)` };
   const hazards = mdxHazards(JSON.parse(raw));

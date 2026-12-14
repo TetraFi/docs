@@ -1,0 +1,124 @@
+---
+title: "Adjust an order"
+sidebarTitle: "Adjust"
+description: "Check what an order allows with actions, then change a limit order's price or size, or a waiting stop's trigger, limit or trailing distance."
+keywords: ["adjust order", "change limit price", "modify order", "amend", "actions", "inPlace", "replace", "queue", "stepUp", "enrolMfa", "trigger.price", "then.limitPrice", "offsetBps", "pendingAction", "ORDER_NOT_ADJUSTABLE", "ADJUST_BELOW_FILLED", "TRIGGER_PRICE_INVALID"]
+---
+
+import OrderAdjust from '/snippets/samples/order-adjust.mdx';
+
+Change a working order's terms instead of cancelling it and placing it again.
+
+## What you need
+
+- **Permission:** Submit orders ([permissions](/authentication#permissions)).
+- **A new `Idempotency-Key` per call**, never the order's ([Retry and recover](/trade/orders)).
+
+<View title="With the API" icon="code">
+
+## Check what you can do
+
+Every order read carries `actions` ([`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order) and each [`GET /api/v1/orders`](/api-reference/orders/list-orders) row): whether a cancel and an adjust work now, by the rules those calls apply. Read it before offering a button.
+
+| Field | What it says |
+| --- | --- |
+| `available` | The call works now. |
+| `reason` | Why not: the token the refusal names in `details.reason`, such as `listLeg`, `firing` or `accountPaused`. An open set: show an unknown one as it is. |
+| `adjust.fields` | The body fields this order takes. |
+| `adjust.amend` | How the venue makes each change (`price`, `quantityDown`, `quantityUp`, `trigger`), each `{how, queue}`. A change it cannot make is absent; absent on an order TetraFi watches. |
+| `adjust.step` | **`stepUp`:** prove your second factor, then send. **`enrolMfa`:** enrol one first. The adjust stays `available`; never set for an API key. |
+
+**What `how` and `queue` mean:**
+
+- **`inPlace`:** the venue changes the same venue order. `queue` says whether it keeps its place (`keeps`, `loses`, or `unknown` when the venue does not say).
+- **`replace`:** the venue cancels and places it again, so it loses its queue place. It keeps its `orderId` and fills; the new venue order is in `children`.
+
+```json A limit order at Binance, then a leg of an OCO list
+"actions": {
+  "cancel": { "available": true },
+  "adjust": {
+    "available": true,
+    "fields": ["limitPrice", "quantity"]
+  }
+}
+
+"actions": {
+  "cancel": { "available": true },
+  "adjust": { "available": false, "reason": "listLeg" }
+}
+```
+
+## Send the change
+
+[`POST /api/v1/orders/{orderId}/adjust`](/api-reference/orders/adjust-order) with the fields `actions.adjust.fields` lists. Prices are quote asset per base asset, on the venue's tick; `quantity` is the new total, above what already filled (`422 ADJUST_BELOW_FILLED`).
+
+<CodeGroup>
+
+```json Limit order
+{ "limitPrice": "1.0004", "quantity": "12" }
+```
+
+```json Stop or take-profit
+{ "trigger": { "price": "0.9985" }, "then": { "limitPrice": "0.9980" } }
+```
+
+```json Trailing stop
+{ "trigger": { "trailing": { "offsetBps": 30 } } }
+```
+
+</CodeGroup>
+
+- **`then.limitPrice`** only on a stop or take-profit whose `then` is a limit. A trailing stop takes `offsetBps` or `offsetPrice`, never both.
+- **A new trigger** is checked as at placement: already crossed answers `422 TRIGGER_PRICE_INVALID`. A trailing stop measures its level again from the best price it has seen.
+- **Funds and checks:** raising its value reserves the extra now and passes the checks a new order of that value passes; lowering it releases funds once the venue confirms.
+
+<OrderAdjust />
+
+## Result
+
+- **The venue holds it:** the answer reads `pendingAction: "adjust"`, then the new terms once the venue confirms; `lastAction` shows what was asked ([Order lifecycle](/trade/order-status#while-it-is-not-final)).
+- **TetraFi watches it** (`handledBy: tetrafi`): nothing goes to the venue. It answers `200` at once with the new terms and a higher `version`.
+- **A stop that fired first:** nothing is sent; `lastAction.code` reads `ADJUST_ORDER_FIRED`.
+
+## Errors you may see
+
+| Code | What it means and what to do |
+| --- | --- |
+| `409 ORDER_NOT_ADJUSTABLE` | `details.reason` says why, as `actions.adjust.reason` did: `listLeg` (cancel the list and place it again), `waitingOrder` (a TWAP, or a stop this venue cannot change), `firing` or `fired` (too late), `venueCannotAdjust`. |
+| `422 ADJUST_BELOW_FILLED` | The new `quantity` is not above what already filled. |
+| `422 TRIGGER_PRICE_INVALID` | The new trigger is already crossed. Read `details`, then send another. |
+| `409 ORDER_UNDER_REVIEW` | TetraFi is checking the order with the venue. Nothing was sent; contact support if it stays. |
+
+Every other code: [Error codes](/reference/error-codes).
+
+</View>
+
+<View title="In the app" icon="browser">
+
+## Steps
+
+<Steps>
+  <Step title="Find the order">
+    Open orders list under the ticket on **Trade**'s **Order** tab and in **Trade history**.
+  </Step>
+  <Step title="Change it">
+    **Adjust** shows the fields this order can change, old beside new. Save sends the change.
+  </Step>
+</Steps>
+
+## Result
+
+**Trade history** shows the order's new terms once the venue confirms.
+
+</View>
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Cancel an order" icon="ban" href="/trade/cancel-order">
+    Stop an order, or settle a held route.
+  </Card>
+  <Card title="Read and list orders" icon="list" href="/trade/read-orders">
+    Follow the order until it is final.
+  </Card>
+</CardGroup>
