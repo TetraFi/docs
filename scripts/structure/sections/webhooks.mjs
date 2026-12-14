@@ -111,7 +111,7 @@ export default {
     [`GET ${ONE}`]: {
       purpose: 'Read one webhook endpoint, with the `ETag` you send to change it.',
       useItTo: [
-        'Get the `ETag` for [Update webhook](/api-reference/webhooks/update-webhook).',
+        'Read its address, its events and whether it is on.',
         'Check whether its last delivery succeeded.',
         'Check that it is `bound`: an `unbound` endpoint gets no order events.',
       ],
@@ -141,7 +141,7 @@ export default {
       likely: ['WEBHOOK_VERSION_REQUIRED', 'WEBHOOK_VERSION_CONFLICT', 'INVALID_REQUEST', 'WEBHOOK_EVENT_UNKNOWN', 'WEBHOOK_EXISTS', 'WEBHOOK_NOT_FOUND', 'WEBHOOK_AUTOMATION_AMOUNTS_NOT_READABLE', 'INSUFFICIENT_SCOPE'],
     },
     [`DELETE ${ONE}`]: {
-      purpose: 'Delete an endpoint you no longer use. It receives no more events.',
+      purpose: 'Delete an endpoint you no longer use, so it receives no more events.',
       useItTo: [
         'Remove an address you no longer run.',
         'Free a place when your workspace has the most endpoints it may have.',
@@ -156,7 +156,7 @@ export default {
       likely: ['WEBHOOK_NOT_FOUND', 'INSUFFICIENT_SCOPE', 'AUTH_REQUIRED', 'RATE_LIMITED'],
     },
     [`POST ${ONE}/rotate`]: {
-      purpose: 'Replace an endpoint\'s signing secret. Both secrets verify for 24 hours while you deploy the new one.',
+      purpose: 'Replace an endpoint\'s signing secret, keeping the old one valid for 24 hours while you deploy.',
       useItTo: [
         'Replace a secret that was lost or exposed.',
         'Get the new signing secret, which only this call and [Create webhook](/api-reference/webhooks/create-webhook) ever show.',
