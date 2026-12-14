@@ -50,6 +50,8 @@ same way and yields each event; cURL needs none, since `tetrafi` passes `-N` and
 | `*/place-orders.*`, `python/place_orders.py` | Market, request for quote, limit, stop, order lists, TWAP, smart routing; ordering from a quote subscription; the Slippage examples |
 | `*/manage-orders.*`, `python/manage_orders.py` | Read, cancel and adjust orders; Orders (idempotency) |
 | `*/quotes.*`, `python/quotes.py` | Pairs and assets, Prices, Ask venues for quotes, Filter and sort, Stream live quotes, Requote |
+| `*/balances.*` | Balances (workspace and exchange-account reads), Fees |
+| `*/credit.*` | Trade on a credit account |
 | `node/price-stream.mjs` | Prices: follow the stream and apply each delta (Node.js only) |
 | `answers/*.json`, `answers/*.http` | The answer under each snippet of the same name |
 
