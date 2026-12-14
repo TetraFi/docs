@@ -1,5 +1,6 @@
 ---
 title: "Order lifecycle"
+sidebarTitle: "Order lifecycle"
 description: "How an order moves from accepted to final, what each status means, when it is final, and how to read what it did, what it cost and when it settles."
 keywords: ["order status", "order lifecycle", "terminal", "statusUrl", "outcomeUnknown", "partiallyFilled", "reviewRequired", "next.kind", "endReason", "fills", "fees", "unrecordedFees", "feesInPrice", "settlesBy", "settlementStatus", "lastAction", "pendingAction", "review"]
 ---
@@ -7,7 +8,7 @@ keywords: ["order status", "order lifecycle", "terminal", "statusUrl", "outcomeU
 An order moves from accepted to final through a few statuses. **Stop on `terminal`, never on a `status`:** `terminal` is `true` only when execution and settlement are both done, so a filled order still settling reads `filled` with `terminal` `false`.
 
 <Warning>
-**An unknown outcome is not a failure.** `outcomeUnknown` means TetraFi lost track of the outcome and is reconciling it: the trade may have filled. Keep reading and never order again. If an order ends that way, check your venue account before you trade again.
+**An unknown outcome is not a failure.** `outcomeUnknown` means TetraFi is reconciling the outcome: the trade may have filled. Keep reading, never order again, and check your venue account if it ends that way.
 </Warning>
 
 ## The lifecycle
@@ -22,28 +23,30 @@ flowchart LR
 
 | Not final | Final |
 | --- | --- |
-| `pending`, `working`, `partiallyFilled`, `reviewRequired`, `outcomeUnknown`, credit `filled` (`awaitingWindow`) | `filled`, `unfilled`, `cancelled`, `refused`, `expired`, `failed`, `refunded` |
+| `pending`, `waiting`, `working`, `partiallyFilled`, `reviewRequired`, `outcomeUnknown`, credit `filled` (`awaitingWindow`) | `filled`, `unfilled`, `cancelled`, `refused`, `expired`, `failed`, `refunded` |
 
-Statuses can be skipped and new ones can appear ([Conventions](/reference/conventions#values)): `terminal` decides. So with `kind` (`quote`, `market`, `limit`): for one you do not know, follow `status` and `terminal` and never resubmit it ([Designed to grow](/reference/conventions#designed-to-grow)). The TypeScript SDK marks such an order `unknownKind: true` (an SDK marker, not a wire field).
+- **Open set:** statuses can be skipped and new ones can appear; `terminal` decides ([Conventions](/reference/conventions#values)).
+- **Unknown `kind`:** follow `status` and `terminal`; never resubmit it. The TypeScript SDK marks it `unknownKind: true`.
 
 ## Statuses
 
 | `status` | What it means, and what to do |
 | --- | --- |
-| `pending` | Accepted; nothing sent to a venue yet. Keep reading. |
-| `working` | Sent to the venue and executing (an on-chain trade may be waiting to confirm). Keep reading. |
-| `partiallyFilled` | Part of `quantity` filled and the rest still works (`filledQuantity`, `remainingQuantity`). When the rest ends unfilled, the order reads `cancelled` or `expired` and keeps its fills. |
-| `reviewRequired` | A person must review it (a compliance hold, say). Keep reading. |
-| `outcomeUnknown` | Being reconciled; it may have filled. Keep reading; never order again. |
-| `filled` | Executed in full. From a venue balance it is final at once (`settlementStatus` `settled`); on credit, not final while `awaitingWindow`, then final when its window settles, or `failed` if it ends unsettled. |
-| `unfilled` | Final. Not filled, or never sent (the wallet refused to sign, say): nothing traded. `operation.dispatch.notSentCause` names why it was not sent. |
-| `refused` | Final. A pre-trade check refused it before anything was sent (`operation.complianceRefusal`). Clear the cause. |
-| `cancelled` | Final. Cancelled before it was sent, or while it worked at the venue (what filled stays filled). |
-| `expired` | Final. A resting order reached its end time, or an `ioc` order ended with part unfilled; what filled stays filled. |
-| `failed` | Final, but **not proof nothing traded**: read the fills, the settlement detail and its failure reason. |
-| `refunded` | Final. Your funds were returned. |
+| `pending` | Accepted; nothing sent to a venue yet. |
+| `waiting` | A stop, list or TWAP waiting for its trigger or slice ([Order types](/trade/order-types)). |
+| `working` | Executing at the venue. An on-chain Basic order reads `status: working` before it signs. |
+| `partiallyFilled` | Part filled, the rest still works (`filledQuantity`, `remainingQuantity`). If the rest ends unfilled, it reads `cancelled` or `expired` and keeps its fills. |
+| `reviewRequired` | A person must review it (a compliance hold, say). |
+| `outcomeUnknown` | Being reconciled; it may have filled. Never order again. |
+| `filled` | Executed in full. From a venue balance, final at once (`settlementStatus` `settled`); on credit, final only when its window settles (`awaitingWindow` until then), or `failed`. |
+| `unfilled` | Nothing traded: not filled, or never sent (`operation.dispatch.notSentCause` says why). An on-chain swap never sent reads `notSentReason: ON_CHAIN_UNSENT`; a mined approval keeps its network fee. |
+| `refused` | A pre-trade check refused it before anything was sent (`operation.complianceRefusal`). |
+| `cancelled` | Cancelled before it was sent, or while it worked; what filled stays filled. |
+| `expired` | A resting order reached its end time, or an `ioc` order ended part unfilled; what filled stays filled. |
+| `failed` | **Not proof nothing traded**: read the fills and the trade's `settlement.failureReason` ([Read one trade](/trade/trade-history#read-one-trade)). |
+| `refunded` | Your funds were returned. |
 
-For `failed` or `refunded`, the trade's `settlement.failureReason` says why in words ([Read one trade](/trade/trade-history#read-one-trade)). To trade again after any final status, order a new quote.
+To trade again after any final status, order a new quote.
 
 <Accordion title="Every other transition">
 
@@ -59,7 +62,7 @@ For `failed` or `refunded`, the trade's `settlement.failureReason` says why in w
 
 ## While it is not final
 
-`next` is present only while there is something to do meanwhile:
+`next` is present only while there is something to do:
 
 | `next` | What to do |
 | --- | --- |
@@ -67,54 +70,50 @@ For `failed` or `refunded`, the trade's `settlement.failureReason` says why in w
 | `next.kind: "contact"` | A person has to look at the order: contact support with `reference`. |
 | `next.kind: "sign"` | Your own wallet signs `next.step` (its `stepId`, `legId` and `signer`): [Sign with your own wallet](/trade/sign-with-your-own-wallet#submit-a-step). |
 
-Without `next`, read the order again when a [webhook](/trade/webhooks) says it changed, and on your own schedule otherwise ([Read and list orders](/trade/read-orders)).
+Without `next`, read the order again when a [webhook](/trade/webhooks) says it changed ([Read and list orders](/trade/read-orders)).
 
-Three more signals sit beside `status`, which they never change:
+Three more signals sit beside `status` and never change it:
 
-- **`pendingAction`** is a cancel or adjust still in flight; **`lastAction`** is the last one asked, with its `status`: `pending`, `applied`, `refused` or `unresolved` (sent, but the venue's answer could not be read back, so a person has to look), and a `code` such as `CANCEL_NOT_OPEN_UNRESOLVED`. Treat an unknown value as `pending`.
-- **`review`** appears when TetraFi flagged the order for a person to check with the venue (`reason`: `venueOrderMissing`, `fillUnreconciled`, `holdUnsettled` or `other`). While it is present, an adjust answers `409 ORDER_UNDER_REVIEW`; a cancel is never refused for review.
-- **`endReason`**, with `endedAt`, says why a final order ended: for example `ORDER_FILLED`, `USER_CANCELLED`, `VENUE_CANCELLED`, `NOT_FILLED_IMMEDIATELY` (an `ioc` or `fok` order found nothing), `IOC_REMAINDER_EXPIRED`, `EXPIRE_AT_REACHED`, or a refused order's `refusalCode`. Treat an unknown code as an end to read.
+- **`pendingAction`, `lastAction`:** a cancel or adjust still in flight, and the last one asked, with its `status` (`pending`, `applied`, `refused`, or `unresolved`: the venue's answer could not be read back) and a `code` such as `CANCEL_NOT_OPEN_UNRESOLVED`. Treat an unknown value as `pending`.
+- **`review`:** TetraFi flagged the order for a person to check with the venue (`reason`: `venueOrderMissing`, `fillUnreconciled`, `holdUnsettled` or `other`). Meanwhile an adjust answers `409 ORDER_UNDER_REVIEW`; a cancel is never refused.
+- **`endReason`, `endedAt`:** why a final order ended, such as `ORDER_FILLED`, `USER_CANCELLED`, `VENUE_CANCELLED`, `NOT_FILLED_IMMEDIATELY`, `IOC_REMAINDER_EXPIRED`, `EXPIRE_AT_REACHED` or a refused order's `refusalCode`. Treat an unknown code as an end to read.
 
 ## What the order did
 
-A Basic order records what happened, not what the quote said; read it beside `asked`:
+A Basic order records what happened, not what the quote said:
 
 | Read | It tells you |
 | --- | --- |
-| `filledQuantity`, `averagePrice` | What filled, in `quantityAsset` (`{asset, network, variant}`, as `sell` and `buy` name a side), at the fill-weighted price `{amount, base, quote}`. Both are `null` when the fill is not confirmed (`outcomeUnknown`). A whole-lot venue can fill a little under `quantity` and still read `filled`. |
-| `done` | What the order actually `spent` and `received`. `residual` says how far that is from your amount, and why ([Exact amounts](/trade/exact-amounts)). |
-| `fills` | Each confirmed fill (the latest 50; `fillsScope` says whether that is all). Deduplicate by `fillId`. |
-| `fees` | Each fee (a fill's own is `{amount, asset, takenFrom}`): `kind` (`trading`, `relayer`, `forwarding`, `transfer`, `network`, `platform`), amount, asset, and whether it was `includedInPrice`. |
-| `slippage`, `reference` | The tolerance it was placed with and what it was priced against ([Slippage and protection](/trade/slippage)). |
+| `filledQuantity`, `averagePrice` | What filled, in `quantityAsset` (`{asset, network, variant}`), at the fill-weighted price `{amount, base, quote}`; `null` while unconfirmed. A whole-lot venue can fill a little under `quantity` and still read `filled`. |
+| `asked`, `done` | What you asked, and what it `spent` and `received`; `residual` says the difference ([Exact amounts](/trade/exact-amounts)). |
+| `fills` | The latest 50 confirmed fills (`fillsScope` says whether that is all). Deduplicate by `fillId`. |
+| `fees` | Each fee, `{amount, asset, takenFrom}` with its `kind` (`trading`, `relayer`, `forwarding`, `transfer`, `network`, `platform`) and `includedInPrice`. |
+| `slippage`, `reference` | Its tolerance and what it was priced against ([Slippage](/trade/slippage)). |
 | `children` | The venue orders it sent, each with its own status and fills. |
-| `placedBy` | `{kind: "apiKey", keyId, name}` or `{kind: "member", userId, name}`: who placed it. |
+| `placedBy` | `{kind: "apiKey", keyId, name}` or `{kind: "member", userId, name}`. |
 
 <Note>
-Show a fee kind in `unrecordedFees` as "not recorded" and one in `feesInPrice` as "included in price", never as 0. Show a fee `kind` you do not recognise generically.
+Show a fee kind in `unrecordedFees` as "not recorded" and one in `feesInPrice` as "included in price", never as 0.
 </Note>
 
 Every field: [Get order](/api-reference/orders/get-order) and [List order fills](/api-reference/orders/list-order-fills).
 
 ## When it settles
 
-`settlesBy` is the latest time the order settles or can no longer execute under its recorded terms. For an on-chain Basic swap it is the last wallet step's send-by time. It is `null` when no deadline is recorded, as for an exchange account trade or a same-chain DEX swap.
-
-- A quote's `expiresAt`, `orderableUntil` and `settles` are estimates, never proof of settlement.
-- A `null` is not immediate settlement, and a passed `settlesBy` is not failure: read until `terminal` is `true`.
-- Settlement is never a `status`: on a `mode: "basic"` order, `settlementStatus` reads it (`settled`, `awaitingWindow`, `failed`, and more). Venues that settle on a schedule: [Settlement and credit](/trade/settlement-and-credit).
+- **`settlesBy`:** the latest time the order settles or can no longer execute under its terms; for an on-chain Basic swap, the last wallet step's send-by time. `null` when none is recorded (an exchange account trade, a same-chain DEX swap).
+- **`settlementStatus`:** settlement is never a `status`; on a `mode: "basic"` order this reads it (`settled`, `awaitingWindow`, `failed`, and more). Scheduled settlement: [Settlement and credit](/trade/settlement-and-credit).
+- **Estimates:** a quote's `expiresAt`, `orderableUntil` and `settles` never prove settlement. A `null` is not immediate settlement and a passed `settlesBy` is not failure: read until `terminal` is `true`.
 
 ## In the app
 
-**Trade history** shows six words; a trade's timeline shows each step: **Quote requested**, **Firm quote**, **Trade placed**, **Fill recorded** (or **Not filled**), then **Settlement recorded** and **Delivered** (an on-chain trade ends **Settled** or **Refunded**).
-
-| The app shows | Final? | What to do |
+| The app shows | Final? | Means |
 | --- | --- | --- |
-| **In progress** | No | It is executing or settling. Nothing to do. |
-| **Needs you** | No | Waiting on someone in your workspace. Open it. |
+| **In progress** | No | Executing or settling. |
+| **Needs you** | No | Waiting on someone in your workspace. |
 | **Completed** | Yes | Executed and delivered. |
-| **Failed** | Yes | Not proof nothing traded: open it to see each step. |
+| **Failed** | Yes | Not proof nothing traded: open it. |
 | **Refunded** | Yes | Your funds were returned. |
-| **Unknown** | No | TetraFi is reconciling; it may have filled. Wait; never order again. |
+| **Unknown** | No | Reconciling; never order again. |
 
 ## Related
 

@@ -1,45 +1,44 @@
 ---
 title: "How a trade runs"
+sidebarTitle: "Trade flow"
 description: "Every trade runs quote, order, follow. The three ways to execute and what each promises, and what each quote says about how the trade is funded, signed and settled."
 keywords: ["ways to execute", "execute at market", "firm quote", "within limits", "Request for quote", "RFQ", "market quote", "limit order", "sweep", "routing best", "quote id", "last look", "funding model", "prefunded", "credit", "pay-in", "payIn", "payBy", "DvP", "FOP", "settlement method", "settlement timing", "signing", "legs"]
 ---
 
-Every trade runs **quote, order, follow**; every order is one [`POST /api/v1/orders`](/api-reference/orders/place-order), and the ways to execute differ in what the price promises. **Each quote states where the money comes from, who signs and when it settles**: you read them, never choose them.
+Every trade runs **quote, order, follow**: you request a quote, place it with one [`POST /api/v1/orders`](/api-reference/orders/place-order), and follow the order to its end. The ways to execute differ in what the price promises; **the quote states how the trade is funded, signed and settled**, and you read those, never choose them.
 
 ## Three ways to execute
 
-| You want | Use | Body |
-| --- | --- | --- |
-| An exact price held while you decide | **[Firm quote](/trade/request-for-quote)** | `{kind: "quote", quoteId}` before `expiresAt` |
-| The venue's price now, never past your limit | **[Market order](/trade/market-orders)** | `{kind: "market", marketQuoteId}` with one protection, or none where the venue takes an unprotected order |
-| A price you wait for | **[Limit order](/trade/limit-orders)** | `{kind: "limit", limitPrice, quantity}` |
+| You want | Use, and its order body |
+| --- | --- |
+| An exact price held while you decide | **[Firm quote](/trade/request-for-quote)**: `{kind: "quote", quoteId}` before `expiresAt` |
+| The venue's price now, never past your bound | **[Market order](/trade/market-orders)**: `{kind: "market", marketQuoteId}`, with one protection or none |
+| A price you wait for | **[Limit order](/trade/limit-orders)**: `{kind: "limit", limitPrice, quantity}` |
 
-A market order can also [sweep several exchanges or take the best one](/trade/route-across-venues) (`{kind: "market", routing: "smart", timeInForce: "ioc"}`, or `routing: "best"`), and a pair no venue trades directly runs as a two-leg route ordered by its `marketQuoteId` (`cq_…`; [held routes](/trade/cancel-or-adjust#settle-a-held-route)). Orders that wait for a trigger or a time: [Order types](/trade/order-types).
+- **Across venues:** a market order can sweep several exchanges (`{kind: "market", routing: "smart", timeInForce: "ioc"}`) or take the best one (`routing: "best"`): [Route across venues](/trade/route-across-venues).
+- **Two-leg routes:** a pair no venue trades directly runs as two legs, ordered by its `marketQuoteId` (`cq_…`; [held routes](/trade/cancel-or-adjust#settle-a-held-route)).
+- **Waiting orders:** stops, lists, TWAP and good-till-date: [Order types](/trade/order-types).
 
 ## What each promises
 
-| | Firm quote | Market | Market within limits |
-| --- | --- | --- | --- |
-| Ask with | `types: ["firm"]` | `types: ["market"]` or none | `types: ["market"]` or none |
-| Price you get | Exactly as quoted | The venue's latest | The venue's, at or better than your limit |
-| Order it before | `expiresAt` | `orderableUntil` | `orderableUntil` |
-| Firm asks it uses at a desk | One per firm quote | Up to 3, back to back | Up to 3, back to back |
+| | Firm quote | Market quote |
+| --- | --- | --- |
+| Ask with | `types: ["firm"]` | `types: ["market"]` or none |
+| Price you get | Exactly as quoted | The venue's, within your bound if you set one |
+| Order it before | `expiresAt` | `orderableUntil` |
 
-A market order never rests: it answers filled or not filled at once. Any of them can be declined only where the quote's `lastLook` is `declared` ([Last look](/search/firmness-and-lifetime#last-look-and-execution-style)). All end as the same order, with one permission (**Submit orders**), one `Idempotency-Key` rule and one [lifecycle](/trade/order-status).
+- **Never resting:** a market order answers filled or not filled at once.
+- **Declines:** a venue can decline only where the quote's `lastLook` is `declared` ([Last look](/search/firmness-and-lifetime#last-look-and-execution-style)).
+- **One order:** every way ends as the same order, with one permission (**Submit orders**), one `Idempotency-Key` rule and one [lifecycle](/trade/order-status).
 
 ## Quote id or not
 
-| Send | When |
-| --- | --- |
-| No id: `sell`, `buy`, an amount, and `venues` or `routing: "best"` | You want the best price at send; slippage is measured from the venue's price on arrival ([Take the best venue](/trade/route-across-venues#take-the-best-venue)). |
-| A `marketQuoteId` | You saw a price and want slippage measured from it, within 5 seconds ([Slippage](/trade/slippage)). |
-| A `quoteId` | Always, for a firm price: ordering it is accepting it. |
+- **`quoteId`:** always, for a firm price; ordering it is accepting it.
+- **`marketQuoteId`:** slippage is measured from the price you saw, while it is fresh ([Slippage](/trade/slippage#which-price-slippage-is-measured-against)).
+- **No id:** send `sell`, `buy`, an amount and `venues` or `routing: "best"`; slippage is measured on arrival ([Take the best venue](/trade/route-across-venues#take-the-best-venue)).
+- **Only watching:** stream [`GET /api/v1/prices/stream`](/search/prices), which asks no venue; a `types: ["market"]` quote asks no desk.
 
-To watch prices without spending a desk's firm asks, stream [`GET /api/v1/prices/stream`](/search/prices), which asks no venue; to trade a level, take a market quote (`types: ["market"]` asks no desk) or place a limit order.
-
-## In the app
-
-Review's **How to execute** offers each way the venue supports: **Execute at market** (the default on a **Live** card, to trade often or quickly), **Get a firm quote, then execute** (the default on a firm card, for an amount that must not move or a large size). A **Limit** order sits on the **Order** tab. Review says where a desk can decline; if it declines, nothing trades.
+**In the app**, Review's **How to execute** offers **Execute at market** (the default on a **Live** card) or **Get a firm quote, then execute** (the default on a firm card); **Limit** sits on the **Order** tab.
 
 ## What the quote says
 
@@ -48,41 +47,34 @@ Review's **How to execute** offers each way the venue supports: **Execute at mar
 | Where it trades from | `tradingSource`: an exchange or OTC account, or a wallet ([Wallets and accounts](/trade/wallets-and-accounts)) |
 | How it is funded | `fundingModel`: `prefunded`, `credit` or `payIn` |
 | How and when it settles | `settlement.method` and `settlement.timing` |
-| Who signs, on-chain | `signing.mode`, rolling out: `tetrafi` or `you`. Today TetraFi signs. |
+| Who signs, on-chain | `signing.mode`: `tetrafi` today, `you` rolling out ([Signing steps](/trade/signing-steps)) |
 | What to do next | `next.kind`: `order`, or `fund` when the account is short by `readiness.amount` ([Fund it](/before-you-trade#fund-it)) |
 
 ## The five ways a trade runs
 
-| Way: quote says; settles | What it takes | Status |
-| --- | --- | --- |
-| [Exchange account](/recipes/exchange-account-order): `prefunded`, `venueLedger`, `immediate`; at the venue | [Deposit](/api-reference/venue-accounts/get-deposit-instructions) first; the trade spends that balance. | Live |
-| [OTC or credit account](/trade/credit-orders): `credit`, a `settlement.window` | Credit on the account; netted in the window. The quote carries `creditPortion` and `creditCheck`; the order consents with `settlementWindowId`. A trade within what the account holds settles at once. | Live |
-| [Pay-in venue](#pay-in-after-the-order): `payIn`; when your payment is credited | Order first, then pay. | Rolling out |
-| [On-chain, TetraFi signs](/recipes/cross-chain-stablecoins): `prefunded`, `dvp` or `fop` | An organisation wallet on Turnkey or Privy, [granted to your key](/before-you-trade#give-a-key-organisation-wallets). Its owners approve a signing grant once per venue (per-trade caps the provider enforces, per-day caps TetraFi monitors); TetraFi signs each trade inside it. The wallet pays the gas. | Live |
-| [On-chain, you sign](/trade/sign-with-your-own-wallet): `signing.firstStep` | Name your wallet in `source.tradingWallets`. Sign `signing.firstStep` with the order, or answer it [as a step](/api-reference/orders/send-order-step). You pay the gas. | Rolling out |
+| Way (status) | What it takes |
+| --- | --- |
+| **[Exchange account](/recipes/exchange-account-order)** (live): `prefunded`, `venueLedger`, `immediate` | [Deposit](/api-reference/venue-accounts/get-deposit-instructions) first; the trade spends that balance. |
+| **[OTC or credit account](/trade/credit-orders)** (live): `credit`, a `settlement.window` | Credit on the account; netted in the window ([Settlement and credit](/trade/settlement-and-credit)). |
+| **[Pay-in venue](#pay-in-after-the-order)** (rolling out): `payIn` | Order first, then pay. |
+| **[On-chain, TetraFi signs](/recipes/cross-chain-stablecoins)** (live): `prefunded`, `dvp` or `fop` | An organisation wallet [granted to your key](/before-you-trade#give-a-key-organisation-wallets); its owners approve a signing grant once per venue, and the wallet pays the gas. |
+| **[On-chain, you sign](/trade/sign-with-your-own-wallet)** (rolling out): `signing.firstStep` | Your wallet in `source.tradingWallets` signs each step; you pay the gas. |
 
 <Note>
 All five are **Basic**: execution at the venue, through its API or its own smart contracts. On-chain does not mean Advanced; Advanced (TetraFi's router and escrow) is not open yet.
 </Note>
 
-| Method | Meaning |
+## How it settles
+
+| `settlement.method` | Meaning |
 | --- | --- |
 | `venueLedger` | Both sides move on the venue's own books. |
 | `dvp` | Delivery versus payment: both sides move together, as in one swap. |
 | `fop` | Free of payment: one side moves first; `firstLeg` says whose (`taker` is you, as with a bridge deposit). |
 
-`settlement.timing` is `immediate`, `byDeadline` (a pay-in, by its deadline) or `delayed` (in a settlement window, or whenever either side asks). Every list can grow: treat an unknown value as other ([Conventions](/reference/conventions#values)).
-
-<AccordionGroup>
-  <Accordion title="Legs, steps and signers">
-    A quote's `legs` hold one leg today, each with a `legId` (`leg_0`), its own `sell` and `buy` (`{asset, amount}`), its `venue` (`null` on a leg no venue runs) and optionally the `source` that pays for it. Every step, fill and refusal names its leg by `legId`. Each on-chain step names who signs it in `signer`: `you`, `tetrafi` or `venue`; a signing step's `covers` lists the legs its one signature authorises, and the quote's `signing.signers` lists every signer.
-
-    Coming: routes over several legs and venues, steps signed by different parties, one signature covering several legs. They add entries to these lists, never new fields ([Designed to grow](/reference/conventions#designed-to-grow)).
-  </Accordion>
-  <Accordion title="Planned, not available yet">
-    People approving one trade elsewhere (`signing.mode` `owners` or `custodian`, an order `next.kind` of `approve` with an `approvalUrl`); Solana, Tron and Bitcoin steps; more venues for your own wallet; custody accounts TetraFi signs for; multi-leg routes as a new order `kind`; broker trading for a client (`onBehalfOf` on the quote and order). Keep following the order on any value you do not know.
-  </Accordion>
-</AccordionGroup>
+- **Timing:** `settlement.timing` is `immediate`, `byDeadline` (a pay-in) or `delayed` (in a settlement window, or whenever either side asks).
+- **Legs:** a quote's `legs` hold one leg today (`legId` `leg_0`), and every step, fill and refusal names its leg. Multi-leg routes add entries, never new fields ([Designed to grow](/reference/conventions#designed-to-grow)).
+- **Open lists:** treat a value you do not know as other ([Conventions](/reference/conventions#values)).
 
 ## Pay in after the order
 
@@ -90,11 +82,11 @@ On a `payIn` quote you **order first, then pay** over the venue's own rail, such
 
 | `payIn` field | Meaning |
 | --- | --- |
-| `payBy` | The deadline: `seconds` from the quote, and `clock`: `fundsArrived` (credited by then) or `paymentStarted` (started by then). `null`: none; it settles when the money arrives. |
+| `payBy` | The deadline: `seconds` from the quote, with `clock` `fundsArrived` or `paymentStarted`. `null`: no deadline. |
 | `settlementGrace` | `noGrace`, or `within` `seconds`: how late a payment started in time may still be credited. |
-| `afterPayBy` | What happens to money credited late (`action`): `returned`, `rePriced` (at the current price, until `untilSeconds`), `held` or `handledBySupport`; `source` cites the venue's rule. |
+| `afterPayBy` | What happens to money credited late (`action`): `returned`, `rePriced` (until `untilSeconds`), `held` or `handledBySupport`. |
 
-Follow the payment on the trade's leg (`legs[].tradeLeg` of [Get a trade](/api-reference/trades/get-trade)): `awaitingFunds`, then `fundsReceived`, or `expiredUnfunded` or `lateFunds`.
+Follow the payment on the trade's leg (`legs[].tradeLeg` of [Get a trade](/api-reference/trades/get-trade)): `awaitingFunds`, then `fundsReceived`, `expiredUnfunded` or `lateFunds`.
 
 ## Related
 

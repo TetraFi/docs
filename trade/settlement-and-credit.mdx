@@ -1,14 +1,11 @@
 ---
 title: "Settlement and credit"
+sidebarTitle: "Settlement and credit"
 description: "How a trade on a credit account settles: settlement windows, obligations and movements, the credit line and ledger, why funding is derived rather than chosen, and who may act on settlement."
 keywords: ["netting", "credit line", "settlement window", "net settlement", "ledger", "obligations", "movements", "settlement plan", "settlementWindowId", "credit account", "fundingModel", "creditPortion", "OTC"]
 ---
 
-On a credit account you **trade first and pay later**. What you and the liquidity provider (LP) owe each other is netted over a settlement window, then paid. A trade from a venue balance or a wallet settles at once; this page is about the rest.
-
-<Note>
-No credit line is needed to trade; contact support to discuss one.
-</Note>
+On a credit account you **trade first and pay later**: what you and the liquidity provider (LP) owe each other is netted over a settlement window, then paid. A trade from a venue balance or a wallet settles at once, and no credit line is needed to trade (contact support to discuss one).
 
 ## How settlement works
 
@@ -24,24 +21,22 @@ flowchart LR
 
 | Object | What it is |
 | --- | --- |
-| **Window** | One settlement period of a venue account. Each trade joins the open window. Once its snapshot is `ready`, it carries an indicative statement: positions, snapshot prices (an unavailable one names its stage and reason) and the minimum-settlement decision. An LP-issued window adds the LP's statement. |
-| **Obligation** | What you and the LP owe each other, with status, deadline and origin: `windowSnapshot` (a window's statement), `payInTrade` or `carryFee`. |
-| **Movement** | A deposit or withdrawal that settles obligations, with its finality and how it matched, as recorded by TetraFi. What is left can carry into a later window. |
-| **Schedule** | The LP's published schedules: the one in effect, with its minimum settlement, and the next window. |
+| **Window** | One settlement period of a venue account; each trade joins the open one. Once its snapshot is `ready`, it carries an indicative statement (positions, snapshot prices, the minimum-settlement decision); an LP-issued window adds the LP's. |
+| **Obligation** | What you and the LP owe each other, with status, deadline and origin: `windowSnapshot`, `payInTrade` or `carryFee`. |
+| **Movement** | A deposit or withdrawal that settles obligations, with its finality and match. What is left can carry into a later window. |
+| **Schedule** | The LP's schedule in effect, with its minimum settlement, and the next window. |
 
-The diagram shows a window that settles by the clock (`settlesBy`). With `onAgreement`, the LP issues the statement and the window settles once it is agreed, with no clock time. A pay-in trade creates its obligation directly (`payInTrade`), and a carried amount adds a `carryFee` obligation.
-
-**Every settlement read is read-only:** none creates a transfer, reservation, approval or LP instruction. A partial answer is never "nothing due": the settlement plan lists a source it could not read in `failedReads` (such as `SETTLEMENT_WALLET_NOT_LINKED`), with `complete: false`, and an unknown deadline stays unknown, never a guess. How to read each one: [Read trade history and settlement](/trade/trade-history#follow-what-an-account-owes).
+- **Clock or agreement:** a window settles by the clock (`settlesBy`), or with `onAgreement` once the LP's statement is agreed.
+- **Read-only:** no settlement read creates a transfer, reservation, approval or LP instruction.
+- **Partial answers** are never "nothing due": the settlement plan lists what it could not read in `failedReads` (such as `SETTLEMENT_WALLET_NOT_LINKED`) with `complete: false`, and an unknown deadline stays unknown ([how to read each](/trade/trade-history#follow-what-an-account-owes)).
 
 ## Credit and the ledger
 
 A venue account's credit read and ledger read answer the last recorded credit line and signed positions; an unreadable part is `unavailable` with its code, never zero.
 
 - **The credit line** is what the provider reports: `limit`, `used`, `available` and `overrun`, in `asset`, as of `observedAt`. `available` is negative when use exceeds the limit. `observation.state` is `reported`, `notReported` (the provider does not report credit; an agreed `facility` still applies) or `unavailable` (no figures, never zeros; `error` names why).
-- **Positions** are signed: negative is what the account owes. A position with `prefundedOnly: true` is one the venue lets the account hold only long: selling more than its positive balance is refused whatever credit the account has, so deposit first. Without the field, the venue states no such rule.
-- **Freshness:** a key reads the recorded copy (`source: "recorded"`, dated `observedAt`, `stale: true` past an hour) and never starts a venue read. A member opening the account in the app queues one.
-
-Readable positions still return when credit does not.
+- **Positions** are signed: negative is what the account owes, and they still return when credit does not. With `prefundedOnly: true` the venue lets the account hold that asset only long: selling more than its positive balance is refused whatever credit it has.
+- **Freshness:** a key reads the recorded copy (`source: "recorded"`, dated `observedAt`, `stale: true` past an hour) and never starts a venue read; a member opening the account in the app queues one.
 
 ## Funding is derived, not chosen
 
@@ -59,11 +54,12 @@ On a credit account the account's positions and credit decide how a trade is fun
 
 ## Settlement actions are for members
 
-Members agree or dispute a statement, mark a bank payment sent and pay a window in the app, under your workspace's approvals. A key or service-account token never takes a settlement action (`403 JWT_REQUIRED`); the reads and webhooks tell your backend when one is due. A key never starts a read from the LP: a signed-in member asks for one with a create on `settlement/observations`. A key reads movements only unsigned: a key that signs its requests is refused. The LP's view of a trade is a signed-in member read in the app.
+- **Members act:** they agree or dispute a statement, mark a bank payment sent and pay a window in the app, under your workspace's approvals.
+- **Keys read:** a key or service-account token never takes a settlement action (`403 JWT_REQUIRED`) and never starts a read from the LP (a member does, with a create on `settlement/observations`). A key reads movements only unsigned.
 
 ## Webhooks
 
-Payloads carry ids, not statements: read the detail ([delivery rules](/trade/webhooks)). A key subscribing to a `settlement.*` event needs Read settlements, and to `credit.updated` needs Treasury read.
+Payloads carry ids, not statements: read the detail ([delivery rules](/trade/webhooks)). A `settlement.*` subscription needs Read settlements; `credit.updated` needs Treasury read.
 
 | Event and `data.status` (`data.change` for credit) | Then read |
 | --- | --- |
@@ -73,7 +69,7 @@ Payloads carry ids, not statements: read the detail ([delivery rules](/trade/web
 | [`settlement.payment.matched`](/reference/webhook-events#settlement.payment.matched): `paymentReceived`, `deliveryReceived` or `reversed` | The movement (`movementId`) and the window's matches. |
 | [`credit.updated`](/reference/webhook-events#credit.updated): `agreedTermsChanged` or `lpReportedLimitChanged` | The account's credit (`termsVersion` is the new terms version, an integer). |
 
-Every settlement event's `data` carries `workspaceId`, `venueAccountId`, `windowId` and `status`, plus the ids above when they apply. `credit.updated` carries `workspaceId`, `venueAccountId`, `termsVersion` and `change`. New values may appear: treat one you do not know as other.
+Every event's `data` also carries `workspaceId` and `venueAccountId` (settlement events add `windowId`). Treat a value you do not know as other.
 
 ## In the app
 
