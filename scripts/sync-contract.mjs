@@ -1093,7 +1093,10 @@ function endpointMap() {
           needs: beforeYouCall(op, f, guideFor(op)), allErrors: errors(op).length ? 'Every error it can answer is listed under the errors below.' : null })]];
       }
       viewSpecs.push([viewFile, `${JSON.stringify(spec, null, 2)}\n`]);
-      return [[`${stubPath(op)}.mdx`, routeA(op, f, { title: endpointName(op.method, op.route), specFile: viewFile, guide: guideFor(op), notes, allErrors: errors(op) })]];
+      // A body with named shapes (or rules) shows them above the fields, as a split page's does.
+      const body = specPaths[op.route][method].requestBody?.content?.['application/json']?.schema?.$ref?.split('/').pop();
+      return [[`${stubPath(op)}.mdx`, routeA(op, f, { title: endpointName(op.method, op.route), specFile: viewFile, guide: guideFor(op),
+        shapes: (body && STRUCTURE.shapes[body]) ?? null, notes, allErrors: errors(op) })]];
     }
     return [[`${stubPath(op)}.mdx`, ['---', `title: "${endpointName(op.method, op.route)}"`, `openapi: "api-reference/openapi.json ${op.method} ${op.route}"`, '---', '',
       ...(notes ? [`import Notes from '/${snippetPath(op)}'`, ''] : []),
