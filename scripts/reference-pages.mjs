@@ -10,7 +10,7 @@
 //   generatedPage   route (b): the whole page as MDX (fields as ParamField / ResponseField), from the same spec
 //   objectPage      an object's page: what it is, its states (when it declares them), its essentials, every field by purpose
 //   checkStructure  every name the data uses exists in the spec (FIELD_TIER_UNKNOWN, SHAPE_FIELD_UNKNOWN, …)
-import { GROUPS, GROUP_TITLES, flattenObject, orderProperties, rankOf } from './spec-view.mjs';
+import { GROUPS, GROUP_TITLES, flattenObject, linkLine, orderProperties, rankOf } from './spec-view.mjs';
 
 const refName = (schema) => (typeof schema?.$ref === 'string' ? schema.$ref.split('/').pop() : null);
 const refTarget = (ref) => (typeof ref === 'string' && ref.startsWith('#/components/') ? ref.slice('#/components/'.length).split('/') : null);
@@ -272,29 +272,58 @@ const curl = ({ method, path, title, body, idempotent }) => [
 const PARAMETER_SECTIONS = [['path', 'Path'], ['query', 'Query'], ['header', 'Headers']];
 
 // An answer's fields: all open, or, for an object with `actOn`, those open and the rest in one titled toggle.
-export function answerLines(flat, object, line) {
+export function answerLines(flat, object, line, folds = 'Other essential fields') {
   const names = Object.keys(flat.properties);
   const open = object?.actOn ? names.filter((name) => object.actOn.includes(name)) : names;
   const folded = names.filter((name) => !open.includes(name));
   return [...open.flatMap((name) => line(name, flat.properties[name])),
-    ...(folded.length ? [`<Accordion title="Other essential fields (${folded.length})">`, '', ...folded.flatMap((name) => line(name, flat.properties[name])), '</Accordion>', ''] : [])];
+    ...(folded.length ? [`<Accordion title="${folds} (${folded.length})">`, '', ...folded.flatMap((name) => line(name, flat.properties[name])), '</Accordion>', ''] : [])];
+}
+
+// An envelope answer (a list or set whose fields hold objects the view trimmed to their essentials): its essential
+// fields open and the rest folded, by the envelope's ranks; a field holding a trimmed object shows that object's fields
+// one level deep, and the line after names the object pages that have every field.
+function envelopeLines(flat, ranks, objects, resolve) {
+  const objectOf = (schema) => objects?.[(schema?.items ?? schema)?.['x-tetrafi-object']] ?? null;
+  const open = Object.keys(flat.properties).filter((name) =>
+    ['required', 'essential'].includes(rankOf(name, flat.properties[name], { required: flat.required.includes(name), ranks }).tier));
+  const held = [...new Set(Object.values(flat.properties).map(objectOf).filter(Boolean))];
+  return [
+    ...answerLines(flat, { actOn: open }, (name, schema) => fieldLines('response', name, schema,
+      { required: flat.required.includes(name), resolve, ...(objectOf(schema) ? { maxDepth: 1, brief: true } : {}) }), 'Other fields'),
+    ...(held.length ? [linkLine(held).replace(/^Essential fields only\. /, ''), ''] : []),
+  ];
 }
 
 // Route (b): the page generated whole. `title` and `sidebarTitle` name it; it sits at the operation's (or the split
 // choice's) own address. Parameters, body and answer are drawn from the page's shaped spec (shapePage) as fields.
-export function generatedPage({ spec, route, method, title, sidebarTitle, facts, structure, needs, errors, allErrors, next, object, generatedFrom }) {
+// `notes`: the operation's notes snippet (imported and shown after the block above, as route (a) shows it).
+// `allErrors`: one line pointing to every error, or (an operation's own page) the lines of its every-error list.
+export function generatedPage({ spec, route, method, title, sidebarTitle, facts, structure, needs, errors, allErrors, next, object, generatedFrom, notes = null }) {
   const resolve = resolverOf(spec);
   const operation = spec.paths[route][method];
   const params = [...(spec.paths[route].parameters ?? []), ...(operation.parameters ?? [])].map(resolve).filter(Boolean);
   const media = operation.requestBody?.content?.['application/json'];
   const shapes = media?.schema?.oneOf;
   const bodyName = generatedFrom.body;
-  // The body's fields: its shapes' fields together (each once), required where every shape requires them.
+  // The body's fields: its shapes' fields together (each once), required where every shape requires them. A field
+  // whose shapes each fix one value (the `kind` of a tagged body) lists every shape's value.
+  const merged = (name, schemas) => (schemas.length > 1 && schemas.every((x) => Array.isArray(x?.enum))
+    ? { ...schemas[0], enum: [...new Set(schemas.flatMap((x) => x.enum))] } : schemas[0]);
   const body = shapes ? {
-    properties: Object.assign({}, ...shapes.map((shape) => shape.properties)),
+    properties: Object.fromEntries([...new Set(shapes.flatMap((shape) => Object.keys(shape.properties)))].map((name) =>
+      [name, merged(name, [...new Map(shapes.filter((shape) => shape.properties[name]).map((shape) => [JSON.stringify(shape.properties[name]), shape.properties[name]])).values()])])),
     required: shapes.map((shape) => shape.required).reduce((a, b) => a.filter((f) => b.includes(f))),
   } : flattenObject(media?.schema ?? {}, resolve);
-  const ranks = structure.ranks?.[bodyName] ?? null;
+  // The body's own ranks, or, for a body that is a choice, its shapes' options' ranks together: the first (most read)
+  // shape's fields lead as it ranks them; a field only a later shape has follows them (group `other`), a field that
+  // shape requires shown among the essentials.
+  const options = [...new Set((structure.shapes?.[bodyName]?.shapes ?? []).map((shape) => shape.option).filter(Boolean))];
+  const optionRanks = (option, later) => Object.fromEntries(Object.entries(structure.ranks?.[option] ?? {}).map(([name, rank]) => {
+    const tier = typeof rank === 'string' ? rank : rank.tier;
+    return [name, later ? { tier: tier === 'required' ? 'essential' : tier, group: 'other' } : rank];
+  }));
+  const ranks = structure.ranks?.[bodyName] ?? (options.length ? Object.assign({}, ...options.map((option, at) => optionRanks(option, at > 0)).reverse()) : null);
   const ordered = orderProperties(body.properties, body.required, ranks);
   const essentialNames = Object.keys(ordered).filter((name) => ['required', 'essential'].includes(rankOf(name, ordered[name], { required: body.required.includes(name), ranks }).tier));
   const bodyRules = structure.shapes?.[bodyName]?.rules ?? [];
@@ -313,6 +342,7 @@ export function generatedPage({ spec, route, method, title, sidebarTitle, facts,
     `api: "${method.toUpperCase()} https://api.tetrafi.io${route}"`,
     '---',
     '',
+    ...(notes ? [`import Notes from '/${notes}'`, ''] : []),
     `{/* Generated by scripts/sync-contract.mjs (scripts/reference-pages.mjs) from the published spec and scripts/structure/ (template T1, route b). Edit those, then run npm run sync. */}`,
     '',
     ...(structure.shapes?.[bodyName]?.shapes?.length ? shapesTable(structure.shapes[bodyName]) : ['**Use it to**', '', ...facts.useItTo.map((item) => `- ${item}`)]),
@@ -320,6 +350,7 @@ export function generatedPage({ spec, route, method, title, sidebarTitle, facts,
     needs,
     '',
     ...(facts.notThis ? [facts.notThis, ''] : []),
+    ...(notes ? ['<Notes />', ''] : []),
     // Parameters are fields like any other (T1 blocks 6 and 7), drawn as route (a) draws them: a header's rules live
     // on the page its description links.
     ...PARAMETER_SECTIONS.flatMap(([where, heading]) => {
@@ -352,8 +383,10 @@ export function generatedPage({ spec, route, method, title, sidebarTitle, facts,
       '',
       // The essentials alone: their nested fields and formats are on the object page the next line links. Of those, what
       // a caller acts on right after the call (the object's `actOn`) stays open; the other essentials fold.
-      ...answerLines(answerFlat, object, (name, schema) => fieldLines('response', name, schema, { required: answerFlat.required.includes(name), resolve, ...(object ? { maxDepth: 0, brief: true } : {}) })),
-      ...(object ? [`[${object.title}](${object.page}) has every field.`, ''] : []),
+      ...(!object && generatedFrom.answer && Object.values(answerFlat.properties).some((schema) => (schema.items ?? schema)['x-tetrafi-object'])
+        ? envelopeLines(answerFlat, structure.ranks?.[generatedFrom.answer] ?? null, structure.objects, resolve)
+        : [...answerLines(answerFlat, object, (name, schema) => fieldLines('response', name, schema, { required: answerFlat.required.includes(name), resolve, ...(object ? { maxDepth: 0, brief: true } : {}) })),
+          ...(object ? [`[${object.title}](${object.page}) has every field.`, ''] : [])]),
     ] : []),
     // Errors and next calls fold, as route (a) folds them: the titles say what is inside.
     '## Errors and what next',
@@ -363,7 +396,7 @@ export function generatedPage({ spec, route, method, title, sidebarTitle, facts,
     '',
     ...errors,
     '',
-    ...(allErrors ? [allErrors, ''] : []),
+    ...(typeof allErrors === 'string' ? [allErrors, ''] : []),
     '</Accordion>',
     '<Accordion title="What next">',
     '',
@@ -372,6 +405,7 @@ export function generatedPage({ spec, route, method, title, sidebarTitle, facts,
     '</Accordion>',
     '</AccordionGroup>',
     '',
+    ...(Array.isArray(allErrors) && allErrors.length ? [...allErrors, ''] : []),
     '<RequestExample>',
     '',
     ...requests.flatMap(([name, value]) => [...curl({ method, path: route, title: name, body: value, idempotent }), '']),

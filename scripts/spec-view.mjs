@@ -328,8 +328,10 @@ export function essentialsOf(name, object, resolve, ranks = null) {
   return { type: 'object', required: object.essential.filter((f) => flat.required.includes(f)), properties: ordered, 'x-tetrafi-object': name };
 }
 
-export function linkLine(object) {
-  return `Essential fields only. [${object.title}](${object.page}) has every field.`;
+// One object, or several (an envelope holding two kinds of object, such as firm and market quotes).
+export function linkLine(objects) {
+  const list = (Array.isArray(objects) ? objects : [objects]).map((object) => `[${object.title}](${object.page})`);
+  return `Essential fields only. ${list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)} have` : `${list[0]} has`} every field.`;
 }
 
 // The paragraph after the lead (or the end), where the object page's link goes.
@@ -346,17 +348,19 @@ function trimAnswers(spec, objects, resolve, ranksFor) {
   const trim = (schema, depth) => {
     const name = refName(schema);
     if (name && objects[name]) return { schema: essentialsOf(name, objects[name], resolve, ranksFor[name]), object: objects[name] };
-    if (depth > 0 || !name || !schemas[name]?.properties) return null;
-    let object = null;
+    // An answer named as an alias of its envelope (`QuotesResponseBody` is `$ref: PairQuoteSet`) is read through it.
+    const envelope = schemas[name]?.properties ? schemas[name] : schemas[refName(schemas[name] ?? {})];
+    if (depth > 0 || !name || !envelope?.properties) return null;
+    const found = [];
     const properties = {};
-    for (const [key, value] of Object.entries(schemas[name].properties)) {
+    for (const [key, value] of Object.entries(envelope.properties)) {
       const itemName = refName(value.items ?? {});
       const direct = refName(value);
-      if (itemName && objects[itemName]) { object = objects[itemName]; properties[key] = { ...value, items: essentialsOf(itemName, object, resolve, ranksFor[itemName]) }; }
-      else if (direct && objects[direct]) { object = objects[direct]; properties[key] = essentialsOf(direct, object, resolve, ranksFor[direct]); }
+      if (itemName && objects[itemName]) { found.push(objects[itemName]); properties[key] = { ...value, items: essentialsOf(itemName, objects[itemName], resolve, ranksFor[itemName]) }; }
+      else if (direct && objects[direct]) { found.push(objects[direct]); properties[key] = essentialsOf(direct, objects[direct], resolve, ranksFor[direct]); }
       else properties[key] = value;
     }
-    return object ? { schema: { ...schemas[name], properties }, object } : null;
+    return found.length ? { schema: { ...envelope, ...(schemas[name].description ? { description: schemas[name].description } : {}), properties }, object: [...new Set(found)] } : null;
   };
   for (const item of Object.values(spec.paths ?? {})) {
     for (const operation of Object.values(item ?? {})) {

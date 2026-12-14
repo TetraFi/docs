@@ -1063,12 +1063,22 @@ function endpointMap() {
     ...(notes ? ['', '<Notes />'] : []),
     ...(Array.isArray(allErrors) ? allErrors : []), ''].join('\n');
   // Route (b): the answer's object (the view marks it x-tetrafi-object) gives the page its "has every field" link.
-  const routeB = (op, f, spec, { title, sidebarTitle, body, needs: row, allErrors }) => {
+  const routeB = (op, f, spec, { title, sidebarTitle, body, needs: row, allErrors, notes = null }) => {
     const responses = spec.paths[op.route][op.method.toLowerCase()].responses ?? {};
     const answer = Object.entries(responses).find(([code, r]) => /^2\d\d$/.test(code) && r?.content?.['application/json'])?.[1];
     return generatedPage({ spec, route: op.route, method: op.method.toLowerCase(), title, sidebarTitle, facts: f, structure: STRUCTURE, needs: row,
       errors: likelyLines(op, f), allErrors, next: nextLines(f, opLink), object: OBJECTS[answer?.content?.['application/json']?.schema?.['x-tetrafi-object']] ?? null,
-      generatedFrom: { body } });
+      generatedFrom: { body, answer: answerComponent(op) }, notes });
+  };
+  // The 2xx answer's component as rfq names it (the view inlines a trimmed answer), through an alias
+  // (`QuotesResponseBody` is `$ref: PairQuoteSet`): its ranks order an envelope answer's fields.
+  const rawSpec = JSON.parse(sourceText('integrator/openapi.json') ?? '{}');
+  const answerComponent = (op) => {
+    const responses = rawSpec.paths?.[op.route]?.[op.method.toLowerCase()]?.responses ?? {};
+    const answer = Object.entries(responses).find(([code, r]) => /^2\d\d$/.test(code) && r?.content?.['application/json'])?.[1];
+    let name = answer?.content?.['application/json']?.schema?.$ref?.split('/').pop() ?? null;
+    for (let hops = 0; name && rawSpec.components?.schemas?.[name]?.$ref && hops < 10; hops += 1) name = rawSpec.components.schemas[name].$ref.split('/').pop();
+    return name;
   };
   const viewSpecs = [];
   const stubs = ops.flatMap((op) => {
@@ -1100,7 +1110,7 @@ function endpointMap() {
       if (GENERATED_PAGES[key(op)]) {
         const bodyRef = specPaths[op.route][method].requestBody?.content?.['application/json']?.schema?.$ref;
         return [[`${stubPath(op)}.mdx`, routeB(op, f, spec, { title: endpointName(op.method, op.route), body: bodyRef ? bodyRef.split('/').pop() : null,
-          needs: beforeYouCall(op, f, guideFor(op)), allErrors: errors(op).length ? 'Every error it can answer is listed under the errors below.' : null })]];
+          needs: beforeYouCall(op, f, guideFor(op)), allErrors: errors(op), notes: notes ? snippetPath(op) : null })]];
       }
       viewSpecs.push([viewFile, `${JSON.stringify(spec, null, 2)}\n`]);
       // A body with named shapes (or rules) shows them above the fields, as a split page's does.

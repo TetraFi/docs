@@ -82,7 +82,7 @@ const QUOTE_RECORD = ranked({
   when: { essential: ['requestedAt'] },
 });
 
-// ---- Body shapes (from the request validator: tetrafi-rfq trading/quoting/contracts/pair_validation.rs) --------------
+// ---- Body shapes (from rfq's quote request validator) --------------------------------------------------------------
 
 const PAIR_OPTIONAL = ['types', 'slippageBps', 'filters', 'sort', 'intent', 'timeout', 'deliverTo', 'source', 'subscribe', 'throttle', 'updates', 'trigger',
   'composites', 'preferredWallets', 'chosenWalletNetworks', 'integrationAppId', 'onBehalfOf'];
@@ -104,9 +104,9 @@ const SHAPES = {
         required: ['kind', 'sell', 'buy', 'buyAmount'], fields: PAIR_OPTIONAL },
       { key: 'sellExact', title: 'Sell an exact amount', option: 'PairQuoteRequest', send: '`kind: pair`, `sell`, `buy` and `sellAmount`',
         required: ['kind', 'sell', 'buy', 'sellAmount'], fields: PAIR_OPTIONAL },
-      { key: 'requote', title: 'Requote one quote', option: 'RequoteRequest', send: '`kind: requote` and the quote id in `requote`',
+      { key: 'requote', title: 'Requote one quote', option: 'RequoteRequest', send: '`kind: requote` and `requote`, the quote id',
         required: ['kind', 'requote'], fields: ['types', 'slippageBps', 'route', 'variant', 'intent', 'deliverTo', 'source', 'trigger'] },
-      { key: 'venue', title: 'Ask one venue again', option: 'VenueAskRequest', send: '`kind: venue`, the earlier `request` and the `venue`',
+      { key: 'venue', title: 'Ask one venue again', option: 'VenueAskRequest', send: '`kind: venue`, the earlier `request` and `venue`',
         required: ['kind', 'request', 'venue'], fields: ['types', 'slippageBps', 'route', 'intent', 'source', 'subscribe', 'throttle', 'updates'] },
     ],
   },
@@ -392,7 +392,7 @@ export default {
         'Refresh one earlier quote with `kind: requote`.',
         'Keep fresh prices coming with `subscribe` and an event-stream answer.',
       ],
-      notThis: 'Prices only, with nothing to order? Use [Get prices](/api-reference/trading/get-prices).',
+      notThis: 'Prices only? Use [Get prices](/api-reference/trading/get-prices).',
       rate: 'one every 3 seconds',
       next: [
         ['POST /api/v1/orders', 'order a quote before its `orderableUntil` or `expiresAt`'],
@@ -418,10 +418,31 @@ export default {
       likely: ['QUOTE_REQUEST_NOT_FOUND', 'INSUFFICIENT_SCOPE', 'AUTH_REQUIRED', 'RATE_LIMITED', 'QUOTE_REQUEST_UNAVAILABLE'],
     },
   },
+  // Each quote kind has 50 to 60 fields: an answer shows its essentials and links its page.
+  objects: {
+    MarketQuote: {
+      page: '/api-reference/quotes/market-quote-object',
+      title: 'The Market quote object',
+      lead: 'An estimated price from one venue, with the least you receive or the most you pay when you order it.',
+      essential: ['marketQuoteId', 'sell', 'buy', 'netReceived', 'vsMid', 'minReceive', 'maxPay', 'orderableUntil', 'fees', 'readiness', 'next', 'settles'],
+      webhooks: [],
+    },
+    FirmQuote: {
+      page: '/api-reference/quotes/firm-quote-object',
+      title: 'The Firm quote object',
+      lead: 'A binding price from one venue for your exact trade, which you can order until it expires.',
+      essential: ['quoteId', 'sell', 'buy', 'netReceived', 'vsMid', 'expiresAt', 'lastLook', 'fees', 'readiness', 'next', 'settles'],
+      webhooks: [],
+    },
+  },
   shapes: SHAPES,
+  // Route (b): Request quotes' body works in four shapes and takes 30 fields, so its page is generated whole.
+  generatedPages: { 'POST /api/v1/quotes': 'four body shapes' },
   ranks: {
     PairQuoteRequest: PAIR_REQUEST, RequoteRequest: REQUOTE_REQUEST, VenueAskRequest: VENUE_ASK_REQUEST,
-    PairQuoteSet: QUOTE_SET, QuoteCommon: QUOTE_COMMON, FirmQuote: FIRM_QUOTE, MarketQuote: MARKET_QUOTE, QuoteRequestRecord: QUOTE_RECORD,
+    // A firm or market quote's own fields, with the shared ones ranked once in QuoteCommon (its object page groups all).
+    PairQuoteSet: QUOTE_SET, QuoteCommon: QUOTE_COMMON, FirmQuote: { ...QUOTE_COMMON, ...FIRM_QUOTE }, MarketQuote: { ...QUOTE_COMMON, ...MARKET_QUOTE },
+    QuoteRequestRecord: QUOTE_RECORD,
   },
   pageExamples: {
     'POST /api/v1/quotes': { requests: QUOTE_REQUESTS, answer: QUOTE_SET_EXAMPLE, answerName: 'One market quote' },

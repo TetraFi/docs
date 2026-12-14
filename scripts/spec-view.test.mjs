@@ -219,3 +219,18 @@ test('unfold rejoins a folded description into one paragraph with every word', (
   assert.equal(unfold(folded), text);
   assert.equal(unfold('Plain.'), 'Plain.');
 });
+
+test('an answer named as an alias of its envelope is trimmed through it, and every object it holds is linked', () => {
+  const spec = answers();
+  spec.components.schemas.Fill = { type: 'object', properties: { price: { type: 'string' }, venue: { type: 'string' } } };
+  spec.components.schemas.Set = { type: 'object', properties: { orders: { type: 'array', items: { $ref: '#/components/schemas/Order' } }, fills: { type: 'array', items: { $ref: '#/components/schemas/Fill' } } } };
+  spec.components.schemas.SetBody = { description: 'The set.', $ref: '#/components/schemas/Set' };
+  spec.paths['/api/v1/sets'] = { post: { responses: { 200: { description: 'A set.', content: { 'application/json': { schema: { $ref: '#/components/schemas/SetBody' } } } } } } };
+  const objects = { ...ORDER_OBJECT, Fill: { page: '/api-reference/orders/fill-object', title: 'The Fill object', essential: ['price'] } };
+  const answer = specView(spec, { objects }).paths['/api/v1/sets'].post.responses[200];
+  const schema = answer.content['application/json'].schema;
+  assert.deepEqual(Object.keys(schema.properties.fills.items.properties), ['price']);
+  assert.equal(schema.properties.orders.items['x-tetrafi-object'], 'Order');
+  assert.equal(schema.description, 'The set.');
+  assert.equal(answer.description, 'A set.\n\nEssential fields only. [The Fill object](/api-reference/orders/fill-object) and [The Order object](/api-reference/orders/order-object) have every field.');
+});

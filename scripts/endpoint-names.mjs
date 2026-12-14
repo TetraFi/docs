@@ -85,7 +85,7 @@ export const REFERENCE = [
     ] },
   ] },
   { section: 'Trading', purpose: 'Ask for quotes, place and follow orders, and read what happened to them.', items: [
-    { resource: 'Quotes', intro: 'api-reference/intros/quotes', guide: '/search/how-it-works', ops: [
+    { resource: 'Quotes', intro: 'api-reference/intros/quotes', object: 'api-reference/quotes/market-quote-object', pages: ['api-reference/quotes/firm-quote-object'], guide: '/search/how-it-works', ops: [
       ['POST /api/v1/quotes', 'Request quotes'],
       ['GET /api/v1/quotes/requests/{quoteRequestId}', 'Get quote request'],
     ] },

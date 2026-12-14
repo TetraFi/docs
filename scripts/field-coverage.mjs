@@ -809,16 +809,20 @@ const mdxFiles = (dir) => !existsSync(dir) ? [] : readdirSync(dir).sort().flatMa
   return statSync(full).isDirectory() ? mdxFiles(full) : name.endsWith('.mdx') ? [full] : [];
 });
 
+// A route (b) endpoint page's `api: "METHOD https://host/path"` frontmatter.
+const ROUTE_B_PAGE = /^api:\s*"(GET|POST|PUT|PATCH|DELETE) https?:\/\/[^/\s"]+(\/[^\s"]*)"\s*$/m;
+
 // Every snippets/endpoints/**/*.mdx bound to its operation through the one api-reference page that
-// imports it (that page's `openapi:` method and path, or on a split operation's generated overview, which
-// is not an OpenAPI page, its `{/* operation: METHOD /path */}` line). A note no page imports, or two do, or
+// imports it (that page's `openapi:` or route (b) `api:` method and path, or on a split operation's generated
+// overview, which is not an OpenAPI page, its `{/* operation: METHOD /path */}` line). A note no page imports, or two do, or
 // whose page names no operation the spec has, is unbound: never read against a guessed root.
 export function endpointNotes(root, operationOf) {
   const importers = new Map();
   for (const page of mdxFiles(path.join(root, 'api-reference'))) {
     const text = readFileSync(page, 'utf8');
     const named = text.match(/^openapi:\s*["']?(?:\S+\s+)?(GET|POST|PUT|PATCH|DELETE)\s+(\/[^\s"']*)["']?\s*$/m)
-      ?? text.match(/^\{\/\* operation: (GET|POST|PUT|PATCH|DELETE) (\/\S*) \*\/\}$/m);
+      ?? text.match(/^\{\/\* operation: (GET|POST|PUT|PATCH|DELETE) (\/\S*) \*\/\}$/m)
+      ?? text.match(ROUTE_B_PAGE);
     const operation = named ? operationOf(named[1], named[2]) : null;
     for (const match of text.matchAll(/^import\s+\w+\s+from\s+['"]\/(snippets\/endpoints\/[^'"]+\.mdx)['"]/gm)) {
       if (!importers.has(match[1])) importers.set(match[1], []);
@@ -890,7 +894,13 @@ export function main({ root = siteRoot, env = process.env, log = console.log, li
       for (const [name, op] of regions) regionOps.set(name, op);
       sources.push({ file: `samples/http/${file}`, reads });
     }
-    for (const file of publishedPages(root)) sources.push({ file, reads: pageReads(readFileSync(path.join(root, file), 'utf8'), { operationOf, regionOps }) });
+    for (const file of publishedPages(root)) {
+      const text = readFileSync(path.join(root, file), 'utf8');
+      // A route (b) endpoint page (`api:` frontmatter) is generated whole for one operation: its blocks root there,
+      // never at an operation its errors or next steps mention.
+      const api = text.match(ROUTE_B_PAGE);
+      sources.push({ file, reads: pageReads(text, { operationOf, regionOps, operation: api ? operationOf(api[1], api[2]) ?? undefined : undefined }) });
+    }
     const notes = endpointNotes(root, operationOf);
     for (const line of notes.unbound) log(`FIELD_NOTE_UNBOUND ${line}`);
     for (const { file, operation } of notes.bound) {
