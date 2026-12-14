@@ -15,6 +15,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { changelogPage } from './changelog-page.mjs';
 import { checkEndpointNames, endpointGuide, endpointName, referenceNav } from './endpoint-names.mjs';
 import { allowedInternalNames, rulesFor, scanText } from './leak-rules.mjs';
 import { listedValues } from './open-enum.mjs';
@@ -959,6 +960,11 @@ if (assetKinds) outputs.push([path.join('snippets', 'generated', 'asset-kinds.md
 const networks = networksSnippet();
 if (networks) outputs.push([path.join('snippets', 'generated', 'networks.mdx'), networks]);
 if (reference.spec) outputs.push([path.join('api-reference', 'openapi.json'), reference.spec]);
+// The changelog page's newest entries come from the changelog the export assembles, so it never lags.
+const changelogSource = sourceText('CHANGELOG.md');
+if (changelogSource && existsSync(path.join(root, 'changelog.mdx'))) {
+  outputs.push(['changelog.mdx', changelogPage(readFileSync(path.join(root, 'changelog.mdx'), 'utf8'), changelogSource)]);
+}
 if (errorCodes.page) outputs.push([path.join('reference', 'error-codes.mdx'), errorCodes.page], ...errorCodes.pages, ['error-anchor.js', errorAnchorScript()]);
 if (webhookEvents.page) outputs.push([path.join('reference', 'webhook-events.mdx'), webhookEvents.page]);
 if (permissions.page) outputs.push([path.join('reference', 'permissions.mdx'), permissions.page]);
