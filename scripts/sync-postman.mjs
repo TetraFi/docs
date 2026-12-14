@@ -196,7 +196,7 @@ export function main({ siteRoot = root, env = process.env, check = process.argv.
     return drift ? 1 : 0;
   }
   mkdirSync(path.dirname(destination), { recursive: true });
-  writeFileSync(destination, content);
+  if (!existsSync(destination) || readFileSync(destination, 'utf8') !== content) writeFileSync(destination, content);
   log(`sync-postman: wrote ${output}`);
   return 0;
 }

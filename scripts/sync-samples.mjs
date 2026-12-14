@@ -171,7 +171,7 @@ if (check) {
   process.exit(drift.length ? 1 : 0);
 }
 mkdirSync(outDir, { recursive: true });
-for (const [file, content] of expected) writeFileSync(path.join(outDir, file), content);
+for (const [file, content] of expected) { const target = path.join(outDir, file); if (!existsSync(target) || readFileSync(target, 'utf8') !== content) writeFileSync(target, content); }
 // A snippet whose source region is gone is archived, not left published.
 const stale = existing.filter((f) => !expected.has(f));
 if (stale.length) {
