@@ -1,34 +1,48 @@
 ---
 title: "Adjust an order"
 sidebarTitle: "Adjust"
-description: "Check what an order allows with actions, then change a limit order's price or size, or a waiting stop's trigger, limit or trailing distance."
+description: "Change a limit order's price or size, or a waiting stop's trigger, without cancelling it."
 keywords: ["adjust order", "change limit price", "modify order", "amend", "actions", "inPlace", "replace", "queue", "stepUp", "enrolMfa", "trigger.price", "then.limitPrice", "offsetBps", "pendingAction", "ORDER_NOT_ADJUSTABLE", "ADJUST_BELOW_FILLED", "TRIGGER_PRICE_INVALID"]
 ---
 
 import OrderAdjust from '/snippets/samples/order-adjust.mdx';
 
-Change a working order's terms instead of cancelling it and placing it again.
+You change a working order's terms instead of cancelling it and placing it again.
 
 **Needs:** Submit orders ([permissions](/authentication#permissions)), and a new `Idempotency-Key` per call, never the order's ([Retry and recover](/trade/orders)).
+
+**In short**
+
+- Read the order's `actions` first. It says whether an adjust works now, and which fields you can send.
+- Send only those fields. A new `quantity` is the new total, above what already filled.
+- At the venue, the change applies once the venue confirms. On an order TetraFi watches, it applies at once.
 
 <View title="With the API" icon="code">
 
 ## Check what you can do
 
-Every order read carries `actions` ([`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order) and each [`GET /api/v1/orders`](/api-reference/orders/list-orders) row): whether a cancel and an adjust work now, by the rules those calls apply. Read it before offering a button.
+Every order read carries `actions`: [`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order) and each [`GET /api/v1/orders`](/api-reference/orders/list-orders) row. It says whether a cancel and an adjust work now, by the rules those calls apply. Read it before you offer a button.
 
 | Field | What it says |
 | --- | --- |
 | `available` | The call works now. |
-| `reason` | Why not: the token the refusal names in `details.reason`, such as `listLeg`, `firing` or `accountPaused`. An open set: show an unknown one as it is. |
+| `reason` | Why not, such as `listLeg`, `firing` or `accountPaused`. |
 | `adjust.fields` | The body fields this order takes. |
-| `adjust.amend` | How the venue makes each change (`price`, `quantityDown`, `quantityUp`, `trigger`), each `{how, queue}`. A change it cannot make is absent; absent on an order TetraFi watches. |
-| `adjust.step` | **`stepUp`:** prove your second factor, then send. **`enrolMfa`:** enrol one first. The adjust stays `available`; never set for an API key. |
 
-**What `how` and `queue` mean:**
+<Accordion title="More on reason, amend and step">
 
-- **`inPlace`:** the venue changes the same venue order. `queue` says whether it keeps its place (`keeps`, `loses`, or `unknown` when the venue does not say).
-- **`replace`:** the venue cancels and places it again, so it loses its queue place. It keeps its `orderId` and fills; the new venue order is in `children`.
+| Field | What it says |
+| --- | --- |
+| `reason` | The token the refusal names in `details.reason`. It is an open set: show an unknown one as it is. |
+| `adjust.amend` | How the venue makes each change (`price`, `quantityDown`, `quantityUp`, `trigger`), each `{how, queue}`. A change it cannot make is absent. It is absent on an order TetraFi watches. |
+| `adjust.step` | **`stepUp`:** prove your second factor, then send. **`enrolMfa`:** enrol one first. The adjust stays `available`. It is never set for an API key. |
+
+What `how` and `queue` mean:
+
+- **`inPlace`:** the venue changes the same venue order. `queue` says whether it keeps its place: `keeps`, `loses`, or `unknown` when the venue does not say.
+- **`replace`:** the venue cancels and places it again, so it loses its queue place. It keeps its `orderId` and fills. The new venue order is in `children`.
+
+</Accordion>
 
 ```json A limit order at Binance, then a leg of an OCO list
 "actions": {
@@ -47,7 +61,7 @@ Every order read carries `actions` ([`GET /api/v1/orders/{orderId}`](/api-refere
 
 ## Send the change
 
-[`POST /api/v1/orders/{orderId}/adjust`](/api-reference/orders/adjust-order) with the fields `actions.adjust.fields` lists. Prices are quote asset per base asset, on the venue's tick; `quantity` is the new total, above what already filled (`422 ADJUST_BELOW_FILLED`).
+Send [`POST /api/v1/orders/{orderId}/adjust`](/api-reference/orders/adjust-order) with the fields `actions.adjust.fields` lists. Prices are quote asset per base asset, on the venue's tick. A `quantity` is the new total, and must be above what already filled (`422 ADJUST_BELOW_FILLED`).
 
 <CodeGroup>
 
@@ -65,28 +79,58 @@ Every order read carries `actions` ([`GET /api/v1/orders/{orderId}`](/api-refere
 
 </CodeGroup>
 
-- **`then.limitPrice`** only on a stop or take-profit whose `then` is a limit. A trailing stop takes `offsetBps` or `offsetPrice`, never both. A TWAP takes only `schedule` ([Changing a running TWAP](/trade/twap#changing-a-running-twap)).
-- **A new trigger** is checked as at placement: already crossed answers `422 TRIGGER_PRICE_INVALID`. A trailing stop measures its level again from the best price it has seen.
-- **Funds and checks:** raising its value reserves the extra now and passes the checks a new order of that value passes; lowering it releases funds once the venue confirms.
+<Accordion title="Rules for stops, trailing stops, TWAPs, new triggers and funds">
+
+- **`then.limitPrice`** works only on a stop or take-profit whose `then` is a limit.
+- **A trailing stop** takes `offsetBps` or `offsetPrice`, never both. It measures its level again from the best price it has seen.
+- **A TWAP** takes only `schedule` ([Changing a running TWAP](/trade/twap#changing-a-running-twap)).
+- **A new trigger** is checked as at placement. One already crossed answers `422 TRIGGER_PRICE_INVALID`.
+- **Funds and checks.** Raising the order's value reserves the extra now, and passes the checks a new order of that value passes. Lowering it releases funds once the venue confirms.
+
+</Accordion>
 
 <OrderAdjust />
 
 ## Result
 
-- **The venue holds it:** the answer reads `pendingAction: "adjust"`, then the new terms once the venue confirms; `lastAction` shows what was asked ([Order lifecycle](/trade/order-status#while-it-is-not-final)).
-- **TetraFi watches it** (`handledBy: tetrafi`): nothing goes to the venue. It answers `200` at once with the new terms and a higher `version`.
-- **A stop that fired first:** nothing is sent; `lastAction.code` reads `ADJUST_ORDER_FIRED`.
-- **A venue that changes a stop by cancel and replace:** the new trigger is checked against the venue's price just before the cancel (crossed: `TRIGGER_CROSSED_BEFORE_SEND`, the order unchanged). If the venue then refuses the new stop, TetraFi places the original again and `lastAction.code` reads `ADJUST_NOT_APPLIED`. If that fails too, the order ends `ADJUST_STOP_LOST` under [review](/trade/order-status#while-it-is-not-final) (`stopLost`): the position has no stop, so place one now.
+| Who holds the order | What happens |
+| --- | --- |
+| The venue | The answer reads `pendingAction: "adjust"`, then the new terms once the venue confirms. `lastAction` shows what you asked ([Order lifecycle](/trade/order-status#while-it-is-not-final)). |
+| TetraFi (`handledBy: tetrafi`) | Nothing goes to the venue. It answers `200` at once, with the new terms and a higher `version`. |
+
+<Warning>
+**A stop can be lost when a venue replaces it.** If the order ends `ADJUST_STOP_LOST`, your position has no stop. Place a new one now.
+</Warning>
+
+<Accordion title="A stop that fired first, and stops changed by cancel and replace">
+
+- **A stop that fired first.** Nothing is sent, and `lastAction.code` reads `ADJUST_ORDER_FIRED`.
+- **A venue that changes a stop by cancel and replace.** TetraFi checks the new trigger against the venue's price just before the cancel. If it is crossed, you get `TRIGGER_CROSSED_BEFORE_SEND` and the order is unchanged.
+- If the venue then refuses the new stop, TetraFi places the original again, and `lastAction.code` reads `ADJUST_NOT_APPLIED`.
+- If that fails too, the order ends `ADJUST_STOP_LOST` under [review](/trade/order-status#while-it-is-not-final), with reason `stopLost`. The position has no stop, so place one now.
+
+</Accordion>
 
 ## Errors you may see
 
-| Code | What it means and what to do |
+| Code | Why, and what to do |
 | --- | --- |
-| `409 ORDER_NOT_ADJUSTABLE` | `details.reason` says why, as `actions.adjust.reason` did: `listLeg` or `listQuantity` (see [Changing a list](/trade/order-lists#changing-a-list)), `waitingOrder` (a stop this venue cannot change), `firing` or `fired` (too late), `venueCannotAdjust`. |
-| `422 LIST_LEGS_INVALID` | A bracket exit's new trigger is on the wrong side of its entry; `details.field` names it. |
+| `409 ORDER_NOT_ADJUSTABLE` | `details.reason` says why, as `actions.adjust.reason` did. See the reasons below. |
+| `422 LIST_LEGS_INVALID` | A bracket exit's new trigger is on the wrong side of its entry. `details.field` names it. |
 | `422 ADJUST_BELOW_FILLED` | The new `quantity` is not above what already filled. |
 | `422 TRIGGER_PRICE_INVALID` | The new trigger is already crossed. Read `details`, then send another. |
-| `409 ORDER_UNDER_REVIEW` | TetraFi is checking the order with the venue. Nothing was sent; contact support if it stays. |
+| `409 ORDER_UNDER_REVIEW` | TetraFi is checking the order with the venue. Nothing was sent. Contact support if it stays. |
+
+<Accordion title="Why an order cannot be adjusted">
+
+| `details.reason` | Means |
+| --- | --- |
+| `listLeg`, `listQuantity` | The order is part of a list. See [Changing a list](/trade/order-lists#changing-a-list). |
+| `waitingOrder` | A stop this venue cannot change. |
+| `firing`, `fired` | Too late: the order is triggering or has triggered. |
+| `venueCannotAdjust` | The venue cannot make this change. |
+
+</Accordion>
 
 Every other code: [Error codes](/reference/error-codes).
 
@@ -94,20 +138,19 @@ Every other code: [Error codes](/reference/error-codes).
 
 <View title="In the app" icon="browser">
 
-## Steps
+## Adjust in the app
 
 <Steps>
   <Step title="Find the order">
-    Open orders list under the ticket on **Trade**'s **Order** tab and in **Trade history**.
+    Find it in the open orders under the ticket on **Trade**'s **Order** tab, or in **Trade history**.
   </Step>
   <Step title="Change it">
     **Adjust** shows the fields this order can change, old beside new. Save sends the change.
   </Step>
+  <Step title="Check it worked">
+    **Trade history** shows the order's new terms once the venue confirms.
+  </Step>
 </Steps>
-
-## Result
-
-**Trade history** shows the order's new terms once the venue confirms.
 
 </View>
 
