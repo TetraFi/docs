@@ -8,7 +8,9 @@
 //   shapes          { BodyComponent: { rules, shapes } }  named request shapes (see fields.mjs SHAPES)
 //   parameterOrder  { 'METHOD path': [query names] }
 //   pageExamples    { 'METHOD path': { requests?, answer, answerName } }
-//   generatedPages  { 'METHOD path kind=x': 'page path' } a page generated whole (route b), for a multi-shape body
+//   generatedPages  { 'METHOD path[ kind=x]': 'why' }    the page generated whole (route b) at its own address, in place
+//                                                         of route (a): for a body of 3+ shapes or 20+ fields; needs its
+//                                                         endpoints entry
 //   exampleChecks   { NAME: { value, schema } }           every example, checked key by key against the spec
 //
 // A key two sections declare is refused (STRUCTURE_DUPLICATE): one home per operation, component and object.
@@ -29,8 +31,8 @@ const orders = {
     'GET /api/v1/orders/{orderId}': { answer: MARKET_ORDER, answerName: 'Filled market order' },
     'GET /api/v1/orders': { answer: ORDER_PAGE, answerName: 'One page, the last' },
   },
-  // Route (b) of the reference pilot: the page generated whole, at a hidden address (not in the sidebar).
-  generatedPages: { 'POST /api/v1/orders kind=market': 'api-reference/orders/place-market-generated' },
+  // Route (b): Place a market order's body works in three shapes, so its page is generated whole.
+  generatedPages: { 'POST /api/v1/orders kind=market': 'three body shapes' },
   exampleChecks: {
     MARKET_REQUESTS: { value: Object.values(MARKET_REQUESTS), schema: { type: 'array', items: { $ref: '#/components/schemas/OrderRequestBodyMarket' } } },
     MARKET_ORDER: { value: MARKET_ORDER, schema: { $ref: '#/components/schemas/Order' } },

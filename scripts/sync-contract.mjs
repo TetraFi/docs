@@ -217,12 +217,33 @@ export function errorBodyLines(spec) {
     '| :--- | :--- |',
     ...ERROR_BODY_FIELDS.map((name) => `| \`${name}\` | ${cell(describe(body, name))}${required.has(name) ? '' : ' Optional.'} |`),
     '',
-    `**\`details\` keys.** ${details.description ? cell(details.description.split(/\n\s*\n/)[0].replace(/\s*\n\s*/g, ' ').trim()) : ''} The common ones:`,
+    '## The `details` keys',
     '',
-    ...ERROR_DETAIL_KEYS.map((name) => `- **\`details.${name}\`:** ${cell(describe(details, name))}`),
+    '| Key | What it is |',
+    '| :--- | :--- |',
+    ...ERROR_DETAIL_KEYS.map((name) => `| \`details.${name}\` | ${cell(describe(details, name))} |`),
     '',
+    ...(details.description ? [cell(details.description.split(/\n\s*\n/)[0].replace(/\s*\n\s*/g, ' ').trim()), ''] : []),
     '`legId`, `stepId` and `venueId` let one refusal on a route over several venues (coming) say which part failed.',
   ];
+}
+
+const ERROR_CODE_TOKEN = /(?:\b([45]\d\d) )?\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b/g;
+// Every [status, code] an operation's 4xx/5xx responses name, in their description or as their example's `error`; a
+// code written with its own status ("answers 409 VENUE_QUOTE_SEND_WINDOW_CLOSED instead") goes under that status.
+// Uncatalogued names come back too: each caller keeps only what the catalogue publishes.
+function responseCodes(responses) {
+  const found = [];
+  for (const [status, response] of Object.entries(responses ?? {})) {
+    if (!/^[45]\d\d$/.test(status)) continue;
+    for (const [, stated, code] of String(response?.description ?? '').matchAll(ERROR_CODE_TOKEN)) found.push([stated ?? status, code]);
+    for (const media of Object.values(response?.content ?? {})) {
+      for (const example of [media.example, ...Object.values(media.examples ?? {}).map((e) => e?.value)]) {
+        if (typeof example?.error === 'string') found.push([status, example.error]);
+      }
+    }
+  }
+  return found;
 }
 
 function errorCodesPage() {
@@ -352,7 +373,7 @@ function errorCodesPage() {
     groups.get(area).push(row);
   }
   const order = [...groups.keys()].sort((a, b) => a - b);
-  const statusCell = (row) => row.status.length ? row.status.join(', ') : 'Stream event';
+  const statusCell = (row) => row.status.length ? row.status.join(', ') : 'no HTTP status';
   const byCode = new Map(codes.map((row) => [row.code, row]));
   // The first table names the refusals a first integration meets (keys, quotes, orders, idempotency,
   // rate limits, step-up). Its status comes from the contract; a listed code the contract no longer
@@ -366,25 +387,92 @@ function errorCodesPage() {
       return [row, todo];
     });
   // One page holds every code of one area (reference/errors/<area>), the source reasons and the read
-  // values have a page each, and reference/error-codes is the short overview that links them. No code
-  // sits in a toggle: a page is one area's codes, open, A to Z. Each code is one paragraph, not a table
-  // row, so a page fits a 375 px phone without a sideways scroll: its name, status, retry and whether
-  // nothing was sent, then what it means and what to do. A name runs to 52 characters, so it may break
-  // after an underscore, or anywhere as a last resort, even where the theme keeps code on one line. The
-  // whole entry is one source line: a line break in the contract's text stays a <br />, never a new
-  // Markdown block. Its anchor is its name (an error body's docUrl ends in #<CODE>) and keeps clear of
-  // the sticky header. The docUrl names the overview: error-anchor.js (generated below) moves
+  // values have a page each, and reference/error-codes is the short overview that links them. Each page is a
+  // lookup page: one table per group (an HTTP status, or for reasons whether a retry can clear it), the same
+  // columns throughout, the most used entries first. A row is one source line: the name (its anchor, clear of
+  // the sticky header; an error body's docUrl ends in #<CODE>) with its status, the first sentence of what it
+  // means and of what to do, then the flags. Nothing is cut: whatever the row leaves out (the rest of the
+  // text, the details keys it names, its details.reason values) sits in a titled toggle under the tables, which
+  // the row links. The docUrl names the overview: error-anchor.js (generated below) moves
   // /reference/error-codes#<CODE> to the code's own page, since a redirect cannot carry a fragment.
   const rowAnchor = (name) => anchor(name).replace('></span>', ' style={{ scrollMarginTop: \'10rem\' }}></span>');
-  const entry = (name, row, status) => [
-    `${rowAnchor(name)}<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>${name.replace(/_/g, '_<wbr />')}</code>${status ? ` · ${status}` : ''} · Retry: ${row.retryable ? 'yes' : 'no'}${row.definitelyNotSent === true ? ' · Nothing sent' : ''}`,
-    cell(row.meaning), row.remedy ? `**Do:** ${cell(row.remedy)}` : '',
-  ].filter(Boolean).join('<br />');
+  const nameCell = (name) => `<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>${name.replace(/_/g, '_<wbr />')}</code>`;
+  const flat = (text) => String(text).replace(/\s+/g, ' ').trim();
+  // The first sentence only; brackets stay, so the row never says less than the sentence it shows.
+  const firstSentence = (text) => flat(text).split(/(?<=[.!?])\s+(?=[A-Z`])/)[0];
+  const detailKeys = (row) => [...new Set([...`${row.meaning} ${row.remedy}`.matchAll(/\bdetails\.([A-Za-z]+)/g)].map((m) => m[1]))];
+  // A row that shows its whole text needs no toggle; one that names details keys lists them in the toggle it already has.
+  const toggleNeeded = (row) => firstSentence(row.meaning) !== flat(row.meaning) || firstSentence(row.remedy) !== flat(row.remedy)
+    || (Array.isArray(row.reasons) && row.reasons.length > 0);
+  const said = (name, row) => `${cell(firstSentence(row.meaning))}${row.remedy ? ` **Do:** ${cell(firstSentence(row.remedy))}` : ''}${toggleNeeded(row) ? ` [In full](#${name}-in-full)` : ''}`;
+  const retryCell = (row) => (row.retryable ? 'Yes, same key' : 'No');
+  // Placed anything: No when the catalogue promises nothing was sent; n/a when only reads answer with the code;
+  // otherwise Check (read the resource back before acting).
+  const placedCell = (row) => (row.definitelyNotSent === true ? 'No' : onlyReads(row.code) ? 'n/a' : 'Check');
+  const toggle = (name, row) => [
+    `<span id="${name}-in-full" style={{ scrollMarginTop: '10rem' }}></span>`,
+    `<Accordion title="${name}: what it means and what to do, in full">`,
+    '',
+    cell(flat(row.meaning)),
+    '',
+    ...(row.remedy ? [`**Do:** ${cell(flat(row.remedy))}`, ''] : []),
+    ...(detailKeys(row).length ? [`**\`details\` keys it names:** ${detailKeys(row).map((key) => `\`details.${key}\``).join(', ')}.`, ''] : []),
+    ...(row.reasons?.length ? [`**\`details.reason\` values:** ${row.reasons.map((reason) => `\`${cell(reason)}\``).join(', ')}.`, ''] : []),
+    '</Accordion>',
+    '',
+  ];
+  // groups: [{ heading, rows }], each row { name, row, status }. Columns are the same on every table of the page.
+  const lookupBody = (groups, { columns, cells }) => {
+    const tables = groups.flatMap(({ heading, rows }) => [
+      `## ${heading}`, '',
+      `| ${columns.join(' | ')} |`, `| ${columns.map(() => ':---').join(' | ')} |`,
+      ...rows.map((entry) => `| ${cells(entry).join(' | ')} |`), '',
+    ]);
+    const full = groups.flatMap(({ rows }) => rows).filter(({ row }) => toggleNeeded(row));
+    return [...tables, ...(full.length ? ['## Entries in full', '', ...full.flatMap(({ name, row }) => toggle(name, row))] : [])];
+  };
+  const codeColumns = ['Code', 'What happened, what to do', 'Placed anything?', 'Retry?'];
+  const codeCells = ({ name, row, status }) => [`${rowAnchor(name)}${nameCell(name)}<br />${status}`, said(name, row), placedCell(row), retryCell(row)];
+  // How many public operations answer with each code: the most used codes lead their table, after the codes a
+  // first integration meets (FIRST_CODES, in its order). Ties read A to Z.
+  const spec = JSON.parse(specRaw);
+  const answeredBy = new Map();
+  const answeredByWrite = new Set();
+  for (const methods of Object.values(spec.paths ?? {})) for (const [method, operation] of Object.entries(methods ?? {})) {
+    for (const code of new Set(responseCodes(operation?.responses).map(([, mentioned]) => mentioned))) {
+      answeredBy.set(code, (answeredBy.get(code) ?? 0) + 1);
+      if (!['get', 'head', 'options'].includes(method)) answeredByWrite.add(code);
+    }
+  }
+  const onlyReads = (code) => answeredBy.has(code) && !answeredByWrite.has(code);
+  const firstRank = new Map(FIRST_CODES.map(([code], index) => [code, index]));
+  const byUse = (a, b) => (firstRank.get(a.code) ?? Infinity) - (firstRank.get(b.code) ?? Infinity)
+    || (answeredBy.get(b.code) ?? 0) - (answeredBy.get(a.code) ?? 0) || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0);
+  const statusGroups = (rows) => {
+    const groups = new Map();
+    for (const row of rows) {
+      const key = row.status.length ? row.status[0] : 0;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(row);
+    }
+    return [...groups.keys()].sort((a, b) => (a || 1000) - (b || 1000)).map((key) => ({
+      heading: key ? `${key} ${STATUS[key]}` : 'No HTTP status',
+      rows: groups.get(key).sort(byUse).map((row) => ({ name: row.code, row, status: row.status.length ? row.status.join(', ') : 'no HTTP status' })),
+    }));
+  };
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const generatedNote = '{/* Generated by scripts/sync-contract.mjs from tetrafi-rfq docs/api/integrator/error-codes.json. Edit the source, then run npm run sync. */}';
   const backTo = 'How to retry, and every area: [Error codes](/reference/error-codes).';
   const readValues = sorted(contract.readValues.filter(keep('code')), 'code');
   const sourceReasons = sorted(contract.sourceReasons.filter(keep('reason')), 'reason');
+  // A source reason the public spec names more often leads its table; ties read A to Z.
+  const citations = new Map(sourceReasons.map((row) => [row.reason, (specRaw.match(new RegExp(`\\b${row.reason}\\b`, 'g')) ?? []).length]));
+  const cited = (reason) => citations.get(reason);
+  const reasonGroups = [
+    { heading: 'Clears on its own: ask again shortly', rows: sourceReasons.filter((row) => row.retryable) },
+    { heading: 'Needs a change before this venue quotes', rows: sourceReasons.filter((row) => !row.retryable) },
+  ].filter(({ rows }) => rows.length).map(({ heading, rows }) => ({ heading,
+    rows: [...rows].sort((a, b) => cited(b.reason) - cited(a.reason) || (a.reason < b.reason ? -1 : 1)).map((row) => ({ name: row.reason, row })) }));
   // Every page this run writes, in sidebar order: the areas in journey order, then the source reasons and read values.
   const pages = [
     ...order.map((area) => {
@@ -400,9 +488,11 @@ function errorCodesPage() {
         '',
         generatedNote,
         '',
-        `${covers} ${plural(rows.length, 'code')}, A to Z. ${backTo}`,
+        `This page lists the ${plural(rows.length, 'refusal code')} for ${name.charAt(0).toLowerCase()}${name.slice(1)} by HTTP status, most used first. Search the page for the \`error\` value in your answer.`,
         '',
-        ...rows.flatMap((row) => [entry(row.code, row, statusCell(row)), '']),
+        backTo,
+        '',
+        ...lookupBody(statusGroups(rows), { columns: codeColumns, cells: codeCells }),
       ] };
     }),
     { page: 'reference/source-reasons', slug: 'source-reasons', name: 'Source reasons', covers: 'Why one venue did not quote; the request as a whole still succeeded.', names: sourceReasons.map((row) => row.reason), lines: [
@@ -414,9 +504,11 @@ function errorCodesPage() {
       '',
       generatedNote,
       '',
-      `A source reason says why one venue did not quote; the request as a whole still succeeded. Read the remedy before retrying. ${plural(sourceReasons.length, 'reason')}, A to Z. ${backTo}`,
+      `These ${plural(sourceReasons.length, 'reason')} say why one venue did not quote, while the request as a whole succeeded. Search the page for the reason your quote answer lists.`,
       '',
-      ...sourceReasons.flatMap((row) => [entry(row.reason, row, null), '']),
+      backTo,
+      '',
+      ...lookupBody(reasonGroups, { columns: ['Reason', 'What happened, what to do'], cells: ({ name, row }) => [`${rowAnchor(name)}${nameCell(name)}`, said(name, row)] }),
     ] },
     ...(readValues.length ? [{ page: 'reference/read-values', slug: 'read-values', name: 'Read values', covers: 'Why part of a successful read could not be read.', names: readValues.map((row) => row.code), lines: [
       ...frontmatter({
@@ -427,9 +519,12 @@ function errorCodesPage() {
       '',
       generatedNote,
       '',
-      `A read value is not a refusal: a successful read carries it in one of its fields (for example a copy's \`lastAttempt.code\`) to say why that part could not be read. Each entry names the field that carries it. ${backTo}`,
+      'A read value is not a refusal. A successful read carries it in one of its fields (for example a copy\'s `lastAttempt.code`) to say why that part could not be read.',
       '',
-      ...readValues.flatMap((row) => [entry(row.code, row, null), '']),
+      `Each entry names the field that carries it. ${backTo}`,
+      '',
+      ...lookupBody([{ heading: 'Read values', rows: readValues.map((row) => ({ name: row.code, row })) }],
+        { columns: ['Value', 'What happened, what to do', 'Retry?'], cells: ({ name, row }) => [`${rowAnchor(name)}${nameCell(name)}`, said(name, row), retryCell(row)] }),
     ] }] : []),
   ];
   // Where each name's entry lives. A name on two pages would make its docUrl ambiguous: refuse it.
@@ -449,21 +544,10 @@ function errorCodesPage() {
     generatedNote,
     ...(withheldRows.length ? [`{/* Withheld by the leak rules until the API changes its text: ${withheldRows.join(', ')} */}`] : []),
     '',
-    'Every refusal answers with one error body. Match on its `error` code; its `docUrl` opens that code\'s entry. [Handle errors](/trade/errors) says how to act on each class.',
+    'This page links every refusal code by product area and explains the error body they share. Match on the body\'s `error` code; its `docUrl` opens that code\'s row.',
     '',
-    ...errorBody,
-    '',
-    '## Retry safely',
-    '',
-    '- **Retry: yes** on an entry is the code\'s `retryable`: wait (`Retry-After` when sent) and send the same request again. **Retry: no** means fix what the **Do** line says first.',
-    '- **Nothing sent** marks a code catalogued `definitelyNotSent`: when it answers, nothing reached a venue and no order exists, so you can fix and resend without recovering first.',
-    '- Without that mark there is no such promise. On an order, a timeout or `5xx` leaves the outcome unknown until you [recover the order by its quote](/trade/orders#retries-and-recovery).',
-    '- Act on each code\'s own **Do** line, not on its status alone: codes with one status can need different steps. New codes can appear at any time; handle one you do not know by its HTTP status ([Codes you do not know](/trade/errors#codes-you-do-not-know)).',
-    '',
-    // The areas come before the first codes: a reader holding a code finds its page without scrolling past them.
-    '## Refusal codes',
-    '',
-    'Every code, on one page per product area.',
+    // The areas come first: a reader holding a code finds its page without scrolling past anything else.
+    '## Refusal codes by area',
     '',
     '| Area | Codes | What it covers |',
     '| :--- | ---: | :--- |',
@@ -472,9 +556,25 @@ function errorCodesPage() {
     ...(firstCodes.length ? [
       '## Codes you will meet first',
       '',
-      ...firstCodes.map(([row, todo]) => `- [\`${cell(row.code)}\`](${hrefs.get(row.code)}) · ${statusCell(row)}<br />${todo}`),
+      `| ${codeColumns.join(' | ')} |`,
+      `| ${codeColumns.map(() => ':---').join(' | ')} |`,
+      ...firstCodes.map(([row, todo]) => `| [${nameCell(row.code)}](${hrefs.get(row.code)})<br />${statusCell(row)} | ${todo} | ${placedCell(row)} | ${retryCell(row)} |`),
       '',
     ] : []),
+    '## The error body',
+    '',
+    ...errorBody,
+    '',
+    '## Retry safely',
+    '',
+    '- **Retry?** is the code\'s `retryable`. "Yes, same key" means wait (`Retry-After` when sent), then send the same request with the same `Idempotency-Key`. "No" means fix what the row says first.',
+    '- **Placed anything?** "No" marks a code catalogued `definitelyNotSent`. Nothing reached a venue and no order exists, so fix the request and send it again.',
+    '- "Check" means there is no such promise. On an order, a timeout or `5xx` leaves the outcome unknown until you [recover the order by its quote](/trade/orders#retries-and-recovery).',
+    '- "n/a" means only reads answer with the code, so nothing can have been placed.',
+    '- Act on each code\'s own row, not on its status alone. Codes with one status can need different steps.',
+    '- New codes can appear at any time. Handle one you do not know by its HTTP status ([Codes you do not know](/trade/errors#codes-you-do-not-know)).',
+    '- [Handle errors](/trade/errors) says how to act on each class of refusal.',
+    '',
   ];
   return { page: overview.join('\n'), pages: pages.map(({ page, lines }) => [`${page}.mdx`, lines.join('\n')]),
     hrefs, sections: pages.map(({ page, slug }) => [slug, `/${page}`]),
@@ -738,7 +838,6 @@ const permissions = permissionsPage();
 const WORKSPACE_PREFIX = '/api/v1/workspaces/{workspaceId}';
 // A refusal code as the spec's response descriptions name it: SCREAMING_SNAKE with at least one
 // underscore, optionally right after its own HTTP status ("answers 410 QUOTE_EXPIRED").
-const ERROR_CODE_TOKEN = /(?:\b([45]\d\d) )?\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b/g;
 const tagTitle = (tag) => tag.charAt(0).toUpperCase() + tag.slice(1).replace(/-/g, ' ');
 // A page this run generates is read as generated, not as it stands on disk (it may not be written yet).
 const generatedErrorPages = new Map(errorCodes.page ? [['reference/error-codes', errorCodes.page],
@@ -868,15 +967,7 @@ function endpointMap() {
       if (!row || (row.status.length && !row.status.includes(Number(status)))) return;
       rows.set(`${status} ${code}`, { status: Number(status), row });
     };
-    for (const [status, response] of Object.entries(responses)) {
-      if (!/^[45]\d\d$/.test(status)) continue;
-      for (const [, stated, code] of String(response.description ?? '').matchAll(ERROR_CODE_TOKEN)) add(stated ?? status, code);
-      for (const media of Object.values(response.content ?? {})) {
-        for (const example of [media.example, ...Object.values(media.examples ?? {}).map((e) => e?.value)]) {
-          if (typeof example?.error === 'string') add(status, example.error);
-        }
-      }
-    }
+    for (const [status, code] of responseCodes(responses)) add(status, code);
     return { rows, codes: new Set([...rows.values()].map(({ row }) => row.code)), statuses: new Set(Object.keys(responses).map(Number)) };
   };
   const errors = (op) => {
@@ -933,9 +1024,9 @@ function endpointMap() {
   // A split operation (endpoint-names.mjs ORDER_KINDS): each tag value gets a reference page drawn from its own
   // pruned spec, and the operation's page becomes the overview.
   const splits = new Map(ops.map((op) => [key(op), splitOf(specDoc, op, stubPath(op))]).filter(([, split]) => split));
-  // Pages with endpoint facts (scripts/structure/endpoints.mjs) follow template T1. Route (a): Mintlify draws the
-  // fields from the page's own shaped spec, with blockAbove's text over them. Route (b), for a pilot page: the same
-  // content generated whole as MDX (GENERATED_PAGES), at a hidden address beside it.
+  // Pages with endpoint facts (scripts/structure/ endpoints) follow template T1. Route (a): Mintlify draws the
+  // fields from the page's own shaped spec, with blockAbove's text over them. Route (b), for a multi-shape body (a
+  // section's `generatedPages`): the same content generated whole as MDX, at the page's own address, in place of (a).
   const factsOf = (op, kind) => (declared ? ENDPOINTS[kind ? `${key(op)} kind=${kind}` : key(op)] ?? null : null);
   const opLink = (k) => { const o = byKey.get(k); return `[${endpointName(o.method, o.route)}](/${stubPath(o)})`; };
   const beforeYouCall = (op, f, guide, more = []) => {
@@ -955,8 +1046,15 @@ function endpointMap() {
       allErrors: typeof allErrors === 'string' ? allErrors : null }),
     ...(notes ? ['', '<Notes />'] : []),
     ...(Array.isArray(allErrors) ? allErrors : []), ''].join('\n');
+  // Route (b): the answer's object (the view marks it x-tetrafi-object) gives the page its "has every field" link.
+  const routeB = (op, f, spec, { title, sidebarTitle, body, needs: row, allErrors }) => {
+    const responses = spec.paths[op.route][op.method.toLowerCase()].responses ?? {};
+    const answer = Object.entries(responses).find(([code, r]) => /^2\d\d$/.test(code) && r?.content?.['application/json'])?.[1];
+    return generatedPage({ spec, route: op.route, method: op.method.toLowerCase(), title, sidebarTitle, facts: f, structure: STRUCTURE, needs: row,
+      errors: likelyLines(op, f), allErrors, next: nextLines(f, opLink), object: OBJECTS[answer?.content?.['application/json']?.schema?.['x-tetrafi-object']] ?? null,
+      generatedFrom: { body } });
+  };
   const viewSpecs = [];
-  const generated = [];
   const stubs = ops.flatMap((op) => {
     const notes = existsSync(path.join(root, snippetPath(op)));
     const split = splits.get(key(op));
@@ -970,12 +1068,10 @@ function endpointMap() {
         }
         const shapes = STRUCTURE.shapes[entry.component] ?? null;
         const allErrors = `Every error it can answer: [${endpointName(op.method, op.route)}](/${stubPath(op)}#what-every-${pageSlug(split.noun)}-shares).`;
-        const page = GENERATED_PAGES[`${key(op)} kind=${entry.kind}`];
-        if (page) {
-          generated.push([`${page}.mdx`, generatedPage({ spec: entry.spec, route: op.route, method: op.method.toLowerCase(), title: entry.title, facts: f, structure: STRUCTURE,
-            needs: beforeYouCall(op, f, entry.guide ?? null, [every]), errors: likelyLines(op, f), allErrors, next: nextLines(f, opLink),
-            object: OBJECTS[entry.spec.paths[op.route][op.method.toLowerCase()].responses?.['200']?.content?.['application/json']?.schema?.['x-tetrafi-object']] ?? null,
-            generatedFrom: { body: entry.component } })]);
+        if (GENERATED_PAGES[`${key(op)} kind=${entry.kind}`]) {
+          entry.generated = true;
+          return [`${entry.page}.mdx`, routeB(op, f, entry.spec, { title: entry.title, sidebarTitle: entry.name, body: entry.component,
+            needs: beforeYouCall(op, f, entry.guide ?? null, [every]), allErrors })];
         }
         return [`${entry.page}.mdx`, routeA(op, f, { title: entry.title, sidebarTitle: entry.name, specFile: entry.specFile, guide: entry.guide ?? null, shapes, allErrors })];
       })];
@@ -985,6 +1081,11 @@ function endpointMap() {
       const viewFile = `api-reference/views/${pageSlug(endpointName(op.method, op.route))}.json`;
       const spec = shapePage(prunedSpec(specDoc, op.route, method, structuredClone(specPaths[op.route][method])), op.route, method,
         { facts: f, structure: STRUCTURE, examples: PAGE_EXAMPLES[key(op)] });
+      if (GENERATED_PAGES[key(op)]) {
+        const bodyRef = specPaths[op.route][method].requestBody?.content?.['application/json']?.schema?.$ref;
+        return [[`${stubPath(op)}.mdx`, routeB(op, f, spec, { title: endpointName(op.method, op.route), body: bodyRef ? bodyRef.split('/').pop() : null,
+          needs: beforeYouCall(op, f, guideFor(op)), allErrors: errors(op).length ? 'Every error it can answer is listed under the errors below.' : null })]];
+      }
       viewSpecs.push([viewFile, `${JSON.stringify(spec, null, 2)}\n`]);
       return [[`${stubPath(op)}.mdx`, routeA(op, f, { title: endpointName(op.method, op.route), specFile: viewFile, guide: guideFor(op), notes, allErrors: errors(op) })]];
     }
@@ -1008,11 +1109,13 @@ function endpointMap() {
       operations: operationKeys, events: webhookEvents.events ?? new Set(), catalogue: errorCodes.published,
       codesOf: (k) => answered(byKey.get(k)),
       examples: EXAMPLE_CHECKS });
+    for (const page of Object.keys(GENERATED_PAGES)) if (!ENDPOINTS[page]) problems.push(`GENERATED_PAGE_WITHOUT_FACTS ${page} (route b needs its endpoints entry)`);
     for (const object of Object.values(OBJECTS)) for (const event of object.webhooks ?? []) if (!(webhookEvents.events ?? new Set()).has(event)) problems.push(`OBJECT_WEBHOOK_UNKNOWN ${event}`);
     if (problems.length) throw new Error(`STRUCTURE_INVALID scripts/structure/ names what the spec does not have:\n${problems.join('\n')}`);
   }
-  const splitSpecs = [...splits.values()].flatMap((split) => split.entries.map((entry) => [entry.specFile, `${JSON.stringify(entry.spec, null, 2)}\n`]))
-    .concat(viewSpecs, generated, objectPages);
+  // A choice generated whole (route b) names no spec file, so none is written for it.
+  const splitSpecs = [...splits.values()].flatMap((split) => split.entries.filter((entry) => !entry.generated).map((entry) => [entry.specFile, `${JSON.stringify(entry.spec, null, 2)}\n`]))
+    .concat(viewSpecs, objectPages);
   const seen = new Set();
   for (const [file] of stubs) {
     if (seen.has(file)) throw new Error(`ENDPOINT_PAGE_DUPLICATE ${file}`);
