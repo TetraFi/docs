@@ -38,7 +38,7 @@ const ORDER_KINDS = { by: 'kind', schema: 'OrderRequestBody', noun: 'order type'
   { kind: 'limit', name: 'Limit', title: 'Place a limit order', guide: '/trade/limit-orders' },
   { kind: 'stop', name: 'Stop', title: 'Place a stop order', guide: '/trade/stop-orders' },
   { kind: 'takeProfit', name: 'Take profit', title: 'Place a take-profit order', guide: '/trade/stop-orders' },
-  { kind: 'trailingStop', name: 'Trailing stop', title: 'Place a trailing stop', guide: '/trade/trailing-stop' },
+  { kind: 'trailingStop', name: 'Trailing stop', title: 'Place a trailing stop', guide: '/trade/stop-orders#trailing-stop' },
   { kind: 'twap', name: 'TWAP', title: 'Place a TWAP order', guide: '/trade/twap' },
   { kind: 'oco', name: 'OCO', title: 'Place an OCO order list', guide: '/trade/order-lists' },
   { kind: 'oto', name: 'OTO', title: 'Place an OTO order list', guide: '/trade/order-lists' },
