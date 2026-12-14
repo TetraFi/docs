@@ -9,7 +9,7 @@ import SearchSellExact from '/snippets/samples/search-sell-exact.mdx';
 import SearchBuyExact from '/snippets/samples/search-buy-exact.mdx';
 import SearchStream from '/snippets/samples/search-stream.mdx';
 
-One request asks every venue your workspace can use, so you compare their quotes side by side and see why any venue did not quote. What a quote commits to: [Quotes: firmness and lifetime](/search/firmness-and-lifetime).
+One quote request asks every venue your workspace can use, so you compare their quotes and see why any did not quote.
 
 ## What you need
 
@@ -18,39 +18,36 @@ One request asks every venue your workspace can use, so you compare their quotes
 
 <View title="With the API" icon="code">
 
-## Request and read quotes
+## Steps
 
 <Steps>
   <Step title="Look up assets">
-    Take asset ids and networks from [`GET /api/v1/assets`](/search/pairs-and-assets). Never hardcode them.
+    Take asset ids and networks from [`GET /api/v1/assets`](/search/pairs-and-assets).
   </Step>
   <Step title="Send the request">
-    [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with `kind: "pair"`, `sell.asset`, `buy.asset` and exactly one of `sellAmount` or `buyAmount`: a positive decimal string in asset units, such as `"10"`, never base units.
+    [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with `kind: "pair"`, `sell.asset`, `buy.asset` and exactly one of `sellAmount` or `buyAmount`, a decimal string in asset units: selling 10 USDC for USDT sends `sellAmount: "10"`.
 
     <SearchSellExact />
   </Step>
   <Step title="Read the quotes">
-    Firm quotes arrive in `quotes`, market quotes in `marketQuotes`, each best first, and `sources` says why each venue did or did not quote ([Quote sources and limits](/search/quote-sources)). Order one whose `next.kind` is `order` by its id, before it expires ([Place a market order](/trade/market-orders)).
+    Firm quotes arrive in `quotes`, market quotes in `marketQuotes`, each best first; `sources` says why each venue did or did not quote ([Quote sources and limits](/search/quote-sources)). Order one whose `next.kind` is `order` before it expires ([Order a firm quote](/trade/request-for-quote), [Place a market order](/trade/market-orders)).
   </Step>
 </Steps>
 
-Optional: `filters`, `sort`, `slippageBps` ([Filter and sort quotes](/search/filter-and-sort)); `types` ([firm or market only](/search/firmness-and-lifetime#ask-for-firm-quotes)); `timeout` (`PT6S` by default, answering as soon as every venue has; 100 milliseconds to `PT10S`; later venues read `timedOut`); `source`, `deliverTo`, `preferredWallets` ([Choose a source and destination](/trade/choose-source-and-destination)); `onBehalfOf` (a broker's direct user); `integrationAppId` (whose partner fee terms apply, [Monetize](/monetize)). Any other field, at any depth, is `400 INVALID_REQUEST`.
+**Optional fields:** `filters`, `sort`, `slippageBps` and `types` ([Filter and sort quotes](/search/filter-and-sort)); `timeout` (`PT6S` by default, 100 milliseconds to `PT10S`; later venues read `timedOut`); `source`, `deliverTo` and `preferredWallets` ([Choose a source and destination](/trade/choose-source-and-destination)); `onBehalfOf` (a broker's direct user); `integrationAppId` ([Monetize](/monetize)). Any other field is `400 INVALID_REQUEST`.
 
 ## Result
 
 ```json POST /api/v1/quotes response (shortened) expandable
 {
   "quoteRequestId": "rq_...",
-  "answeredFrom": "venues",
   "quotes": [
-    { "quoteId": "q_...", "location": { "kind": "offChain" },
-      "sell": { "asset": "USDC", "amount": "100" }, "buy": { "asset": "ETH", "amount": "0.043" },
+    { "quoteId": "q_...", "sell": { "asset": "USDC", "amount": "10" }, "buy": { "asset": "USDT", "amount": "9.996" },
       "lastLook": "declared", "expiresAt": "2026-10-27T00:33:18.432Z", "next": { "kind": "order" } }
   ],
   "marketQuotes": [
-    { "marketQuoteId": "mq_...", "location": { "kind": "offChain" },
-      "sell": { "asset": "USDC", "amount": "99.99994" }, "buy": { "asset": "ETH", "amount": "0.0431" },
-      "minReceive": { "asset": "ETH", "amount": "0.04289" }, "slippageBps": 50, "risk": ["bookMoves"],
+    { "marketQuoteId": "mq_...", "sell": { "asset": "USDC", "amount": "10" }, "buy": { "asset": "USDT", "amount": "9.998" },
+      "minReceive": { "asset": "USDT", "amount": "9.948" }, "slippageBps": 50,
       "orderableUntil": "2026-10-27T00:34:08.432Z", "next": { "kind": "order" } }
   ],
   "sources": [
@@ -60,33 +57,27 @@ Optional: `filters`, `sort`, `slippageBps` ([Filter and sort quotes](/search/fil
 }
 ```
 
-| Field | What it tells you |
-| --- | --- |
-| `next.kind` | `order`: order it now. `fund`: the paying account is short. `requote`: ask the venue again. `preflight`: an Advanced quote, not open yet. |
-| `buy.amount`, `netReceived` | What lands at `deliverTo` after every fee the quote includes; `netReceived` also subtracts fees you pay separately, for fair comparison, and reads `{"kind": "unavailable", "reason": ...}` when a fee could not be read, never 0. |
-| `fees[].pools` | A pool route's fee line names its pools (`["USDC/USDT StableSwap-NG"]`, `["USDC/USDT 0.01%"]`): display text; match a pool by its address. |
+- **`next.kind`:** `order`, order it now; `fund`, the paying account is short; `requote`, ask the venue again; `preflight`, an Advanced quote, not open yet.
+- **`buy.amount` and `netReceived`:** what lands at `deliverTo` after the quote's fees; `netReceived` also subtracts fees you pay separately, and reads `{"kind": "unavailable", "reason": ...}` when a fee could not be read, never 0.
+- **`fees[].pools`:** pool names (`["USDC/USDT StableSwap-NG"]`, `["USDC/USDT 0.01%"]`), display text only; match a pool by its address.
 
-Every field: [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes). [`GET …/quotes/requests/{quoteRequestId}`](/api-reference/quotes/get-quote-request) reads a recorded search again; its `request` echo is a record, not a body to resend.
-
-**Safe retries.** Send an `Idempotency-Key` (1 to 255 bytes, such as a UUID). The same key and body within 24 hours returns the first answer with `Idempotent-Replayed: true` and asks no venue again, though its quotes may have expired; a retry while the first runs waits for it. Refusals are not stored, so a retry after one asks again.
+[`GET …/quotes/requests/{quoteRequestId}`](/api-reference/quotes/get-quote-request) reads a recorded request again. **Safe retries:** the same `Idempotency-Key` and body within 24 hours returns the first answer and asks no venue again; refusals are not stored ([Retry and recover](/trade/orders)).
 
 ## Sell exact or buy exact
 
-Send `sellAmount` to fix what you pay: quotes state `buy.amount`, most `netReceived` first. Send `buyAmount` to fix what you receive: quotes state `sell.amount`, least first. Venues may round to their precision (`"100"` can become `"99.99994"`); the quote states what it used.
+`sellAmount` fixes what you pay: quotes state `buy.amount`, most `netReceived` first. `buyAmount` fixes what you receive: quotes state `sell.amount`, least first. Venues may round (`"100"` can become `"99.99994"`). On-chain protocols, bridges and some exchanges quote only the amount you sell: they read `unsupported`, reason `buyAmountUnsupported` ([more](/search/quote-sources#reasons)).
 
 <SearchBuyExact />
 
-On-chain protocols, bridges and some exchanges quote only the amount you sell, so a buy-exact search usually returns fewer quotes: those venues read `unsupported`, reason `buyAmountUnsupported` ([more](/search/quote-sources#reasons)). When none can, size a `sellAmount` from a [price](/search/prices) instead.
-
 ## JSON or a stream
 
-Send `Accept: text/event-stream` to get [events](/api-reference/quotes/request-quotes) as venues answer instead of one JSON reply. Each `quote` or `marketQuote` is orderable straight away, its `rank` among those sent so far; `complete` carries the whole set with final ranks, which can differ; after an `error`, quotes already sent stay orderable. With `subscribe` it stays open and pushes refreshed quotes ([Stream live quotes](/trade/quote-subscriptions)).
+`Accept: text/event-stream` sends [events](/api-reference/quotes/request-quotes) as venues answer. Each `quote` or `marketQuote` is orderable at once; `complete` carries the whole set with final ranks. With `subscribe` it stays open ([Stream live quotes](/trade/quote-subscriptions)).
 
 <SearchStream />
 
 ## Two-step routes
 
-A fresh search can also return `composites`: up to two routes to `buy` through one connector asset, each leg priced live in the same request, **for comparison only**. A composite's `key` (`cq_` and 32 hex digits) is not a quote id: ordering it answers `409 QUOTE_DISPLAY_ONLY`. To trade, order a direct quote, or quote and order each leg on its own. Composites never change or delay the quotes, and `"composites": "off"` leaves them out. `connector.heldBy`, `legs[].source.basis`, `value.basis`, `value.comparison` and `eta.basis` (`basis: summedEstimate`, an estimate, not a promise) are open sets.
+A fresh request can also return `composites`: up to two routes through one connector asset, each leg priced live, **for comparison only**. A composite's `key` (`cq_` and 32 hex digits) is not a quote id: ordering it answers `409 QUOTE_DISPLAY_ONLY`. `"composites": "off"` leaves them out. `connector.heldBy`, `legs[].source.basis`, `value.basis`, `value.comparison` and `eta.basis` (`basis: summedEstimate`, an estimate) are open sets.
 
 ## Errors you may see
 
@@ -94,32 +85,34 @@ A fresh search can also return `composites`: up to two routes to `buy` through o
 | --- | --- |
 | `400 INVALID_REQUEST` | A field is unknown, missing or of the wrong type, or both or neither amounts were sent; `message` names it. |
 | `400 QUOTE_REQUEST_KIND_REQUIRED` | No `kind`. Send `"pair"` (an unknown kind is `400 QUOTE_REQUEST_KIND_INVALID`). |
-| `400 ASSET_UNKNOWN`, `AMOUNT_INVALID` | An asset not in the catalogue, or an amount that is not a positive decimal string. Use values from `GET /api/v1/assets`; send `"10"`. |
-| `403 API_KEY_ORGANISATION_WALLET_NOT_GRANTED` | An API key's `deliverTo` names an address outside the workspace's organisation wallets ([Where the output goes](/trade/choose-source-and-destination#where-the-output-goes)). |
-| `409 IDEMPOTENCY_CONFLICT`, `400 IDEMPOTENCY_KEY_INVALID` | An `Idempotency-Key` already used with another body; or a key repeated, padded, over 255 bytes, or sent with a stream. |
-| `429 RATE_LIMITED` | More than one live quote request in 3 seconds per key ([Rate limits](/reference/rate-limits)). Wait `Retry-After` seconds; to watch a market, read [prices](/search/prices) instead. |
+| `400 ASSET_UNKNOWN`, `AMOUNT_INVALID` | An asset not in the catalogue, or an amount that is not a positive decimal string. |
+| `403 API_KEY_ORGANISATION_WALLET_NOT_GRANTED` | An API key's `deliverTo` is outside the workspace's organisation wallets ([Where the output goes](/trade/choose-source-and-destination#where-the-output-goes)). |
+| `409 IDEMPOTENCY_CONFLICT`, `400 IDEMPOTENCY_KEY_INVALID` | A key already used with another body; or a key repeated, padded, over 255 bytes, or sent with a stream. |
+| `429 RATE_LIMITED` | More than one live quote request in 3 seconds per key ([Rate limits](/reference/rate-limits)). Wait `Retry-After` seconds, or read [prices](/search/prices). |
 
-Filter refusals: [Filter and sort quotes](/search/filter-and-sort#errors-you-may-see). Every other code: [Error codes](/reference/error-codes). Scripts, no order placed: [basics](https://github.com/TetraFi/docs/blob/main/samples/http/search-basics.sh).
+Filter refusals: [Filter and sort quotes](/search/filter-and-sort#errors-you-may-see). Every other code: [Error codes](/reference/error-codes). Script, no order placed: [basics](https://github.com/TetraFi/docs/blob/main/samples/http/search-basics.sh).
 
 </View>
 
 <View title="In the app" icon="browser">
 
-## Request and read quotes in the app
+## Steps
 
 <Steps>
   <Step title="Set the trade">
-    In **Trade**, choose what **You pay** and what **You receive**, and enter one amount. **Sell exact** fixes what you pay; **Buy exact** fixes what you receive, and fewer venues quote it. **Switch assets** swaps the two sides.
+    In **Trade**, choose what **You pay** and **You receive**, and enter one amount. **Sell exact** fixes what you pay; **Buy exact** fixes what you receive, and fewer venues quote it.
   </Step>
   <Step title="Request quotes">
-    Select **Request quotes**. Each venue gives one card: its market price, which updates itself, or else its firm price, held for a countdown.
+    Select **Request quotes**. Each venue gives one card: its market price, which updates itself, or its firm price, held for a countdown.
   </Step>
   <Step title="Choose one">
     Select one to open Review, then choose how to execute it ([How a trade runs](/trade/how-a-trade-runs)).
   </Step>
 </Steps>
 
-Below the quotes, **Two-step routes** can list up to two routes that reach the asset you buy through one other asset, each step priced live by its venue during your search. Each says what you would receive after fees, how it compares with the best direct quote, and who holds the in-between asset. Open **Step 1** or **Step 2** to see each venue, amounts, fees and where the asset lands. A two-step route is for comparison only and has no order button: it is two separate trades. The direct quotes are the same whether two-step routes are shown or not.
+## Result
+
+Below the quotes, **Two-step routes** can list up to two routes through one other asset, for comparison only: each is two separate trades, with no order button.
 
 | The app says | What to do |
 | --- | --- |
@@ -132,5 +125,6 @@ Below the quotes, **Two-step routes** can list up to two routes that reach the a
 
 <CardGroup cols={2}>
   <Card title="Filter and sort quotes" icon="filter" href="/search/filter-and-sort">Narrow the venues a request asks.</Card>
-  <Card title="Place a market order" icon="bolt" href="/trade/market-orders">Order the quote you chose.</Card>
+  <Card title="Order a firm quote" icon="file-signature" href="/trade/request-for-quote">Order the quote you chose.</Card>
+  <Card title="Place a market order" icon="bolt" href="/trade/market-orders">Fill now within your bound.</Card>
 </CardGroup>
