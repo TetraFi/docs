@@ -2,19 +2,39 @@
 title: "Request quotes"
 sidebarTitle: "Quote requests"
 description: "Send one quote request and get comparable quotes from every venue your workspace can use, with every venue's outcome."
-keywords: ["RFQ", "request for quote", "best price", "sources", "quote request", "compare venues", "sellAmount", "buyAmount", "text/event-stream", "composites", "two-step routes", "Idempotency-Key"]
+keywords: ["RFQ", "request for quote", "best price", "sources", "quote request", "compare venues", "sellAmount", "buyAmount", "text/event-stream", "composites", "two-step routes", "Idempotency-Key", "types", "firm quotes", "market quotes", "priceOnRequest"]
 ---
 
 import SearchSellExact from '/snippets/samples/search-sell-exact.mdx';
 import SearchBuyExact from '/snippets/samples/search-buy-exact.mdx';
 import SearchStream from '/snippets/samples/search-stream.mdx';
+import SearchFirmOnly from '/snippets/samples/search-firm-only.mdx';
 
-It is the step before every quote order: you compare quotes, and `sources` says why any venue did not quote.
+Compare every venue's quote before ordering; `sources` says why one did not quote. To watch a market without asking venues, [read prices](/search/prices).
 
-## What you need
+## Ask for firm quotes
 
-- **Permission:** Read quotes and Submit orders ([permissions](/authentication#permissions)); to order from your venue accounts, a key with [venue trading](/authentication#trade-on-your-venue-accounts).
-- **Before you start:** company details and a connected venue account ([Set up your workspace](/before-you-trade)).
+A venue appears in `quotes` or `marketQuotes`, never both; a refused firm ask leaves the desk's market quote standing, the refusal a `sources` row.
+
+| `types` | Each venue answers |
+| --- | --- |
+| Unset (the default) | A market quote when it has a market price now (a desk's price stream, a book, a pool, a bridge or a solver); otherwise a firm quote, asked once. |
+| `["firm"]` | A firm quote from every venue that sells one, each asked once; others read `filteredOut` (`typeNotRequested`). |
+| `["market"]` | Market quotes only. No desk is asked, so it is safe for polling. |
+
+- **Unasked desks** read `priceOnRequest`: ask one with `{kind: "venue", request, venue, types: ["firm"]}` ([when](/search/quote-sources#unasked-short-lived-or-withdrawn-desks)).
+- **Retired:** `firmness`, `filters.firmOnly` and `filters.executableOnly` answer `400 INVALID_REQUEST`.
+
+<SearchFirmOnly />
+
+## Two-step routes
+
+A pair no venue trades directly can come back as two legs via one connector asset.
+
+- **Inside one venue account:** a market quote with two `legs` and a `cq_…` id. Order it as `{kind: "market", marketQuoteId, timeInForce: "ioc"}` ([held routes](/trade/cancel-order#settle-a-held-route)).
+- **Across venues:** up to two `composites`, **for comparison only** (`"composites": "off"` leaves them out). Their `key` (`cq_` and 32 hex digits) is not a quote id: ordering it, or any route no executor takes, answers `409 QUOTE_DISPLAY_ONLY`. Open sets: `connector.heldBy`, `legs[].source.basis`, `value.basis`, `value.comparison`, `eta.basis` (`basis: summedEstimate`).
+
+**Needs:** Read quotes, Submit orders and [venue trading](/authentication#trade-on-your-venue-accounts) on the key; company details and a connected venue ([Set up](/before-you-trade)).
 
 <View title="With the API" icon="code">
 
@@ -22,7 +42,7 @@ It is the step before every quote order: you compare quotes, and `sources` says 
 
 <Steps>
   <Step title="Look up assets">
-    Take asset ids and networks from [`GET /api/v1/assets`](/search/pairs-and-assets).
+    Asset ids and networks: [`GET /api/v1/assets`](/search/pairs-and-assets).
   </Step>
   <Step title="Send the request">
     [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with `kind: "pair"`, `sell.asset`, `buy.asset` and exactly one of `sellAmount` or `buyAmount`, a decimal string in asset units: selling 10 USDC for USDT sends `sellAmount: "10"`.
@@ -30,11 +50,17 @@ It is the step before every quote order: you compare quotes, and `sources` says 
     <SearchSellExact />
   </Step>
   <Step title="Read the quotes">
-    Firm quotes arrive in `quotes`, market quotes in `marketQuotes`, each best first; `sources` says why each venue did or did not quote ([Quote sources and limits](/search/quote-sources)). Order one whose `next.kind` is `order` before it expires ([Order a firm quote](/trade/request-for-quote), [Place a market order](/trade/market-orders)).
+    `quotes` (firm) and `marketQuotes` come best first; `sources` says why a venue did not quote ([Quote sources](/search/quote-sources)). Order one whose `next.kind` is `order` ([every value](/trade/errors#what-next-tells-you)) before it expires.
   </Step>
 </Steps>
 
-**Optional fields:** `filters`, `sort`, `slippageBps` and `types` ([Filter and sort quotes](/search/filter-and-sort)); `timeout` (`PT6S` by default, 100 milliseconds to `PT10S`; later venues read `timedOut`); `source`, `deliverTo` and `preferredWallets` ([Choose a source and destination](/trade/choose-source-and-destination)); `onBehalfOf` (a broker's direct user); `integrationAppId` ([Monetize](/monetize)). Any other field is `400 INVALID_REQUEST`.
+### Sell exact or buy exact
+
+`sellAmount` fixes what you pay: quotes state `buy.amount`, most `netReceived` first. `buyAmount` fixes what you receive: quotes state `sell.amount`, least first, and venues may round (`"100"` can become `"99.99994"`); on-chain protocols, bridges and some exchanges answer it `buyAmountUnsupported`. Where slippage lands: [Slippage](/trade/slippage).
+
+<SearchBuyExact />
+
+**Optional fields:** `types` ([above](#ask-for-firm-quotes)); `filters`, `sort`, `slippageBps` ([Filter and sort](/search/filter-and-sort)); `source`, `deliverTo`, `preferredWallets` ([Source and destination](/trade/choose-source-and-destination)); `timeout`, `onBehalfOf`, `integrationAppId` ([endpoint](/api-reference/quotes/request-quotes)).
 
 ## Result
 
@@ -57,40 +83,28 @@ It is the step before every quote order: you compare quotes, and `sources` says 
 }
 ```
 
-- **`next.kind`:** `order`, order it now; `fund`, the paying account is short; `requote`, ask the venue again; `preflight`, an Advanced quote, not open yet.
-- **`buy.amount` and `netReceived`:** what lands at `deliverTo` after the quote's fees; `netReceived` also subtracts fees you pay separately, and reads `{"kind": "unavailable", "reason": ...}` when a fee could not be read, never 0.
-- **`fees[].pools`:** pool names (`["USDC/USDT StableSwap-NG"]`, `["USDC/USDT 0.01%"]`), display text only; match a pool by its address.
+- **`buy.amount`** lands at `deliverTo`, net of the quote's fees; **`netReceived`** also nets fees paid apart, or reads `{"kind": "unavailable", "reason": ...}` when a fee is unread, never 0.
+- **`fees[].pools`** (`["USDC/USDT StableSwap-NG"]`, `["USDC/USDT 0.01%"]`) is display text: match a pool by its address.
 
-[`GET …/quotes/requests/{quoteRequestId}`](/api-reference/quotes/get-quote-request) reads a recorded request again. **Safe retries:** the same `Idempotency-Key` and body within 24 hours returns the first answer and asks no venue again; refusals are not stored ([Retry and recover](/trade/orders)).
+[`GET …/quotes/requests/{quoteRequestId}`](/api-reference/quotes/get-quote-request) reads a request again. **Safe retries:** the same `Idempotency-Key` and body within 24 hours returns the first answer, asking no venue; refusals are not stored ([Retry and recover](/trade/orders)).
 
-## Sell exact or buy exact
-
-`sellAmount` fixes what you pay: quotes state `buy.amount`, most `netReceived` first. `buyAmount` fixes what you receive: quotes state `sell.amount`, least first. Venues may round (`"100"` can become `"99.99994"`). On-chain protocols, bridges and some exchanges quote only the amount you sell: they read `unsupported`, reason `buyAmountUnsupported` ([more](/search/quote-sources#reasons)).
-
-<SearchBuyExact />
-
-## JSON or a stream
+### JSON or a stream
 
 `Accept: text/event-stream` sends [events](/api-reference/quotes/request-quotes) as venues answer. Each `quote` or `marketQuote` is orderable at once; `complete` carries the whole set with final ranks. With `subscribe` it stays open ([Stream live quotes](/trade/quote-subscriptions)).
 
 <SearchStream />
 
-## Two-step routes
-
-A fresh request can also return `composites`: up to two routes through one connector asset, each leg priced live, **for comparison only**. A composite's `key` (`cq_` and 32 hex digits) is not a quote id: ordering it answers `409 QUOTE_DISPLAY_ONLY`. `"composites": "off"` leaves them out. `connector.heldBy`, `legs[].source.basis`, `value.basis`, `value.comparison` and `eta.basis` (`basis: summedEstimate`, an estimate) are open sets.
-
 ## Errors you may see
 
 | Code | What it means and what to do |
 | --- | --- |
-| `400 INVALID_REQUEST` | A field is unknown, missing or of the wrong type, or both or neither amounts were sent; `message` names it. |
-| `400 QUOTE_REQUEST_KIND_REQUIRED` | No `kind`. Send `"pair"` (an unknown kind is `400 QUOTE_REQUEST_KIND_INVALID`). |
-| `400 ASSET_UNKNOWN`, `AMOUNT_INVALID` | An asset not in the catalogue, or an amount that is not a positive decimal string. |
-| `403 API_KEY_ORGANISATION_WALLET_NOT_GRANTED` | An API key's `deliverTo` is outside the workspace's organisation wallets ([Where the output goes](/trade/choose-source-and-destination#where-the-output-goes)). |
-| `409 IDEMPOTENCY_CONFLICT`, `400 IDEMPOTENCY_KEY_INVALID` | A key already used with another body; or a key repeated, padded, over 255 bytes, or sent with a stream. |
-| `429 RATE_LIMITED` | More than one live quote request in 3 seconds per key ([Rate limits](/reference/rate-limits)). Wait `Retry-After` seconds, or read [prices](/search/prices). |
+| `400 INVALID_REQUEST` | A field unknown, missing or mistyped, or both or neither amounts; `message` names it. |
+| `400 QUOTE_REQUEST_KIND_REQUIRED` | Send `kind: "pair"` (unknown: `400 QUOTE_REQUEST_KIND_INVALID`). |
+| `400 ASSET_UNKNOWN`, `AMOUNT_INVALID` | An asset not listed, or an amount not a positive decimal string. |
+| `409 IDEMPOTENCY_CONFLICT`, `400 IDEMPOTENCY_KEY_INVALID` | A key used with another body; or repeated, padded, over 255 bytes, or sent with a stream. |
+| `429 RATE_LIMITED` | Over one live request in 3 seconds per key: wait `Retry-After`, or read [prices](/search/prices). |
 
-Filter refusals: [Filter and sort quotes](/search/filter-and-sort#errors-you-may-see). Every other code: [Error codes](/reference/error-codes). Script, no order: [basics](https://github.com/TetraFi/docs/blob/main/samples/http/search-basics.sh).
+Others: [filters](/search/filter-and-sort#errors-you-may-see), [destination](/trade/choose-source-and-destination#errors-you-may-see), [every code](/reference/error-codes). Script: [basics](https://github.com/TetraFi/docs/blob/main/samples/http/search-basics.sh).
 
 </View>
 
@@ -106,13 +120,13 @@ Filter refusals: [Filter and sort quotes](/search/filter-and-sort#errors-you-may
     Select **Request quotes**. Each venue gives one card: its market price, which updates itself, or its firm price, held for a countdown.
   </Step>
   <Step title="Choose one">
-    Select one to open Review, then choose how to execute it ([How a trade runs](/trade/how-a-trade-runs)).
+    Select one to open Review, then choose how to execute it ([Order types](/trade/order-types)).
   </Step>
 </Steps>
 
 ## Result
 
-Below the quotes, **Two-step routes** can list up to two routes through one other asset, for comparison only: each is two separate trades, with no order button.
+Below the quotes, **Two-step routes** can list up to two routes through one other asset, each two separate trades ([above](#two-step-routes)).
 
 | The app says | What to do |
 | --- | --- |
@@ -124,7 +138,6 @@ Below the quotes, **Two-step routes** can list up to two routes through one othe
 ## Next
 
 <CardGroup cols={2}>
-  <Card title="Filter and sort quotes" icon="filter" href="/search/filter-and-sort">Narrow the venues a request asks.</Card>
   <Card title="Order a firm quote" icon="file-signature" href="/trade/request-for-quote">Order the quote you chose.</Card>
   <Card title="Place a market order" icon="bolt" href="/trade/market-orders">Fill now within your bound.</Card>
 </CardGroup>
