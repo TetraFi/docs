@@ -5,9 +5,11 @@
 //   endpoints       { 'METHOD path': facts }             what the page says above its fields (see endpoints.mjs)
 //   ranks           { Component: { field: {tier, group} } }   field tiers (see fields.mjs)
 //   objects         { Name: object page }                 (see fields.mjs OBJECTS)
-//   shapes          { BodyComponent: { rules, shapes } }  named request shapes (see fields.mjs SHAPES)
+//   shapes          { BodyComponent: { rules, shapes? } } named request shapes (see fields.mjs SHAPES); rules alone
+//                                                         for a body of one shape
 //   parameterOrder  { 'METHOD path': [query names] }
-//   pageExamples    { 'METHOD path': { requests?, answer, answerName } }
+//   pageExamples    { 'METHOD path': { requests?, answer, answerName, answerStatus? } }  answerStatus: the status the
+//                                                         answer sits on (202 for an order that keeps working; default 200/201)
 //   generatedPages  { 'METHOD path[ kind=x]': 'why' }    the page generated whole (route b) at its own address, in place
 //                                                         of route (a): for a body of 3+ shapes or 20+ fields; needs its
 //                                                         endpoints entry
