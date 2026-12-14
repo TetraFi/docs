@@ -3,7 +3,8 @@
 // pages and the Postman collection all read this, so they never disagree.
 //
 // Shape. A section is a sidebar heading: an optional overview page, then resources. Every resource is a
-// collapsible group, even one with a single page, and its intro shows as "Overview". A section with
+// collapsible group, even one with a single page, and its intro shows as "Overview"; a resource with an
+// `object` page (generated from scripts/structure/fields.mjs OBJECTS) lists it next. A section with
 // resources holds no other top-level page: a hand page goes in a resource (`ops: []` plus `pages`) or is
 // the section's overview (checked). A section of hand pages only (Changes) lists them as strings.
 //
@@ -88,7 +89,7 @@ export const REFERENCE = [
       ['POST /api/v1/quotes', 'Request quotes'],
       ['GET /api/v1/quotes/requests/{quoteRequestId}', 'Get quote request'],
     ] },
-    { resource: 'Orders', intro: 'api-reference/intros/orders', guide: '/trade/orders', ops: [
+    { resource: 'Orders', intro: 'api-reference/intros/orders', object: 'api-reference/orders/order-object', guide: '/trade/orders', ops: [
       ['POST /api/v1/orders', 'Place order', { guide: '/trade/orders', split: ORDER_KINDS }],
       ['GET /api/v1/orders/{orderId}', 'Get order', { guide: '/trade/read-orders' }],
       ['GET /api/v1/orders/by-quote/{quoteId}', 'Get order by quote'],

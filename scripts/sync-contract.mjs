@@ -19,7 +19,11 @@ import { changelogPage } from './changelog-page.mjs';
 import { checkEndpointNames, checkSplit, endpointGuide, endpointName, endpointSplit, referenceNav, splitSlug } from './endpoint-names.mjs';
 import { allowedInternalNames, rulesFor, scanText } from './leak-rules.mjs';
 import { listedValues } from './open-enum.mjs';
-import { specView } from './spec-view.mjs';
+import { blockAbove, checkStructure, generatedPage, likelyErrorsTable, nextLines, objectPage, prunedSpec, shapePage } from './reference-pages.mjs';
+import { specView, unfold } from './spec-view.mjs';
+import { ENDPOINTS } from './structure/endpoints.mjs';
+import { MARKET_ORDER, MARKET_REQUESTS, ORDER_PAGE } from './structure/examples.mjs';
+import { MEMBER_ONLY_HEADERS, OBJECTS, PARAMETER_ORDER, RANKS, SHAPES } from './structure/fields.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const source = process.env.TETRAFI_RFQ_API_DOCS ?? path.join(root, '..', 'tetrafi-rfq', 'docs', 'api');
@@ -120,14 +124,26 @@ function markdownBlocks(text) {
   return blocks;
 }
 
+// The reference's presentation data (scripts/structure/): ranks and object pages for the view, shapes, header
+// audience and parameter order for the pages that have endpoint facts, and the examples those pages show.
+const STRUCTURE = { ranks: RANKS, objects: OBJECTS, shapes: SHAPES, parameterOrder: PARAMETER_ORDER, memberOnlyHeaders: MEMBER_ONLY_HEADERS };
+// Route (b) of the reference pilot: the page generated whole, at a hidden address (not in the sidebar).
+const GENERATED_PAGES = { 'POST /api/v1/orders kind=market': 'api-reference/orders/place-market-generated' };
+const PAGE_EXAMPLES = {
+  'POST /api/v1/orders kind=market': { requests: MARKET_REQUESTS, answer: MARKET_ORDER, answerName: 'Filled market order' },
+  'GET /api/v1/orders/{orderId}': { answer: MARKET_ORDER, answerName: 'Filled market order' },
+  'GET /api/v1/orders': { answer: ORDER_PAGE, answerName: 'One page, the last' },
+};
+
 // The reference is published only when the spec passes the same leak rules as every page; until
 // then it is withheld (never partly scrubbed here: the generator owns its text).
 function referenceSpec() {
   const from = path.join(source, 'integrator', 'openapi.json');
   const raw = sourceText('integrator/openapi.json');
   if (raw === null) return { spec: null, withheld: 'not published yet' };
-  // Leak rules read the spec as rfq wrote it; the page shows its view (spec-view.mjs: prose, null, open sets, choices, auth).
-  const text = `${JSON.stringify(specView(JSON.parse(raw)), null, 2)}\n`;
+  // Leak rules read the spec as rfq wrote it; the page shows its view (spec-view.mjs: prose, null, open sets, choices,
+  // auth, field order, layers, answers). A fixture spec (tests) is shown without the reference's structure data.
+  const text = `${JSON.stringify(specView(JSON.parse(raw), referenceNav() ? STRUCTURE : {}), null, 2)}\n`;
   const hits = scanText(text, rulesFor(root, allowedInternalNames(from)));
   if (hits.length) return { spec: null, withheld: `${hits.length} leak hits (${[...new Set(hits.map((h) => h.match))].slice(0, 5).join(', ')}, …)` };
   const hazards = mdxHazards(JSON.parse(raw));
@@ -197,7 +213,7 @@ export function errorBodyLines(spec) {
   // the meaning (a later one lists tokens), and the spec's hard line breaks are not sentences.
   const describe = (schema, name) => {
     const property = schema?.properties?.[name];
-    const text = property?.description ?? [...(property?.allOf ?? []), ...(property?.oneOf ?? [])].find((branch) => branch?.description)?.description;
+    const text = unfold(property?.description ?? [...(property?.allOf ?? []), ...(property?.oneOf ?? [])].find((branch) => branch?.description)?.description);
     if (!text) throw new Error(`ERROR_BODY_FIELD_UNDESCRIBED ${name}: the spec's error schema has no description for it`);
     return text.split(/\n\s*\n/)[0].replace(/\s*\n\s*/g, ' ').trim();
   };
@@ -596,7 +612,7 @@ function webhookEventsPage() {
     '- New events can appear. Answer one you do not handle with a `2xx`.',
     '',
     ...sections,
-  ].join('\n'), withheld: null, hits, unexplained };
+  ].join('\n'), withheld: null, hits, unexplained, events: new Set(events.map((row) => row.event)) };
 }
 const webhookEvents = webhookEventsPage();
 
@@ -683,7 +699,7 @@ function permissionsPage() {
   // Every published scope, in the spec's order, then any used scope it does not describe.
   const listedScopes = [...new Set([...(labels && typeof labels === 'object' ? Object.keys(labels) : []), ...usedScopes])];
   const described = (scope) => {
-    const text = labels && Object.hasOwn(labels, scope) ? labels[scope]?.description : undefined;
+    const text = labels && Object.hasOwn(labels, scope) ? unfold(labels[scope]?.description) : undefined;
     return typeof text === 'string' && text.trim() ? cell(text) : '';
   };
   return { page: [
@@ -785,43 +801,15 @@ function splitOf(doc, op, stub) {
     const slug = splitSlug(declared.kind);
     const body = { schema: { $ref: `#/components/schemas/${component}` }, ...(example !== undefined ? { example } : {}) };
     const narrowed = { ...structuredClone(operation), requestBody: { ...(operation.requestBody.required !== undefined ? { required: operation.requestBody.required } : {}), content: { 'application/json': body } } };
-    if (schema.description) narrowed.description = schema.description;
+    // The choice's own description is the page subtitle: shown whole, never folded.
+    if (schema.description) narrowed.description = unfold(schema.description);
     else delete narrowed.description;
-    // Only the components this operation reaches, following every $ref and discriminator mapping.
-    const kept = new Map();
-    const visit = (node) => {
-      if (Array.isArray(node)) { node.forEach(visit); return; }
-      if (!node || typeof node !== 'object') return;
-      const refs = [node.$ref, ...(node.discriminator?.mapping ? Object.values(node.discriminator.mapping) : [])];
-      for (const ref of refs) {
-        const target = refTarget(ref);
-        if (!target) continue;
-        const id = target.join('/');
-        if (kept.has(id)) continue;
-        const value = doc.components?.[target[0]]?.[target[1]];
-        if (value === undefined) throw new Error(`ENDPOINT_SPLIT_REF_UNRESOLVED ${key} ${ref}`);
-        kept.set(id, target);
-        visit(value);
-      }
-      for (const [k, value] of Object.entries(node)) if (k !== 'example' && k !== 'examples') visit(value);
-    };
-    visit(narrowed);
-    visit(doc.paths[op.route].parameters);
-    const pruned = {};
-    for (const [section, name] of kept.values()) (pruned[section] ??= {})[name] = doc.components[section][name];
-    if (doc.components?.securitySchemes) pruned.securitySchemes = doc.components.securitySchemes;
-    const sorted = Object.fromEntries(Object.keys(doc.components ?? {}).filter((section) => pruned[section])
-      .map((section) => [section, Object.fromEntries(Object.keys(doc.components[section]).filter((name) => pruned[section][name] !== undefined).map((name) => [name, pruned[section][name]]))]));
-    const spec = {
-      openapi: doc.openapi,
-      info: doc.info,
-      ...(doc.servers ? { servers: doc.servers } : {}),
-      ...(doc.security ? { security: doc.security } : {}),
-      ...(doc.tags ? { tags: doc.tags.filter((tag) => (operation.tags ?? []).includes(tag.name)) } : {}),
-      paths: { [op.route]: { ...(doc.paths[op.route].parameters ? { parameters: doc.paths[op.route].parameters } : {}), [method]: narrowed } },
-      components: sorted,
-    };
-    return { ...declared, component, pitch: schema.description ?? null, example, spec,
+    // Only the components this operation reaches (reference-pages.mjs prunedSpec). A choice with endpoint facts is
+    // shown as its page shows it (shapePage: purpose, shapes, named examples, header audience).
+    const facts = referenceNav() ? ENDPOINTS[`${key} ${split.by}=${declared.kind}`] : null;
+    const spec = facts ? shapePage(prunedSpec(doc, op.route, method, narrowed), op.route, method, { facts, structure: STRUCTURE, examples: PAGE_EXAMPLES[`${key} ${split.by}=${declared.kind}`] })
+      : prunedSpec(doc, op.route, method, narrowed);
+    return { ...declared, component, pitch: unfold(schema.description) ?? null, example, spec, facts,
       page: `${dir}/${verb}-${slug}`, specFile: `api-reference/${path.posix.basename(stub)}/${slug}.json` };
   });
   return { ...split, entries };
@@ -881,7 +869,7 @@ function endpointMap() {
   // under a status the catalogue does not give it is a cross-reference, not this response's code, so it
   // is left out; a code the catalogue does not publish (or withholds) has no entry to link, so it is
   // left out too. Closed by default: the title counts toward the page budget, the table does not.
-  const errors = (op) => {
+  const answered = (op) => {
     const responses = specPaths[op.route]?.[op.method.toLowerCase()]?.responses ?? {};
     const rows = new Map();
     const add = (status, code) => {
@@ -898,6 +886,10 @@ function endpointMap() {
         }
       }
     }
+    return { rows, codes: new Set([...rows.values()].map(({ row }) => row.code)), statuses: new Set(Object.keys(responses).map(Number)) };
+  };
+  const errors = (op) => {
+    const { rows } = answered(op);
     if (!rows.size) return [];
     // One entry per code under its status, not a table: a three-column table scrolls sideways at 375 px
     // and splits a 50-character code mid-word. The name may break after an underscore, as on its own page.
@@ -950,18 +942,90 @@ function endpointMap() {
   // A split operation (endpoint-names.mjs ORDER_KINDS): each tag value gets a reference page drawn from its own
   // pruned spec, and the operation's page becomes the overview.
   const splits = new Map(ops.map((op) => [key(op), splitOf(specDoc, op, stubPath(op))]).filter(([, split]) => split));
+  // Pages with endpoint facts (scripts/structure/endpoints.mjs) follow template T1. Route (a): Mintlify draws the
+  // fields from the page's own shaped spec, with blockAbove's text over them. Route (b), for a pilot page: the same
+  // content generated whole as MDX (GENERATED_PAGES), at a hidden address beside it.
+  const factsOf = (op, kind) => (declared ? ENDPOINTS[kind ? `${key(op)} kind=${kind}` : key(op)] ?? null : null);
+  const opLink = (k) => { const o = byKey.get(k); return `[${endpointName(o.method, o.route)}](/${stubPath(o)})`; };
+  const beforeYouCall = (op, f, guide, more = []) => {
+    const params = specPaths[op.route]?.[op.method.toLowerCase()]?.parameters ?? [];
+    const has = (where, name) => params.some((p) => p.in === where && p.name?.toLowerCase() === name.toLowerCase());
+    // Before you call: permission, signing, rate class, then the guide. Retry safety is the Idempotency-Key header's
+    // own line, paging the cursor parameter's.
+    return [`**Needs** ${needs(op)}`, '**Signs** [if your key does](/sign-requests)', `**Rate** [${f.rate}](/reference/rate-limits)`,
+      ...(guide ? [`[Guide](${guide})`] : []), ...more].join(' · ');
+  };
+  const likelyLines = (op, f) => likelyErrorsTable(f.likely, errorCodes.published, { write: op.method !== 'GET', href: errorCodeHref });
+  const routeA = (op, f, { title, sidebarTitle, specFile, guide, more, shapes, notes, allErrors }) => ['---', `title: "${title}"`,
+    ...(sidebarTitle ? [`sidebarTitle: "${sidebarTitle}"`] : []), `openapi: "${specFile} ${op.method} ${op.route}"`, '---', '',
+    ...(notes ? [`import Notes from '/${snippetPath(op)}'`, ''] : []),
+    `{/* Generated by scripts/sync-contract.mjs from the published spec and scripts/structure/ (template T1, route a). Edit those, then run npm run sync. */}`, '',
+    ...blockAbove({ facts: f, needs: beforeYouCall(op, f, guide, more), shapes, errors: likelyLines(op, f), next: nextLines(f, opLink),
+      allErrors: typeof allErrors === 'string' ? allErrors : null }),
+    ...(notes ? ['', '<Notes />'] : []),
+    ...(Array.isArray(allErrors) ? allErrors : []), ''].join('\n');
+  const viewSpecs = [];
+  const generated = [];
   const stubs = ops.flatMap((op) => {
     const notes = existsSync(path.join(root, snippetPath(op)));
     const split = splits.get(key(op));
     if (split) return [[`${stubPath(op)}.mdx`, splitOverview(op, split, { notes, snippet: snippetPath(op), facts: facts(op), errors: errors(op) })],
-      ...split.entries.map((entry) => [`${entry.page}.mdx`, ['---', `title: "${entry.title}"`, `sidebarTitle: "${entry.name}"`,
-        `openapi: "${entry.specFile} ${op.method} ${op.route}"`, '---', '',
-        facts(op, entry.guide ?? null, [`**Every ${split.noun}** [${endpointName(op.method, op.route)}](/${stubPath(op)})`]), ''].join('\n')])];
+      ...split.entries.map((entry) => {
+        const every = `**Every ${split.noun}** [${endpointName(op.method, op.route)}](/${stubPath(op)})`;
+        const f = entry.facts;
+        if (!f) {
+          return [`${entry.page}.mdx`, ['---', `title: "${entry.title}"`, `sidebarTitle: "${entry.name}"`,
+            `openapi: "${entry.specFile} ${op.method} ${op.route}"`, '---', '', facts(op, entry.guide ?? null, [every]), ''].join('\n')];
+        }
+        const shapes = STRUCTURE.shapes[entry.component] ?? null;
+        const allErrors = `Every error it can answer: [${endpointName(op.method, op.route)}](/${stubPath(op)}#what-every-${pageSlug(split.noun)}-shares).`;
+        const page = GENERATED_PAGES[`${key(op)} kind=${entry.kind}`];
+        if (page) {
+          generated.push([`${page}.mdx`, generatedPage({ spec: entry.spec, route: op.route, method: op.method.toLowerCase(), title: entry.title, facts: f, structure: STRUCTURE,
+            needs: beforeYouCall(op, f, entry.guide ?? null, [every]), errors: likelyLines(op, f), allErrors, next: nextLines(f, opLink),
+            object: OBJECTS[entry.spec.paths[op.route][op.method.toLowerCase()].responses?.['200']?.content?.['application/json']?.schema?.['x-tetrafi-object']] ?? null,
+            generatedFrom: { body: entry.component } })]);
+        }
+        return [`${entry.page}.mdx`, routeA(op, f, { title: entry.title, sidebarTitle: entry.name, specFile: entry.specFile, guide: entry.guide ?? null, shapes, allErrors })];
+      })];
+    const f = factsOf(op);
+    if (f) {
+      const method = op.method.toLowerCase();
+      const viewFile = `api-reference/views/${pageSlug(endpointName(op.method, op.route))}.json`;
+      const spec = shapePage(prunedSpec(specDoc, op.route, method, structuredClone(specPaths[op.route][method])), op.route, method,
+        { facts: f, structure: STRUCTURE, examples: PAGE_EXAMPLES[key(op)] });
+      viewSpecs.push([viewFile, `${JSON.stringify(spec, null, 2)}\n`]);
+      return [[`${stubPath(op)}.mdx`, routeA(op, f, { title: endpointName(op.method, op.route), specFile: viewFile, guide: guideFor(op), notes, allErrors: errors(op) })]];
+    }
     return [[`${stubPath(op)}.mdx`, ['---', `title: "${endpointName(op.method, op.route)}"`, `openapi: "api-reference/openapi.json ${op.method} ${op.route}"`, '---', '',
       ...(notes ? [`import Notes from '/${snippetPath(op)}'`, ''] : []),
       facts(op), ...(notes ? ['', '<Notes />'] : []), ...errors(op), ''].join('\n')]];
   });
-  const splitSpecs = [...splits.values()].flatMap((split) => split.entries.map((entry) => [entry.specFile, `${JSON.stringify(entry.spec, null, 2)}\n`]));
+  // Object pages (fields.mjs OBJECTS): what it is, its states, its essentials, every field by purpose; returned by
+  // every operation whose answer the view trimmed to it.
+  const objectPages = declared ? Object.entries(OBJECTS).map(([name, object]) => {
+    const returnedBy = ops.filter((op) => Object.values(specPaths[op.route]?.[op.method.toLowerCase()]?.responses ?? {}).some((r) => {
+      const schema = r?.content?.['application/json']?.schema;
+      return schema?.['x-tetrafi-object'] === name || Object.values(schema?.properties ?? {}).some((p) => (p.items ?? p)?.['x-tetrafi-object'] === name);
+    })).map((op) => opLink(key(op)));
+    return [`${object.page.replace(/^\//, '')}.mdx`, objectPage({ spec: specDoc, name, object, ranks: STRUCTURE.ranks[name] ?? null, returnedBy,
+      webhooks: (object.webhooks ?? []).map((e) => `[\`${e}\`](/reference/webhook-events#${e})`) })];
+  }) : [];
+  if (declared) {
+    const operationKeys = new Set(ops.map(key));
+    const problems = checkStructure(specDoc, { ranks: STRUCTURE.ranks, objects: OBJECTS, shapes: STRUCTURE.shapes, endpoints: ENDPOINTS,
+      operations: operationKeys, events: webhookEvents.events ?? new Set(), catalogue: errorCodes.published,
+      codesOf: (k) => answered(byKey.get(k)),
+      examples: {
+        'MARKET_REQUESTS': { value: Object.values(MARKET_REQUESTS), schema: { type: 'array', items: { $ref: '#/components/schemas/OrderRequestBodyMarket' } } },
+        'MARKET_ORDER': { value: MARKET_ORDER, schema: { $ref: '#/components/schemas/Order' } },
+        'ORDER_PAGE': { value: ORDER_PAGE, schema: { $ref: '#/components/schemas/OrderListResponse' } },
+      } });
+    for (const object of Object.values(OBJECTS)) for (const event of object.webhooks ?? []) if (!(webhookEvents.events ?? new Set()).has(event)) problems.push(`OBJECT_WEBHOOK_UNKNOWN ${event}`);
+    if (problems.length) throw new Error(`STRUCTURE_INVALID scripts/structure/ names what the spec does not have:\n${problems.join('\n')}`);
+  }
+  const splitSpecs = [...splits.values()].flatMap((split) => split.entries.map((entry) => [entry.specFile, `${JSON.stringify(entry.spec, null, 2)}\n`]))
+    .concat(viewSpecs, generated, objectPages);
   const seen = new Set();
   for (const [file] of stubs) {
     if (seen.has(file)) throw new Error(`ENDPOINT_PAGE_DUPLICATE ${file}`);
@@ -988,7 +1052,7 @@ function endpointMap() {
     const stub = stubPath(byKey.get(k));
     return split ? { group: endpointName(byKey.get(k).method, byKey.get(k).route), pages: [stub, ...split.entries.map((entry) => entry.page)] } : stub;
   };
-  const resourcePages = (r) => [...(r.intro ? [r.intro] : []), ...r.ops.map(([k]) => opPages(k)), ...(r.pages ?? [])];
+  const resourcePages = (r) => [...(r.intro ? [r.intro] : []), ...(r.object ? [r.object] : []), ...r.ops.map(([k]) => opPages(k)), ...(r.pages ?? [])];
   // Under a fixture spec each tag is one flat group of its stubs.
   const nav = !declared ? sections.map((s) => ({ group: s.section, pages: s.items[0].ops.map(([k]) => opPages(k)) })) : sections.map((s) => ({
     group: s.section,
