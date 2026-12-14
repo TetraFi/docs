@@ -70,3 +70,17 @@ gate cannot check is still the rule.
 
 - No table wider than 3 columns of prose; prefer a list. Headings fit 2 lines. Code blocks scroll, never clip text.
 - Every changed page is screenshotted at 1440 and 375 on the local Mintlify dev server and judged before commit.
+
+## 11. Spec text (what the API reference shows)
+
+The API reference is generated from the rfq spec, so its text is written in rfq (utoipa descriptions and `///` on
+DTO fields) and shown through `scripts/spec-view.mjs`.
+- **Budgets** (`scripts/spec-budget.mjs`, shrink-only baseline): a header or parameter 25 words, a request body 25,
+  a schema or field 30. A description says what the thing is, its unit and format, and when it is absent; then one
+  link to the page that owns the rules.
+- **One home:** a refusal and its condition live in the error catalogue row (the page lists every code it can
+  answer); a behaviour rule lives in its guide or `reference/conventions`. Field text never lists error codes.
+- **Choices are named:** a `kind`-tagged union is split per kind (each kind's schema description is its pitch: what
+  it does and when to use it), and the view names every option; no "Option N".
+- **The view adapts, never rewrites:** `spec-view.mjs` changes only how the spec is drawn (prose, null, open sets,
+  option names, the auth shown); every rule there is pinned by `spec-view.test.mjs`.
