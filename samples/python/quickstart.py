@@ -173,6 +173,20 @@ def main():
     print(compact({"pair": pair["id"], "venues": venues}), file=sys.stderr)
     # endregion
 
+    # region quickstart-price
+    # The pair's books, from prices TetraFi already holds: no venue is asked
+    # and no quote limit is used. A price has no id: to trade, quote it next.
+    book = tetrafi("GET", f"/api/v1/prices?base={url_quote(sell, safe='')}"
+                          f"&quote={url_quote(buy, safe='')}&depth=1")
+    # Best bid and ask of each live source, in BUY per SELL.
+    best = [{"venue": s["venue"]["id"],
+             "bid": (s.get("bids") or [{}])[0].get("price"),
+             "ask": (s.get("asks") or [{}])[0].get("price")}
+            for s in book.get("sources") or [] if s.get("status") == "live"]
+    mid = (book.get("referenceMid") or {}).get("price")
+    print(compact({"mid": mid, "sources": best}), file=sys.stderr)
+    # endregion
+
     # region quickstart-quote
     request = {"kind": "pair", "sell": {"asset": sell}, "buy": {"asset": buy},
                "sellAmount": amount}

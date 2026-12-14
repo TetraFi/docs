@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Quickstart: list the pair, request quotes, place an order on the best quote, read its status and
+# Quickstart: list the pair, read its price, request quotes, place an order on the best quote, read its status and
 # read it back from your trade history.
 #
 # Needs bash, curl, jq and openssl. Reads:
@@ -191,6 +191,17 @@ fi
 # A route of several legs has no venue; its legs name theirs.
 jq -c '{pair: .id, routes: (.routes | length),
   venues: ([.routes[] | .venue.id // "composite"] | unique)}' <<<"$pair" >&2
+# endregion
+
+# region quickstart-price
+# The pair's books, from prices TetraFi already holds: no venue is asked and
+# no quote limit is used. A price has no id: to trade, quote it next.
+prices=$(tetrafi GET "/api/v1/prices?base=$sell&quote=$buy&depth=1")
+# Best bid and ask of each live source, in BUY per SELL.
+jq -c '{mid: .referenceMid.price, sources: [.sources[]
+  | select(.status == "live")
+  | {venue: .venue.id, bid: .bids[0].price, ask: .asks[0].price}]}' \
+  <<<"$prices" >&2
 # endregion
 
 # region quickstart-quote

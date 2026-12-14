@@ -135,6 +135,17 @@ async function main() {
     venues: (pair.routes ?? []).map((r) => r.venue?.id ?? 'composite') }));
   // #endregion
 
+  // #region quickstart-price
+  // The pair's books, from prices TetraFi already holds: no venue is asked and
+  // no quote limit is used. A price has no id: to trade, quote it next.
+  const book = await tetrafi('GET', `/api/v1/prices?${new URLSearchParams({
+    base: sell, quote: buy, depth: '1' })}`);
+  // Best bid and ask of each live source, in BUY per SELL.
+  console.error(json({ mid: book.referenceMid?.price ?? null,
+    sources: book.sources.filter((s) => s.status === 'live').map((s) => ({
+      venue: s.venue.id, bid: s.bids[0]?.price, ask: s.asks[0]?.price })) }));
+  // #endregion
+
   // #region quickstart-quote
   const request = { kind: 'pair', sell: { asset: sell }, buy: { asset: buy },
     sellAmount: amount };
