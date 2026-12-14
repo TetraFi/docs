@@ -38,7 +38,29 @@ export function changelogEntries(changelog) {
 
 const bullet = ({ label, text }) => `  - **${label}:** ${mdxText(text)}`;
 
-// One <Update> per date after CUTOVER: its Breaking entries in full, every other entry in one accordion.
+const backticksBalanced = (text) => (text.match(/`/g) ?? []).length % 2 === 0;
+const LINE_WORDS = 20;
+
+// The one plain line an entry shows: its area, then its first sentence with bracketed asides dropped, at most
+// LINE_WORDS words. The entry's whole text stays in the date's toggle, so the line may stop short with "…".
+export function entryLine({ label, text }) {
+  const tagged = /^[^()`]{0,60}?\(([^()]*)\)\s*/.exec(text);
+  const area = tagged ? tagged[1].split(/[;,]/)[0].trim() : '';
+  let body = tagged ? text.slice(tagged[0].length) : text;
+  body = body.split(/(?<=[.!?])\s+(?=[A-Z`])/)[0];
+  let bare = body;
+  for (let before = ''; before !== bare;) { before = bare; bare = bare.replace(/\s*\([^()]*\)/g, ''); }
+  if (backticksBalanced(bare)) body = bare;
+  let words = body.split(' ');
+  let cut = false;
+  if (words.length > LINE_WORDS) { words = words.slice(0, LINE_WORDS); cut = true; }
+  while (!backticksBalanced(words.join(' '))) { words.pop(); cut = true; }
+  const line = `${words.join(' ').replace(/[\s,;:]+$/, '')}${cut ? ' …' : ''}`;
+  const lead = area ? `${area.charAt(0).toUpperCase()}${area.slice(1)}: ` : '';
+  return `  - **${label}** · ${mdxText(`${lead}${line.charAt(0).toUpperCase()}${line.slice(1)}`)}`;
+}
+
+// One <Update> per date after CUTOVER: one plain line per entry (Breaking first), then every entry in full in one toggle.
 export function generatedUpdates(changelog, cutover = CUTOVER) {
   const byDate = new Map();
   for (const entry of changelogEntries(changelog)) {
@@ -51,12 +73,20 @@ export function generatedUpdates(changelog, cutover = CUTOVER) {
     const entries = byDate.get(date);
     const breaking = entries.filter((e) => /^breaking\b/i.test(e.label));
     const other = entries.filter((e) => !/^breaking\b/i.test(e.label));
+    const ordered = [...breaking, ...other];
     const counts = [breaking.length && `${breaking.length} breaking`, other.length && `${other.length} other`].filter(Boolean).join(', ');
-    const lines = [`<Update label="${date}" description="${counts} ${entries.length === 1 ? 'change' : 'changes'}">`];
-    if (breaking.length) lines.push('  **Breaking**', '', ...breaking.map(({ text }) => `  - ${mdxText(text)}`), '');
-    if (other.length) lines.push(`  <Accordion title="Other changes (${other.length})">`, '', ...other.map(bullet), '', '  </Accordion>', '');
-    lines.push('</Update>');
-    blocks.push(lines.join('\n'));
+    blocks.push([
+      `<Update label="${date}" description="${counts} ${entries.length === 1 ? 'change' : 'changes'}">`,
+      '',
+      ...ordered.map(entryLine),
+      '',
+      `  <Accordion title="${entries.length === 1 ? 'This change in full, with what to do' : `All ${entries.length} changes in full, with what to do`}">`,
+      '',
+      ...ordered.map(bullet),
+      '',
+      '  </Accordion>',
+      '</Update>',
+    ].join('\n'));
   }
   return blocks.join('\n\n');
 }
