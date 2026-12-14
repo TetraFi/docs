@@ -1,22 +1,104 @@
 ---
-title: "Limit orders"
-description: "Buy or sell at your price or better on an exchange account: rest on the book (GTC), fill now (IOC or FOK) or post only, then adjust, cancel and read fills."
-keywords: ["limit order", "kind limit", "limitPrice", "good till cancelled", "gtc", "ioc", "fok", "post-only", "postOnly", "quoteAmount", "price tick", "lot size", "adjust order", "cancel order", "cancel all", "orders:cancel", "fills", "filledQuantity", "filledQuoteAmount", "sweep", "base", "quote", "side", "PRICE_NOT_ON_TICK", "QUANTITY_NOT_ON_LOT", "BELOW_MIN_NOTIONAL"]
+title: "Place a limit order"
+description: "Buy or sell at your price or better on an exchange account: rest on the book (GTC), fill now (IOC or FOK), post only, or sweep several venues."
+keywords: ["limit order", "kind limit", "limitPrice", "good till cancelled", "gtc", "ioc", "fok", "post-only", "postOnly", "quoteAmount", "price tick", "lot size", "priceBand", "fills", "filledQuantity", "filledQuoteAmount", "sweep", "base", "quote", "side", "PRICE_NOT_ON_TICK", "QUANTITY_NOT_ON_LOT", "BELOW_MIN_NOTIONAL"]
 ---
 
 import LimitOrderPlace from '/snippets/samples/limit-order-place.mdx';
-import LimitOrderCancel from '/snippets/samples/limit-order-cancel.mdx';
-import OrderAdjust from '/snippets/samples/order-adjust.mdx';
 
-Buy or sell at your price or better on an exchange account you hold. A limit order can rest on the venue's book until it fills or you cancel it, and you can change its price or size while it works.
+Buy or sell at your price or better on an exchange account you hold. A limit order can rest on the venue's book until it fills or you cancel it; a [market order](/trade/market-orders) never rests.
 
-<Note>
-A limit order is the order that waits for a price. A [market order](/trade/market-orders) never rests: it fills now within its bound, or not at all.
-</Note>
+## What you need
+
+- **Permission:** Submit orders with [venue trading](/authentication#trade-on-your-venue-accounts), and Read orders to follow it ([permissions](/authentication#permissions)).
+- **Before you start:** an exchange account with funds ([Set up your workspace](/before-you-trade)), named by its `acct_…` id: the `accountId` of its item in [`GET …/accounts?kind=venueAccount`](/trade/balances#list-your-exchange-accounts) (needs Treasury read), a source's `venueAccountId` on [`GET /api/v1/prices`](/search/prices), or a quote card's `tradingSource.financialAccountId`.
+
+<View title="With the API" icon="code">
+
+## Steps
+
+<Steps>
+  <Step title="Check the market">
+    **A limit order names the market, not a directed pair.** [`GET /api/v1/pairs`](/api-reference/trading/list-pairs) lists pairs as `sell~buy`; on either direction's route, `constraints.base` and `constraints.quote` name the market's assets. Buying BTC with USDT (`USDT~BTC`) is `base: "BTC"`, `quote: "USDT"`, `side: "buy"`; selling BTC (`BTC~USDT`) is the same with `side: "sell"`.
+
+    The route's `orderTypes.limit` says what the venue takes: `timeInForce` (among `gtc`, `ioc`, `fok`), `postOnly`, `expiry` (whether a `gtc` order may carry `expireAt`) and `priceBasis` (the `limitPriceBasis` values). `constraints` holds the venue's own figures: `priceTick`, `baseIncrement` (the lot step), `minBaseSize`, `maxBaseSize`, `minNotional` (quantity times price, in quote), and where published `maxMarketBaseSize`, `maxPostOnlyBaseSize` and `priceBand`. A figure the venue does not state is absent.
+  </Step>
+  <Step title="Place it">
+    [`POST /api/v1/orders`](/api-reference/orders/place-order) `{kind: "limit", base, quote, side, quantity, limitPrice, venues}` with one `Idempotency-Key` per order ([Retry and recover](/trade/orders#retries-and-recovery)).
+
+    | Field | Send |
+    | --- | --- |
+    | `quantity` | Base asset, on the lot step. Or `quoteAmount` instead, never both. |
+    | `limitPrice` | The worst price you accept, quote per base, on the price tick. |
+    | `venues` | Exactly one account id (`acct_…`). |
+    | `timeInForce` | `gtc` (default) rests until filled, cancelled or expired; `ioc` fills what it can now, cancels the rest; `fok` fills whole now or not at all. |
+    | `postOnly` | `true` to rest only, never take: with `gtc`, where `orderTypes.limit.postOnly` is `true`. |
+    | `clientOrderId` | Your reference ([rules](/trade/orders#your-clientorderid)). |
+
+    `expireAt` ends a `gtc` order at a time ([Good till date](/trade/good-till-date)); `limitPriceBasis` is `venue` (the default: before fees) or `allIn`, where listed; `travelRule` carries the beneficiary where your compliance policy asks. Every field: [Place an order](/api-reference/orders/place-order).
+
+    With the SDK, `order()` takes the same body, typed as `LimitOrderRequest`:
+
+    <LimitOrderPlace />
+  </Step>
+  <Step title="Follow it">
+    The answer is the order, `pending` or `working` (venue order in `children[].venueOrderId`). Read its `statusUrl` until `terminal`.
+  </Step>
+</Steps>
+
+```json Request
+POST /api/v1/orders
+{"kind":"limit","base":"BTC","quote":"USDT","side":"buy",
+ "quantity":"0.0002","limitPrice":"30000","timeInForce":"gtc",
+ "venues":["acct_…"],"clientOrderId":"bot-0001"}
+```
+
+## Result
+
+The order's `filledQuantity` and `remainingQuantity` (in base), `filledQuoteAmount` (in quote, before fees), `averagePrice` and `fills` (each with `fillId`, `price`, `fee` and `liquidity`: `maker`, `taker` or `unknown`) say what filled ([What the order did](/trade/order-status#what-the-order-did)). It reads `partiallyFilled` while part works; an order that ends with part filled reads `cancelled` or `expired` and keeps its fills. List yours with `GET /api/v1/orders?kind=limit`, adding `status=pending,working,partiallyFilled` for the open ones ([List your orders](/trade/read-orders#list-your-orders)). To change or stop it: [Cancel or adjust an order](/trade/cancel-or-adjust).
+
+## Fix it by a quote amount
+
+Send `quoteAmount` in place of `quantity`: a buy spends at most that much, a sell receives that much. The quantity is `quoteAmount` divided by `limitPrice`, rounded to the lot step ([Exact amounts](/trade/exact-amounts#limit-orders-by-quote-amount)); what whole lots leave is the order's `residual` (`lotRounding`). Below one lot or the venue's minimum: `422 BELOW_MIN_QUANTITY` or `BELOW_MIN_NOTIONAL` with `details.field` `quoteAmount`.
+
+```json Request
+{"kind":"limit","base":"BTC","quote":"USDT","side":"buy",
+ "quoteAmount":"100","limitPrice":"60000","timeInForce":"gtc",
+ "venues":["acct_…"]}
+```
+
+## Sweep several venues
+
+Send `routing: "smart"` and `timeInForce: "ioc"` without `venues`, and TetraFi splits the order across the venues you trade, each part an IOC at your `limitPrice` or better, rounded to its venue's tick; the parts together never exceed your quantity. `filters: {venues: {include, exclude}}` names the venues it may use (`400 VENUE_UNKNOWN` for an unknown id). How to read a sweep: [Sweep several venues](/trade/route-across-venues#sweep-several-venues).
+
+```json Request
+{"kind":"limit","base":"BTC","quote":"USDT","side":"buy",
+ "quantity":"0.01","limitPrice":"95000","timeInForce":"ioc",
+ "routing":"smart","filters":{"venues":{"include":["binance","bybit"]}}}
+```
+
+A sweep takes no `fok` (`400 FOK_MULTI_VENUE_UNSUPPORTED`: fill-or-kill works at one venue), no `gtc` (`422 SMART_ROUTING_UNAVAILABLE`), no `postOnly` (`422 POST_ONLY_WITH_TAKER_TIF`), no `expireAt` and no `limitPriceBasis: "allIn"` (`400 INVALID_REQUEST`: for an all-in bound across venues, send a market order with `maxPay` or `minReceive`). None of these holds or sends anything, and the same `Idempotency-Key` is admitted afresh.
+
+## Errors you may see
+
+Nothing was placed in any of these.
+
+| Code | What it means and what to do |
+| --- | --- |
+| `422 PRICE_NOT_ON_TICK`, `QUANTITY_NOT_ON_LOT` | Off the price tick or lot step. `details.nearestBelow` and `details.nearestAbove` name the closest valid values. |
+| `422 BELOW_MIN_QUANTITY`, `ABOVE_MAX_QUANTITY`, `BELOW_MIN_NOTIONAL` | Outside the venue's size limits (`constraints`). Change quantity or price. |
+| `422 PRICE_OUTSIDE_VENUE_BAND` | A buy above the venue's price band, or a sell below it. `details.band` names the `min` and `max` it takes now. |
+| `422 POST_ONLY_WOULD_TAKE`, `422 POST_ONLY_UNSUPPORTED` | The price crosses the book now (rest at or behind the best price), or the venue takes no post-only. |
+| `422 TIME_IN_FORCE_UNSUPPORTED` | The venue does not take that `timeInForce`, or no limit orders; `details.anyOf` lists what it takes. |
+| `422 NO_ELIGIBLE_VENUE` | A sweep found no venue to fill now, or none within your `limitPrice`; `details.excluded` gives each venue's `reason`. |
+
+Every other code: [Order error codes](/reference/errors/orders).
+
+</View>
 
 <View title="In the app" icon="browser">
 
-## Place a limit order
+## Steps
 
 <Steps>
   <Step title="Open the Order tab">
@@ -30,192 +112,17 @@ A limit order is the order that waits for a price. A [market order](/trade/marke
   </Step>
 </Steps>
 
-Your open orders list under the ticket and in **Trade history**. Each row has **Adjust**, to change the quantity or limit price, and **Cancel**; **Cancel all** cancels every open order, one pair's or one account's.
+## Result
 
-</View>
-
-<View title="With the API" icon="code">
-
-Your key needs **Submit orders** with [venue trading](/authentication#trade-on-your-venue-accounts), and **Read orders** to follow it.
-
-## Check the market
-
-**A limit order names the market, not a directed pair.** [`GET /api/v1/pairs`](/api-reference/trading/list-pairs) lists pairs as `sell~buy`; on either direction's route, `constraints.base` and `constraints.quote` name the market's assets. `quantity` is in the base asset, `limitPrice` in quote per one base.
-
-| Pair | Limit order |
-| --- | --- |
-| `USDT~BTC` (you sell USDT, buy BTC) | `base: "BTC"`, `quote: "USDT"`, `side: "buy"` |
-| `BTC~USDT` (you sell BTC, buy USDT) | `base: "BTC"`, `quote: "USDT"`, `side: "sell"` |
-
-<AccordionGroup>
-  <Accordion title="Fix the order by a quote amount">
-    Send `quoteAmount` in place of `quantity`: a buy spends at most that much, a sell receives that much. The quantity is `quoteAmount` divided by `limitPrice`, rounded down to the lot step, and the order read shows it. What whole lots leave is the order's `residual` (`lotRounding`).
-
-```json Request
-{"kind":"limit","base":"BTC","quote":"USDT","side":"buy",
- "quoteAmount":"100","limitPrice":"60000","timeInForce":"gtc",
- "venues":["acct_…"]}
-```
-  </Accordion>
-  <Accordion title="What the venue takes">
-    A route that takes limit orders carries `orderTypes.limit`:
-
-    - `timeInForce`: the values it takes, among `gtc`, `ioc` and `fok`;
-    - `postOnly`: whether an order may be post-only;
-    - `expiry`: whether a `gtc` order may carry `expireAt`;
-    - `priceBasis`: the `limitPriceBasis` values it takes.
-
-    `constraints` holds the venue's own figures: `priceTick`, `baseIncrement` (the lot step), `minBaseSize`, `maxBaseSize` and `minNotional` (quantity times price, in the quote asset), and where the venue publishes them `maxMarketBaseSize`, `maxPostOnlyBaseSize` and `priceBand` (`up`: how far, as a ratio of the venue's reference price, a buy's limit price may sit above it; `down`: how far a sell's may sit below it; `0.05` is 5%). A buy below the band or a sell above it is not bounded and rests. A figure the venue does not state is absent.
-  </Accordion>
-  <Accordion title="The account to trade from">
-    Name one exchange account by its `acct_…` id: the `accountId` of its item in [`GET …/accounts?kind=venueAccount`](/trade/balances#list-your-exchange-accounts) (needs Treasury read), a source's `venueAccountId` on [`GET /api/v1/prices`](/search/prices), or a quote card's `tradingSource.financialAccountId`.
-  </Accordion>
-</AccordionGroup>
-
-## Place it
-
-[`POST /api/v1/orders`](/api-reference/orders/place-order) `{kind: "limit", base, quote, side, quantity, limitPrice, venues}` with one `Idempotency-Key` per order ([Retries](/trade/orders#retries-and-recovery)). The answer is the order, `pending` or `working`: follow its `statusUrl` until `terminal` is `true`.
-
-<Accordion title="Order fields">
-  <ParamField body="kind" type="string" required>`limit`.</ParamField>
-  <ParamField body="base, quote" type="string" required>The market's base and quote asset ids, such as `BTC` and `USDT`.</ParamField>
-  <ParamField body="side" type="string" required>`buy` or `sell` the base asset.</ParamField>
-  <ParamField body="quantity" type="string">How much base asset, on the lot step. Send this or `quoteAmount`, never both.</ParamField>
-  <ParamField body="quoteAmount" type="string">The quote asset amount that fixes the order instead of `quantity`: spent by a buy, received by a sell. Below one lot or the venue's minimum: `422 BELOW_MIN_QUANTITY` or `BELOW_MIN_NOTIONAL` with `details.field` `quoteAmount`.</ParamField>
-  <ParamField body="limitPrice" type="string" required>The worst price you accept, quote per base, on the price tick.</ParamField>
-  <ParamField body="venues" type="string[]">Exactly one account id (`acct_…`). Required with `routing: "venues"` (the default); refused with `routing: "smart"`.</ParamField>
-  <ParamField body="routing" type="string">`venues`, the default: work at the account `venues` names. `smart` with `timeInForce: "ioc"` sweeps several venues ([Sweep several venues](#sweep-several-venues)); with `fok` it answers `400 FOK_MULTI_VENUE_UNSUPPORTED`, with `gtc` `422 SMART_ROUTING_UNAVAILABLE`.</ParamField>
-  <ParamField body="filters" type="object">With `routing: "smart"`: `{venues: {include, exclude}}`, the venues the sweep may use, by venue id (`400 VENUE_UNKNOWN` for an unknown id). Refused with `routing: "venues"`.</ParamField>
-  <ParamField body="timeInForce" type="string">`gtc` (the default) rests until filled, cancelled or expired. `ioc` fills what it can now and cancels the rest. `fok` fills whole now or not at all, and never ends partly filled.</ParamField>
-  <ParamField body="postOnly" type="boolean">`true` to rest only, never take. With `gtc` only, where `orderTypes.limit.postOnly` is `true`.</ParamField>
-  <ParamField body="expireAt" type="string">When a `gtc` order expires, where `orderTypes.limit.expiry` is `true`.</ParamField>
-  <ParamField body="limitPriceBasis" type="string">`venue` (the default): the venue's price before fees. `allIn`, where the route lists it.</ParamField>
-  <ParamField body="clientOrderId" type="string">Your reference: 1 to 64 ASCII letters, digits, `_` or `-`, unique in your workspace across every order you ever placed, ended ones included.</ParamField>
-  <ParamField body="travelRule" type="object">The beneficiary, where your compliance policy asks for one on each order.</ParamField>
-</Accordion>
-
-<Accordion title="Example">
-```json Request
-POST /api/v1/orders
-{"kind":"limit","base":"BTC","quote":"USDT","side":"buy",
- "quantity":"0.0002","limitPrice":"30000","timeInForce":"gtc",
- "venues":["acct_…"],"clientOrderId":"bot-0001"}
-```
-
-```json Response (shortened)
-{"orderId":"6f0c2a1e-…","kind":"limit","mode":"basic",
- "status":"pending","terminal":false,"side":"buy",
- "limitPrice":"30000","quantity":"0.0002","filledQuantity":"0",
- "statusUrl":"/api/v1/orders/6f0c2a1e-…"}
-```
-
-A read moments later shows `working`, with the venue order in `children[].venueOrderId`.
-
-With the SDK, `order()` takes the same body, typed as `LimitOrderRequest`:
-
-<LimitOrderPlace />
-</Accordion>
-
-## Sweep several venues
-
-Send `routing: "smart"` and `timeInForce: "ioc"` without `venues`, and TetraFi splits the order across the venues you trade, each part at your `limitPrice` or better. Venue filters, what a sweep promises and how to read it: [Sweep several venues](/trade/route-across-venues#sweep-several-venues).
-
-<AccordionGroup>
-  <Accordion title="Limit sweep example">
-
-```json Request
-{"kind":"limit","base":"BTC","quote":"USDT","side":"buy",
- "quantity":"0.01","limitPrice":"95000","timeInForce":"ioc",
- "routing":"smart","filters":{"venues":{"include":["binance","bybit"]}}}
-```
-
-Each part is an IOC at 95000 or below (rounded down to its venue's tick); the parts together never exceed 0.01 BTC.
-
-  </Accordion>
-  <Accordion title="What a limit sweep refuses">
-
-| You send | Answer |
-| --- | --- |
-| `routing: "smart"`, `timeInForce: "ioc"` | The order sweeps the venues `filters.venues` allows |
-| `routing: "smart"` with `fok` | `400 FOK_MULTI_VENUE_UNSUPPORTED`, `details.field` `timeInForce`: fill-or-kill works at one venue |
-| `routing: "smart"` with `gtc` (the default) | `422 SMART_ROUTING_UNAVAILABLE`, `details.field` `timeInForce`: smart routing places immediate-or-cancel orders only |
-| `routing: "smart"` with `postOnly: true` | `422 POST_ONLY_WITH_TAKER_TIF`, `details.field` `postOnly`: a sweep's parts take liquidity |
-| `routing: "smart"` with `expireAt` | `400 INVALID_REQUEST` naming `expireAt`: an IOC ends at once |
-| `routing: "smart"` with `limitPriceBasis: "allIn"` | `400 INVALID_REQUEST` naming `limitPriceBasis`: a sweep compares `limitPrice` with each venue's price before fees; for an all-in bound across venues send a market order with `maxPay` or `minReceive` |
-
-None of the refusals holds or sends anything, and the same `Idempotency-Key` is admitted afresh.
-
-  </Accordion>
-</AccordionGroup>
-
-## Change, cancel, read fills
-
-[Adjust](/api-reference/orders/adjust-order) a working order's price or size, or [cancel one](/api-reference/orders/cancel-order) by its id. [`POST /api/v1/orders:cancel`](/api-reference/orders/cancel-orders) cancels by your `clientOrderId`, or every working order at once. Follow the order until `terminal` is `true`:
-
-<LimitOrderCancel />
-
-<AccordionGroup>
-  <Accordion title="Adjust a working order">
-    `POST /api/v1/orders/{orderId}/adjust` with its own `Idempotency-Key` and `limitPrice`, `quantity` or both. `quantity` is the new total, what already filled included, and must stay above it (`422 ADJUST_BELOW_FILLED`).
-
-    <OrderAdjust />
-
-    - The answer is the order with `pendingAction: "adjust"`; it reads its new terms once the venue confirms.
-    - **Cancel-and-replace venues** (Binance) give the order a new venue order id in `children`; it keeps its id and fills, and loses its queue place. If the venue cancels but refuses the new order, the rest is cancelled and the order reads `cancelled`.
-    - **Funds:** raising what the order needs reserves the extra now; lowering it releases funds once the venue confirms.
-    - **Checks:** raising its value passes the checks a new order of that value passes (Treasury policy, pre-trade compliance, trade caps). A paused account or a frozen workspace refuses an adjust.
-    - `409 ORDER_NOT_ADJUSTABLE` says why in `details.reason`: `ended`, `pendingAction`, `notWorking`, `marketOrder`, `external`, `valueCapped`, `venueCannotAdjust` or `reviewRequired`.
-    - `409 ORDER_UNDER_REVIEW`: TetraFi is checking the order with the venue (it carries `review`, or `lastAction.status` is `unresolved`). Nothing was sent. Read `review` and `lastAction`, which update when the venue answers; contact support with the order id if it stays under review.
-  </Accordion>
-  <Accordion title="Cancel one or all">
-    - One: `POST /api/v1/orders/{orderId}/cancel` with an `Idempotency-Key`. It answers the order with `pendingAction: "cancel"`, then reads `cancelled` (`terminal: true`) once the venue confirms. An order never sent is withdrawn at once.
-    - All: `POST /api/v1/orders:cancel` with an `Idempotency-Key`. `{}` cancels every working order of your workspace; `accountId` (an `acct_…` id) and `base` with `quote` narrow it. The answer lists `orderIds` being cancelled and `refused`, each with its code. Up to 500 orders per call; orders placed at the venue outside TetraFi are never touched.
-    - Cancelling works even while the workspace is frozen or the account paused, and an order under review can always be cancelled: only an adjust is refused for review. A fill that arrives first wins: the order then reads `filled`.
-  </Accordion>
-  <Accordion title="Read fills">
-    `GET /api/v1/orders/{orderId}`: `filledQuantity` and `remainingQuantity` in base, `filledQuoteAmount` (what the fills came to in the quote asset, before fees), `averagePrice`, and `fills`, each with `fillId`, `side`, `quantity` (in base), `quoteAmount` (in quote), `price`, `fee`, `liquidity` (`maker`, `taker` or `unknown`) and `at`. Deduplicate fills by `fillId` across reads.
-
-    A partly filled order is `partiallyFilled` while it works. An order that ends with part filled reads why it ended, `cancelled` or `expired`, and keeps its fills: read `filledQuantity`.
-  </Accordion>
-  <Accordion title="List your limit orders">
-    `GET /api/v1/orders?kind=limit` lists them, with `base` and `quote` for one market. For the open ones add `status=pending,working,partiallyFilled` and keep those whose `terminal` is `false` ([List your orders](/trade/read-orders#list-your-orders)).
-  </Accordion>
-</AccordionGroup>
-
-## Refusals
-
-<Accordion title="Limit order refusals">
-
-Nothing was placed in any of these.
-
-| Code | Why, and what to do |
-| --- | --- |
-| `422 PRICE_NOT_ON_TICK`, `QUANTITY_NOT_ON_LOT` | Off the price tick or lot step. `details.nearestBelow` and `details.nearestAbove` name the closest valid values. |
-| `422 BELOW_MIN_QUANTITY`, `ABOVE_MAX_QUANTITY`, `BELOW_MIN_NOTIONAL` | Outside the venue's size limits (`constraints`). Change the quantity or price. |
-| `422 TIME_IN_FORCE_UNSUPPORTED` | The venue does not take that `timeInForce`, or no limit orders; `details.anyOf` lists what it takes. |
-| `422 POST_ONLY_UNSUPPORTED`, `POST_ONLY_WITH_TAKER_TIF` | The venue takes no post-only orders, or you sent it with `ioc` or `fok`. |
-| `422 POST_ONLY_WOULD_TAKE` | The price crosses the book now. Rest at or behind the best price on your side. |
-| `422 PRICE_OUTSIDE_VENUE_BAND` | A buy above the venue's price band, or a sell below it (`constraints.priceBand`). `details.band` names the `min` and `max` the venue takes now: send a limit price inside it. An adjust to such a price is refused the same way and the order is not changed. |
-| `422 EXPIRY_UNSUPPORTED`, `PRICE_BASIS_UNSUPPORTED` | The venue takes no `expireAt`, or not that `limitPriceBasis`. |
-| `400 FOK_MULTI_VENUE_UNSUPPORTED` | `fok` with several accounts in `venues` (`details.field` `venues`), or with `routing: "smart"` (`details.field` `timeInForce`). Fill-or-kill works at one venue: send `ioc` to sweep, or name one account. |
-| `422 SMART_ROUTING_UNAVAILABLE` | `routing: "smart"` with `gtc` (the default). Smart routing places immediate-or-cancel orders only: send `ioc`, or name one account. |
-| `400 INVALID_REQUEST` naming `venues` | Several accounts with `ioc` or `gtc`, or `venues` with `routing: "smart"`. Name one account, or sweep with `routing: "smart"`, `timeInForce: "ioc"` and `filters.venues`. |
-| `422 NO_ELIGIBLE_VENUE` | A sweep found no source that can fill now (`details.reason` `noExecutableSource`, with `details.excluded`: each venue and its `reason`, such as `belowMinimum`, `noFunds`, `notConnected` for a filtered venue you have no account at, or `otherNetworkClass`; the message names each venue's minimum when size was the only problem), or none with a price within your `limitPrice` or market protection (`nothingWithinLimit`; an `outsideBound` venue carries the `priceCheck` it lost). |
-| `503 ORDER_BOOK_UNAVAILABLE` | TetraFi's order book for planning a sweep could not be read. Nothing was held or sent: retry with the same `Idempotency-Key`. |
-| `404 VENUE_ACCOUNT_NOT_FOUND` | `venues` names no account of your workspace. Use an `acct_…` id. |
-| `409 CLIENT_ORDER_ID_IN_USE` | An order of your workspace already has that `clientOrderId`, ended ones included. `details.orderId` names it. Use another. |
-
-Refusals any order can meet: [Place an order](/trade/orders#refusals). Every code: [Error codes](/reference/error-codes).
-
-</Accordion>
+Your open orders list under the ticket and in **Trade history**, each with **Adjust** and **Cancel** ([Cancel or adjust an order](/trade/cancel-or-adjust)).
 
 </View>
 
 ## Next
 
 <CardGroup cols={2}>
-  <Card title="Order status" icon="list-check" href="/trade/order-status">
-    Follow an order to its end, and catch up after a gap.
+  <Card title="Cancel or adjust an order" icon="ban" href="/trade/cancel-or-adjust">
+    Change a working order's price or size, or cancel it.
   </Card>
   <Card title="Prices" icon="chart-line" href="/search/prices">
     Read the book before you set your price.
