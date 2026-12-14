@@ -1,76 +1,99 @@
 ---
 title: "Order a firm quote"
 sidebarTitle: "Firm quote (RFQ)"
-description: "Ask venues for your exact trade, pick a firm quote and order it by its quoteId before it expires: exactly the quoted amounts. Firm-quote budgets and countdowns."
+description: "How to get a firm quote for your exact trade and order it at exactly the quoted amounts."
 keywords: ["Request for quote", "RFQ", "firm quote", "quoteId", "q_", "kind quote", "expiresAt", "types", "dayBudget", "firm-quote limit", "executorReserve", "firmQuoteLimited", "expiry", "countdown", "QUOTE_KIND_MISMATCH", "place order"]
 ---
 
 import QuickstartQuote from '/snippets/samples/quickstart-quote.mdx';
 import OrderPlace from '/snippets/samples/order-place.mdx';
 
-Choose a request for quote (RFQ) when you need exact amounts: ordering the firm quote is accepting it, at exactly its terms, until `expiresAt`.
+**In short**
+
+- A firm quote (request for quote, RFQ) holds exact amounts until its `expiresAt`. Ordering it is accepting it, at exactly its terms.
+- You ask for quotes and order one by its `quoteId` before it expires. Then you follow the order to its end.
+- Each firm ask uses your daily budget at that venue. Ask only when you mean to trade.
 
 **Needs:** Read quotes and Submit orders, with [venue trading and request signing](/authentication#trade-on-your-venue-accounts) on a key ([permissions](/authentication#permissions)), and a connected venue account with funds ([Set up](/before-you-trade)). TetraFi executes the quote from that account, or from an organisation wallet granted to your key.
 
 <View title="With the API" icon="code">
 
-## Steps
+## Ask for firm quotes and order one
 
 <Steps>
   <Step title="Request quotes">
-    [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) `{kind: "pair", sell, buy, sellAmount}`, for example selling 10 USDC for USDT. Firm quotes arrive in `quotes[]`, best first; `types: ["firm"]` asks every desk for one ([Ask for firm quotes](/search/how-it-works#ask-for-firm-quotes)). Pick one whose `next.kind` is `order`.
+    Send [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with `{kind: "pair", sell, buy, sellAmount}`. This example sells 10 USDC for USDT. Firm quotes arrive in `quotes[]`, best first. Pick one whose `next.kind` reads `order`.
+
+    To ask every venue for a firm quote, add `types: ["firm"]` ([Ask for firm quotes](/search/how-it-works#ask-for-firm-quotes)).
 
     <QuickstartQuote />
   </Step>
   <Step title="Order it before it expires">
-    [`POST /api/v1/orders`](/api-reference/orders/place-quote) `{kind: "quote", quoteId}` with one saved `Idempotency-Key` ([Retry and recover](/trade/orders)). Send nothing else: no bound, no `signature`, no `routing`. Each quote can be ordered once.
+    Send [`POST /api/v1/orders`](/api-reference/orders/place-quote) with `{kind: "quote", quoteId}` and one saved `Idempotency-Key` ([Retry and recover](/trade/orders)). You can order each quote once.
 
-    A desk's firm quote can live a few seconds ([Quote times](/search/firmness-and-lifetime#quote-times)), so allow for your network time. After `expiresAt` nothing is sent: [requote the same id](/search/requote).
+    Send nothing else: no protection, no `signature` and no `routing`.
+
+    An OTC venue's firm quote can live a few seconds ([Quote times](/search/firmness-and-lifetime#quote-times)), so allow for your network time. After `expiresAt` TetraFi sends nothing. [Requote the same id](/search/requote) instead.
 
     <OrderPlace />
   </Step>
   <Step title="Follow it">
-    A `2xx` means recorded, not complete: read its `statusUrl` until `terminal` is `true` ([Order lifecycle](/trade/order-status)).
+    A `2xx` answer means TetraFi recorded the order, not that it is complete. Keep reading its `statusUrl` until the order's `terminal` field is `true` ([Order lifecycle](/trade/order-status)).
   </Step>
 </Steps>
 
-## Result
+## Check it filled
 
-The order ends `filled` with exactly the quoted amounts, unless the desk's declared last look declines it. An on-chain order answers `working` before its wallet signs; if the wallet refuses, nothing is sent and it ends `unfilled`, with the cause in `operation.dispatch.notSentCause`.
+The order ends `filled` with exactly the quoted amounts. The one exception is a venue whose declared last look declines it.
+
+<Accordion title="When an on-chain order ends unfilled">
+An on-chain order answers `working` before its wallet signs. If the wallet refuses, TetraFi sends nothing. The order ends `unfilled`, and `operation.dispatch.notSentCause` gives the cause.
+</Accordion>
 
 ## Firm-quote budgets
 
-Each firm ask counts against your workspace's budget at that venue, per UTC day from 00:00 (for example 200). **Ask for a firm quote only when you mean to trade**; watch the market with [prices](/search/prices) or a [subscription](/trade/quote-subscriptions). A quote's `dayBudget` shows `used`, `limit`, `remaining`, `executorReserve` and `resetsAt`.
+Each firm ask counts against your workspace's budget at that venue, for example 200 a day. The day is a UTC day from 00:00. **Ask for a firm quote only when you mean to trade.** To watch the market, use [prices](/search/prices) or a [subscription](/trade/quote-subscriptions).
+
+<Accordion title="What the budget holds back, and how to read it">
+A quote's `dayBudget` shows `used`, `limit`, `remaining`, `executorReserve` and `resetsAt`. Part of the budget is held back:
 
 | Held back | For |
 | --- | --- |
-| The last quarter (`executorReserve`) | Members who can place orders; others get `403 DESK_FIRM_RESERVED_FOR_EXECUTORS` |
-| The last 10%, rounded up (20 of 200) | An order's own firm ask, never a new quote |
+| The last quarter (`executorReserve`) | Members who can place orders. Others get `403 DESK_FIRM_RESERVED_FOR_EXECUTORS`. |
+| The last 10%, rounded up (20 of 200) | An order's own firm ask, never a new quote. |
+</Accordion>
 
-A stopped firm ask reads `firmQuoteLimited` in `sources`, code `VENUE_FIRM_QUOTE_LIMITED`, with `retryAfter` and `fix` `{kind: "waitUntil", until}`; the desk's market quote, if any, still stands. Once the whole budget is spent, a desk that asks again at execution (`marketKind` `dealerAskThenExecute`) gives no market quote either.
+<Accordion title="What you see when the budget stops a firm ask">
+- The venue's row in `sources` reads `firmQuoteLimited`, with code `VENUE_FIRM_QUOTE_LIMITED`.
+- The row carries `retryAfter` and a `fix` of `{kind: "waitUntil", until}`.
+- The venue's market quote, if it has one, still stands.
+- Once the whole budget is spent, a venue that asks again at execution gives no market quote either. Such a venue reads `dealerAskThenExecute` in `marketKind`.
+</Accordion>
 
 ## Errors you may see
 
 | Code | What it means and what to do |
 | --- | --- |
-| `400 QUOTE_KIND_MISMATCH` | A `q_…` id sent as `kind: "market"`, or an `mq_…` as `quote`. Send the matching kind. |
-| `400 PROTECTION_NOT_ACCEPTED` | A bound on a firm quote order; `details.field` names it. Remove it. |
-| `410 QUOTE_EXPIRED` | Past `expiresAt`. Requote the same id. |
-| `409 QUOTE_ALREADY_ORDERED` | Already ordered; `details.orderId` names that order ([recover by quote](/trade/orders#recover-an-order-by-its-quote)). |
+| `400 QUOTE_KIND_MISMATCH` | You sent a `q_…` id as `kind: "market"`, or an `mq_…` id as `quote`. Send the matching kind. |
+| `400 PROTECTION_NOT_ACCEPTED` | You sent a protection on a firm quote order. `details.field` names it. Remove it. |
+| `410 QUOTE_EXPIRED` | The quote is past `expiresAt`. Requote the same id. |
+| `409 QUOTE_ALREADY_ORDERED` | You already ordered it. `details.orderId` names that order ([recover by quote](/trade/orders#recover-an-order-by-its-quote)). |
 | `403 DESK_FIRM_RESERVED_FOR_EXECUTORS` | Only the reserve for members who can place orders is left. Ask a member who can. |
-| `429 VENUE_FIRM_QUOTE_LIMITED` | The budget is spent and nothing else could answer; `details.limit` is that budget. Wait until `details.resetsAt` (also in `Retry-After`). |
+| `429 VENUE_FIRM_QUOTE_LIMITED` | The budget is spent and nothing else could answer. `details.limit` is that budget. Wait until `details.resetsAt`, also sent in `Retry-After`. |
 
-Every other code: [Order error codes](/reference/errors/orders).
+Other codes are in [Order error codes](/reference/errors/orders).
 
 </View>
 
 <View title="In the app" icon="browser">
 
-## Steps
+## Order it in the app
 
 <Steps>
   <Step title="Request quotes">
-    In **Trade**, pick **Sell exact** or **Buy exact**, set **You pay**, **You receive** and the amount, and select **Request quotes**. A firm card shows a countdown. **Firm quotes only** (under **More filters**) asks every desk; **Get firm price** asks one venue.
+    In **Trade**, pick **Sell exact** or **Buy exact**. Choose the assets in **You pay** and **You receive**, type the amount, and select **Request quotes**. A firm card shows a countdown.
+
+    To ask every venue for a firm quote, turn on **Firm quotes only** under **More filters**. To ask one venue, select **Get firm price** on its card.
   </Step>
   <Step title="Order it">
     Select the card to open Review, choose **Get a firm quote, then execute**, and confirm.
@@ -80,7 +103,7 @@ Every other code: [Order error codes](/reference/errors/orders).
   </Step>
 </Steps>
 
-## Result
+## If the app stops you
 
 | The app says | What to do |
 | --- | --- |
@@ -98,7 +121,7 @@ An order cannot be undone. On a production venue it trades real assets.
 
 <CardGroup cols={2}>
   <Card title="Place a market order" icon="bolt" href="/trade/market-orders">
-    Fill now at the venue's price, within your bound.
+    Fill now at the venue's price, within your protection.
   </Card>
   <Card title="Stream live quotes" icon="tower-broadcast" href="/trade/quote-subscriptions">
     Watch prices without spending firm asks.
