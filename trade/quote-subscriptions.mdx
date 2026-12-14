@@ -1,29 +1,37 @@
 ---
 title: "Stream live quotes"
 sidebarTitle: "Live quotes"
-description: "Keep a quote request open for up to two minutes and receive each venue's refreshed quote, with a new id, as its price moves. Order the latest by its id."
+description: "Keep a quote request open and get each venue's refreshed quote as its price moves."
 keywords: ["subscribe", "subscription", "request for stream", "RFS", "ESP", "RFQ", "pushedQuote", "pushedMarketQuote", "marketQuoteWithdrawn", "pushedMarketQuoteDelta", "updates", "deltas", "replaces", "text/event-stream", "rank", "summary", "executableNow", "WebSocket", "quotes topic"]
 ---
 
 import QuoteSubscribe from '/snippets/samples/quote-subscribe.mdx';
 
-Choose it to watch live prices for your size, at every venue and ranked, without spending firm asks: no desk is asked again while it is open. It is a request for stream (RFS); [How quotes work](/search/firmness-and-lifetime) compares it with a firm quote (RFQ) and the [prices stream](/search/prices#follow-a-market-live) (ESP).
+You keep one quote request open for up to 2 minutes, and each venue pushes a refreshed quote as its price moves. You watch every venue's price for your size, ranked, and order the latest.
+
+**In short**
+
+- No OTC venue is asked again while the subscription is open, so it spends no firm asks.
+- Each refresh carries a new id, and `replaces` names the id it supersedes.
+- It is a request for stream (RFS). [How quotes work](/search/firmness-and-lifetime) compares it with a firm quote (RFQ) and the [prices stream](/search/prices#follow-a-market-live) (ESP).
 
 **Needs:** Read quotes, and Submit orders to order ([permissions](/authentication#permissions)).
 
 <View title="With the API" icon="code">
 
-## Steps
+## Subscribe to your amount's quotes
 
 <Steps>
-  <Step title="Open it">
-    [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with `Accept: text/event-stream` and `"subscribe": "PT60S"`, on `kind: "pair"` or `"venue"`, such as selling 10 USDC for USDT; at most 120 seconds. `throttle` (`PT0.25S` to `PT60S`, default `PT1S`) is the shortest gap between one venue's pushes.
+  <Step title="Open the subscription">
+    Call [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with `Accept: text/event-stream` and `"subscribe": "PT60S"`. It works on `kind: "pair"` or `"venue"`, such as selling 10 USDC for USDT. The window is at most 120 seconds.
+
+    `throttle` sets the shortest gap between one venue's pushes: from `PT0.25S` to `PT60S`, default `PT1S`.
   </Step>
-  <Step title="Read it">
-    The first round, then a `pushedQuote` or `pushedMarketQuote` per refresh. A late venue reads `timedOut` with `lateAnswerBy`; its answer arrives as a push.
+  <Step title="Read the pushes">
+    You get the first round, then a `pushedQuote` or `pushedMarketQuote` per refresh. A late venue reads `timedOut` with `lateAnswerBy`, and its answer arrives as a push.
   </Step>
-  <Step title="Order">
-    The latest `quoteId` or `marketQuoteId` ([Place a market order](/trade/market-orders)); a replaced quote stays orderable until its own `expiresAt` or `orderableUntil`.
+  <Step title="Order the latest quote">
+    Order the latest `quoteId` or `marketQuoteId` ([Place a market order](/trade/market-orders)). A replaced quote stays orderable until its own `expiresAt` or `orderableUntil`.
   </Step>
 </Steps>
 
@@ -31,25 +39,51 @@ The SDK's `subscribeQuotes()` renews each window:
 
 <QuoteSubscribe />
 
-## Result
+## Read each update
+
+It worked when a `subscribed` event arrives, then pushes as prices move. Each event carries:
 
 | Event | What it carries |
 | --- | --- |
 | `subscribed` | `quoteRequestId`, `until` and `throttle`. |
-| `quote`, `marketQuote`, `source`, `complete` | The first round; the stream stays open. |
-| `pushedQuote`, `pushedMarketQuote` | A refreshed quote with a new id; `replaces` names the id it supersedes. |
-| `summary` | `best[]` and `ranks`, after `complete` and any change. |
-| `marketQuoteConfirmed` | `{quoteId, block, observedAt}`: a pool's quote unchanged at a newer block. |
-| `marketQuoteWithdrawn` | `{quoteId, reason}`: it stopped refreshing (`feedEnded`, `priceUnavailable`, `refreshRefused`, or `noMarketPrice`: ask for a firm quote). |
-| `subscriptionEnded` | `{quoteRequestId, at, reason}`: `windowEnded` or `serverClosed` (subscribe again). |
-| `error` | The [error body](/trade/errors#read-a-refusal); it ends. |
+| `quote`, `marketQuote`, `source`, `complete` | The first round. The stream stays open. |
+| `pushedQuote`, `pushedMarketQuote` | A refreshed quote with a new id. `replaces` names the id it supersedes. |
+| `summary` | `best[]` and `ranks`, after `complete` and after any change. |
+| `marketQuoteConfirmed` | `{quoteId, block, observedAt}`: a pool's quote is unchanged at a newer block. |
+| `marketQuoteWithdrawn` | `{quoteId, reason}`: the quote stopped refreshing. The next toggle lists each reason. |
+| `subscriptionEnded` | `{quoteRequestId, at, reason}`. The reason is `windowEnded`, or `serverClosed`: subscribe again. |
+| `error` | The [error body](/trade/errors#read-a-refusal). The stream ends. |
 
-Treat an unknown withdrawal reason as `priceUnavailable`, an unknown end as `serverClosed`.
+Treat an unknown withdrawal reason as `priceUnavailable`, and an unknown end as `serverClosed`.
 
-**Ranks.** Each quote's `rank` (1 is best in your `sort`) is recomputed on each push. A `summary` carries `ranks` (`[{id, rank}]`) and `best`, one entry per network class: `overall`, `executableNow` (the one to order, or `null`), `byKind` and `priceGap` (`{amount, asset, bps}`). `executable` is `now`, `needsAction` or `no`, with `reasons[]` `{code, fix}`. `sort: "netReceivedExecutableFirst"` lists executable quotes first, `filters.readiness: "readyOnly"` keeps only them, and `routing: "best"` orders `executableNow` ([how](/trade/route-across-venues#take-the-best-venue)).
+<Accordion title="Why a market quote is withdrawn">
+
+| `reason` | Meaning |
+| --- | --- |
+| `feedEnded` | The price feed ended. |
+| `priceUnavailable` | No price, with no reason given. |
+| `refreshRefused` | The refresh was refused. |
+| `noMarketPrice` | No market price. Ask for a firm quote. |
+
+</Accordion>
+
+<Accordion title="Ranks, the summary, and which quote to order">
+
+- Each quote's `rank` is recomputed on each push. Rank 1 is best in your `sort`.
+- A `summary` carries `ranks` (`[{id, rank}]`) and `best`, with one entry per network class.
+- Each `best` entry holds `overall`, `executableNow`, `byKind` and `priceGap` (`{amount, asset, bps}`). `executableNow` is the quote to order, or `null`.
+- A quote's `executable` is `now`, `needsAction` or `no`, with `reasons[]` as `{code, fix}`.
+
+| Send | Effect |
+| --- | --- |
+| `sort: "netReceivedExecutableFirst"` | Lists executable quotes first. |
+| `filters.readiness: "readyOnly"` | Keeps only executable quotes. |
+| `routing: "best"` | Orders `executableNow` ([how](/trade/route-across-venues#take-the-best-venue)). |
+
+</Accordion>
 
 <Accordion title="Smaller pushes: send only what changed">
-  A market quote push is about 4 KB. With `updates: "deltas"` beside `subscribe`, a push that changes only price figures (amounts, fees, `vsMid`, `rank`, `block`, `observedAt`, `orderableUntil`) arrives as `pushedMarketQuoteDelta`:
+  A market quote push is about 4 KB. Send `updates: "deltas"` beside `subscribe` to get smaller pushes. A push that changes only price figures then arrives as `pushedMarketQuoteDelta`. Price figures are amounts, fees, `vsMid`, `rank`, `block`, `observedAt` and `orderableUntil`.
 ```text Event
 event: pushedMarketQuoteDelta
 data: {"marketQuoteId":"mq_…B","replaces":"mq_…A",
@@ -59,11 +93,11 @@ data: {"marketQuoteId":"mq_…B","replaces":"mq_…A",
                 {"op":"replace","path":"/observedAt",
                  "value":"2026-12-08T14:11:35.367Z"}]}
 ```
-  Apply each `patch` (JSON Patch, RFC 6902) in order to the card `replaces` names, then set `marketQuoteId`, `replaces` and `pushedAt`, and swap the ids in your last `summary`. The SDK's `subscribeQuotes` does both.
+  Apply each `patch` (JSON Patch, RFC 6902) in order to the card that `replaces` names. Then set `marketQuoteId`, `replaces` and `pushedAt`, and swap the ids in your last `summary`. The SDK's `subscribeQuotes` does both.
 </Accordion>
 
 <Accordion title="Longer sessions: the WebSocket">
-  Past 120 seconds, open the `quotes` topic on the [WebSocket](/trade/websocket) (`GET /api/v1/ws`) and resend the body to renew (market quotes only):
+  To stream past 120 seconds, open the `quotes` topic on the [WebSocket](/trade/websocket) (`GET /api/v1/ws`). Resend the body to renew. This covers market quotes only.
 ```json Request
 {"type": "subscribe", "topic": "quotes",
  "request": {"kind": "pair", "sell": {"asset": "USDC"},
@@ -81,9 +115,9 @@ data: {"marketQuoteId":"mq_…B","replaces":"mq_…A",
 <Accordion title="Which venues push">
 | Venue | What it pushes |
 | --- | --- |
-| An order book (Binance) or a desk's price stream (Keyrock) | A market quote (`mq_`) per new read. |
+| An order book (Binance) or an OTC venue's price stream (Keyrock) | A market quote (`mq_`) per new read. |
 | A pool (Uniswap, Curve) | A market quote when what you receive moves 1 basis point or more, or 15 seconds before the latest expires. |
-| A desk that streams firm quotes you hold | A firm quote (`q_`) per refresh. |
+| An OTC venue that streams firm quotes you hold | A firm quote (`q_`) per refresh. |
 | Any other venue (a bridge, a solver) | Nothing: it answers once. |
 </Accordion>
 
@@ -128,31 +162,34 @@ for await (const frame of client.subscribeQuotes(body, { signal })) {
 
 ## Errors you may see
 
-| Code | What it means and what to do |
-| --- | --- |
-| `400 INVALID_REQUEST` | `subscribe` without `Accept: text/event-stream` or with a zero or unreadable duration; or `updates` without `subscribe`, or not `snapshots` or `deltas`. `details.field` names it. |
-| `429 RATE_LIMITED` | More than 4 open subscriptions for one API key or session, or 8 for the workspace (`details.limit` `quoteSubscriptions`). Close one first. |
+| Code | What it means | What to do |
+| --- | --- | --- |
+| `400 INVALID_REQUEST` | `subscribe` came without `Accept: text/event-stream`, or with a zero or unreadable duration. Or `updates` came without `subscribe`, or is not `snapshots` or `deltas`. | Fix the field that `details.field` names. |
+| `429 RATE_LIMITED` | More than 4 open subscriptions for one API key or session, or 8 for the workspace (`details.limit` `quoteSubscriptions`). | Close one first. |
 
-Every other code: [Error codes](/reference/error-codes).
+For any other code, see [Error codes](/reference/error-codes).
 
 </View>
 
 <View title="In the app" icon="browser">
 
-## Steps
+## Watch live quotes in the app
 
 <Steps>
   <Step title="Request quotes">
-    **Trade**'s market cards use a subscription; a price flashes when it moves.
+    **Trade**'s market cards use a subscription. A price flashes when it moves.
   </Step>
   <Step title="Read the card">
-    **Live**: updating, and executing takes the latest. **Delayed**: paused (hover for why). **Stopped**: withdrawn; the card says why.
+    | Card reads | Meaning |
+    | --- | --- |
+    | **Live** | Updating. Executing takes the latest price. |
+    | **Delayed** | Paused. Hover for why. |
+    | **Stopped** | Withdrawn. The card says why. |
+  </Step>
+  <Step title="Refresh a firm card">
+    A firm card holds its price for its countdown. It then greys out until you select **Get new price**.
   </Step>
 </Steps>
-
-## Result
-
-A firm card holds its price for its countdown, then greys out until you select **Get new price**.
 
 </View>
 
@@ -160,7 +197,7 @@ A firm card holds its price for its countdown, then greys out until you select *
 
 <CardGroup cols={2}>
   <Card title="Order a firm quote" icon="magnifying-glass" href="/trade/request-for-quote">
-    One firm quote per desk.
+    One firm quote per venue.
   </Card>
   <Card title="Choose how to execute" icon="arrows-split-up-and-left" href="/trade/order-types">
     Firm quote, market, limit, sweep or route.
