@@ -632,7 +632,7 @@ const CORRIDORS_EXAMPLE = {
     },
     {
       kind: 'corridorEstimate',
-      key: 'ce_aba26e1ffc60f19f3357b40d28b13b10',
+      key: 'ce_example-corridor-estimate',
       source: { venueId: 'across-testnet', site: null, method: 'basic', product: 'grid' },
       feeBasis: 'grid',
       basis: 'recentQuote',
