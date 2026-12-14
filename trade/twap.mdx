@@ -1,50 +1,59 @@
 ---
 title: "Place a TWAP order"
 sidebarTitle: "TWAP"
-description: "Split an order into equal slices sent over a set time: kind twap, schedule durationSeconds and intervalSeconds, each slice a protected market order."
-keywords: ["twap", "time weighted", "kind twap", "schedule", "durationSeconds", "intervalSeconds", "slices", "slicesSent", "slicesLeft", "nextAt", "TWAP_SCHEDULE_INVALID"]
+description: "Split an order into equal slices sent over a set time: kind twap with schedule durationSeconds and intervalSeconds, each slice a bounded market order TetraFi sends."
+keywords: ["twap", "time weighted", "time-weighted average price", "kind twap", "schedule", "durationSeconds", "intervalSeconds", "slices", "slicesSent", "slicesLeft", "nextAt", "TWAP_SCHEDULE_INVALID"]
 ---
 
 import Offers from '/snippets/samples/order-types-twap-offers.mdx';
 import Place from '/snippets/samples/order-types-twap-place.mdx';
 
-A **TWAP** sells or buys its amount in equal slices: one at placement, then one every `intervalSeconds` until `durationSeconds` have passed. Each slice is a market order that fills now within its protection or not at all; what one leaves is spread over the slices still to come.
-
-<Warning>
-No venue offers it yet: the order answers 400 `ORDER_TYPE_UNSUPPORTED` with an empty `details.offeredVenues` ([where each is offered](/trade/order-types#where-each-is-offered)).
-</Warning>
+A time-weighted average price (TWAP) order trades its amount in equal slices, one at placement and then one every `intervalSeconds` until `durationSeconds` have passed.
 
 ## What you need
 
 - **Permission:** Submit orders ([permissions](/authentication#permissions)).
-- **A venue account whose route offers `twap`.**
+- **A route that offers it:** any route that takes limit orders lists `twap` with `handledBy` `tetrafi`: TetraFi sends each slice ([where each is offered](/trade/order-types#where-each-is-offered)).
 
 ## Steps
 
 <Steps>
   <Step title="Check the route">
+    On [`GET /api/v1/pairs`](/api-reference/trading/list-pairs), the route's `orderTypes.offers` lists `twap`.
+
     <Offers />
   </Step>
   <Step title="Place it">
-    `{kind: "twap", sell, buy, sellAmount | buyAmount, venues, schedule}`:
+    [`POST /api/v1/orders`](/api-reference/orders/place-order) `{kind: "twap", sell, buy, sellAmount, venues, schedule}`:
 
-    - `schedule.durationSeconds` and `schedule.intervalSeconds`: above zero, the interval no longer than the duration, each slice at least the venue's minimum.
-    - `slippageBps` or `protection`: each slice's protection, as on a [stop's](/trade/stop-orders) market `then`.
+    - **`venues`:** one venue account (`acct_…`); a TWAP takes no `routing`.
+    - **Amount:** in the pair's base asset: `sellAmount` when you sell it, `buyAmount` when you buy it.
+    - **`schedule`:** `intervalSeconds` from 10 to 86,400 and no longer than `durationSeconds`, which is at most 604,800 (seven days); at most 10,000 slices, each at least the venue's minimum.
+    - **`slippageBps`:** each slice's bound from the pair's reference price; absent, your workspace's default ([Slippage](/trade/slippage)).
 
     <Place />
+  </Step>
+  <Step title="Follow it">
+    [`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order) until `terminal` is `true` ([Order lifecycle](/trade/order-status)).
   </Step>
 </Steps>
 
 ## Result
 
-The order read's `schedule` shows `slicesSent`, `slicesLeft` and `nextAt`.
+The order's `schedule` shows `slicesSent`, `slicesLeft` and `nextAt`. Selling 10 USDC for USDT over 600 seconds every 60 sends 10 slices of 1 USDC.
+
+- **Each slice** is a market order that fills now within its bound or not at all; what one leaves is spread over the slices still to come.
+- **Funds** for the whole amount are held from placement until the schedule ends.
 
 ## Errors you may see
 
+Nothing is placed in any of these.
+
 | Code | What it means and what to do |
 | --- | --- |
-| `400 ORDER_TYPE_UNSUPPORTED` | No venue offers it yet. |
-| `422 TWAP_SCHEDULE_INVALID` | The schedule breaks a rule above; it names the field. |
+| `400 ORDER_TYPE_UNSUPPORTED` | The route does not offer it, or the order names no single venue account; `details.offeredVenues` lists the venues that do. |
+| `400 INVALID_REQUEST` | `protection: "none"`: every slice is bounded. Send `slippageBps`, or leave both out. |
+| `422 TWAP_SCHEDULE_INVALID` | The schedule breaks a rule above; `details.field` names the field. |
 
 Every other code: [Order error codes](/reference/errors/orders).
 
@@ -54,7 +63,7 @@ Every other code: [Order error codes](/reference/errors/orders).
   <Card title="Good till date" icon="calendar" href="/trade/good-till-date">
     A limit order that ends at a set time.
   </Card>
-  <Card title="Order types" icon="layer-group" href="/trade/order-types">
-    Every waiting type, and who holds it.
+  <Card title="Cancel or adjust an order" icon="ban" href="/trade/cancel-or-adjust">
+    Stop the schedule.
   </Card>
 </CardGroup>

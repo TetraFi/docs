@@ -1,41 +1,45 @@
 ---
 title: "Place a stop or take-profit order"
-sidebarTitle: "Stop and take-profit"
-description: "Wait for a trigger price, then send a market order that never rests, or a limit order: kind stop and takeProfit, trigger.price and reference, then, protection and expireAt."
-keywords: ["stop order", "stop loss", "take profit", "kind stop", "kind takeProfit", "trigger", "trigger.price", "trigger.reference", "then", "protection", "slippageBps", "expireAt", "TRIGGER_PRICE_INVALID", "TRIGGER_REFERENCE_UNSUPPORTED"]
+sidebarTitle: "Stop and take-profit (SL/TP)"
+description: "Wait for a trigger price, then send a market or a limit order: kind stop or takeProfit, with trigger, then and expireAt."
+keywords: ["stop order", "stop loss", "take profit", "kind stop", "kind takeProfit", "trigger", "trigger.price", "trigger.reference", "then", "askedThen", "protection", "slippageBps", "expireAt", "TRIGGER_PRICE_INVALID", "TRIGGER_REFERENCE_UNSUPPORTED"]
 ---
 
 import Offers from '/snippets/samples/order-types-stops-offers.mdx';
 import Place from '/snippets/samples/order-types-stops-place.mdx';
 import Read from '/snippets/samples/order-types-stops-read.mdx';
 
-A **stop** waits until the price moves against you to its trigger, then sends its order: a sell stop below the market, a buy stop above it. A **take-profit** is the mirror: a sell above the market, a buy below it. Both have the same body.
+A stop-loss (SL) or take-profit (TP) order waits for its trigger price, then sends a market or a limit order.
+
+| `kind` | A sell triggers | A buy triggers |
+| --- | --- | --- |
+| `stop` | Below the market | Above the market |
+| `takeProfit` | Above the market | Below the market |
 
 ## What you need
 
 - **Permission:** Submit orders ([permissions](/authentication#permissions)).
-- **A venue account whose route offers the kind**, which then holds the order ([where each is offered](/trade/order-types#where-each-is-offered)).
+- **A route that offers the kind:** it holds the order while it waits ([where each is offered](/trade/order-types#where-each-is-offered)).
 
 ## Steps
 
 <Steps>
   <Step title="Check the route">
-    Its `orderTypes.offers` on `GET /api/v1/pairs` must list `stop` or `takeProfit`.
+    On [`GET /api/v1/pairs`](/api-reference/trading/list-pairs), the route's `orderTypes.offers` lists `stop` or `takeProfit`.
 
     <Offers />
   </Step>
   <Step title="Place it">
-    `{kind: "stop", sell, buy, sellAmount | buyAmount, venues, trigger, then}`, the instrument fields as on a [direct market order](/trade/market-orders#order-without-a-quote).
+    [`POST /api/v1/orders`](/api-reference/orders/place-order) `{kind: "stop", sell, buy, sellAmount, venues, trigger, then}`:
 
-    - `trigger.price`: the trigger, quote per base of the route ([Prices](/trade/order-types#prices)).
-    - `trigger.reference`: `bid`, `ask`, `mid` or `last`; absent, the route's first.
-    - `then`: `{kind: "market"}`, protected by your workspace's default slippage from the trigger price (`slippageBps` sets your own; `protection: "none"` fills at any price, never with `slippageBps`), or `{kind: "limit", limitPrice, timeInForce}`.
-    - `expireAt`: when it ends if it has not triggered.
+    - **`trigger`:** `price`, quote per base of the route ([Prices](/trade/order-types#prices)), and `reference` (`bid`, `ask`, `mid` or `last`; absent, the route's first).
+    - **`then`:** `{kind: "market"}`, bounded by your workspace's default slippage from the trigger (`slippageBps` sets your own, `protection: "none"` sends none; [Slippage](/trade/slippage)), or `{kind: "limit", limitPrice, timeInForce}`.
+    - **`expireAt`:** when it ends if it has not triggered.
 
     <Place />
   </Step>
-  <Step title="Read it">
-    `GET /api/v1/orders/{orderId}`, and each row of `GET /api/v1/orders?status=waiting`, states what the order holds while it waits.
+  <Step title="Follow it">
+    [`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order) reads `waiting` until it triggers ([Order lifecycle](/trade/order-status)).
 
     <Read />
   </Step>
@@ -43,30 +47,31 @@ A **stop** waits until the price moves against you to its trigger, then sends it
 
 ## Result
 
+A sell stop on 10 USDC for USDT, triggered at 0.999:
+
 ```json
 {
-  "orderId": "6f1c2b0e-3d4a-4f5b-9c8d-7e6f5a4b3c2d",
   "kind": "stop",
   "status": "waiting",
   "handledBy": "venue",
-  "trigger": { "price": "50000", "reference": "last", "status": "waiting" },
-  "then": { "kind": "limit", "limitPrice": "49500", "timeInForce": "ioc" },
-  "askedThen": { "kind": "market", "slippageBps": 100 }
+  "trigger": { "price": "0.999", "reference": "last", "status": "waiting" },
+  "then": { "kind": "limit", "limitPrice": "0.998", "timeInForce": "ioc" },
+  "askedThen": { "kind": "market", "slippageBps": 10 }
 }
 ```
 
-- `handledBy`: `venue`, the venue holds the order and watches its own prices.
-- `trigger`: `price` and `reference` as held, `status` `waiting`, `triggered` or `expired`, `source` and `asOf`.
-- `then`: what it sends when it triggers, as held. A protected market `then` at a venue whose triggered order takes no price bound is held as `{kind: "limit", limitPrice, timeInForce: "ioc"}` at that bound.
-- `askedThen`: what you asked, beside what the venue holds. Above, a protected market `then` is held as an IOC limit at its bound. Tell the two apart by `askedThen.kind`, never by the IOC: an asked IOC limit reads `limit` in both. It is set only on a stop or take-profit the venue holds, and absent on a TetraFi-watched order (its `then` is what you asked) and on one placed before 2026-12-12.
+- **`handledBy`:** `venue` holds it and watches its own prices; `tetrafi` watches the public book and sends it.
+- **`then` and `askedThen`:** what the venue holds, and what you asked. A venue whose triggered order takes no bound holds a bounded market `then` as an IOC limit at the bound, as above. Tell them apart by `askedThen.kind`, never by the IOC. `askedThen` is absent on a TetraFi-watched order and on one placed before 2026-12-12.
 
-A triggered market order never rests: it fills within its bound now, or ends `expired` with what filled.
+Once triggered, a market order never rests: it fills within its bound now, or ends `expired` with what filled.
 
 ## Errors you may see
 
+Nothing is placed in any of these.
+
 | Code | What it means and what to do |
 | --- | --- |
-| `400 ORDER_TYPE_UNSUPPORTED` | The route does not offer the kind; `details.offeredVenues` lists the venues that do. Nothing is placed. |
+| `400 ORDER_TYPE_UNSUPPORTED` | The route does not offer the kind; `details.offeredVenues` lists the venues that do. |
 | `422 TRIGGER_PRICE_INVALID` | The trigger is already past the market; `details.currentLevel` is where it stands. |
 | `422 TRIGGER_REFERENCE_UNSUPPORTED` | The route does not watch that reference; `details.anyOf` lists those it does. |
 
@@ -77,6 +82,9 @@ Every other code: [Order error codes](/reference/errors/orders).
 <CardGroup cols={2}>
   <Card title="Trailing stop" icon="arrow-trend-down" href="/trade/trailing-stop">
     A stop whose trigger follows the price.
+  </Card>
+  <Card title="Order lists" icon="list-ol" href="/trade/order-lists">
+    Pair a stop-loss with a take-profit.
   </Card>
   <Card title="Cancel or adjust an order" icon="ban" href="/trade/cancel-or-adjust">
     Cancel a waiting order.

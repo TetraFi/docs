@@ -1,5 +1,6 @@
 ---
 title: "Place a market order"
+sidebarTitle: "Market"
 description: "Order a market quote that fills now at the venue's price, inside the slippage, minimum receive or maximum pay you set."
 keywords: ["market order", "execute at market", "market quote", "marketQuoteId", "mq_", "kind market", "slippage", "slippageBps", "slippageReference", "mid price", "minReceive", "maxPay", "fill-or-kill", "immediate-or-cancel", "timeInForce", "acknowledgeHighSlippage", "idempotency"]
 ---
@@ -7,7 +8,7 @@ keywords: ["market order", "execute at market", "market quote", "marketQuoteId",
 import MarketOrderQuote from '/snippets/samples/market-order-quote.mdx';
 import MarketOrderPlace from '/snippets/samples/market-order-place.mdx';
 
-A market order fills now at the venue's price, inside the bound you set, or tells you why it did not. It never rests: to wait for a price, place a [limit order](/trade/limit-orders). The app calls it **Execute at market**.
+A market order fills now at the venue's price, inside the bound you set, or ends unfilled and tells you why.
 
 ## What you need
 
@@ -20,67 +21,50 @@ A market order fills now at the venue's price, inside the bound you set, or tell
 
 <Steps>
   <Step title="Get market quotes">
-    [Request quotes](/api-reference/quotes/request-quotes) with your `slippageBps`. Each item in `marketQuotes` has a `marketQuoteId` (`mq_…`), the bound it was priced at (`minReceive` or `maxPay`) and `orderableUntil`, the last moment you can order it. Send `types: ["market"]` to get market quotes only, without asking any desk for a firm price.
+    [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with `types: ["market"]` and your `slippageBps`, for example selling 10 USDC for USDT. Each item in `marketQuotes` has a `marketQuoteId` (`mq_…`), its bound (`minReceive` or `maxPay`) and `orderableUntil`, the last moment you can order it.
 
     <MarketOrderQuote />
   </Step>
   <Step title="Order it">
-    [Place the order](/api-reference/orders/place-order) `{kind: "market", marketQuoteId}` with at most one bound ([below](#your-bound)). Save the `Idempotency-Key` with the body before you send it: a retry with both unchanged returns the first answer, never a second order ([Retry and recover](/trade/orders#retries-and-recovery)).
+    [`POST /api/v1/orders`](/api-reference/orders/place-order) `{kind: "market", marketQuoteId}` with at most one bound ([Your bound](#your-bound)) and one saved `Idempotency-Key` ([Retry and recover](/trade/orders)).
 
     <MarketOrderPlace />
   </Step>
-  <Step title="Follow it to the end">
-    The answer is the order. Read it at its `statusUrl` until `terminal` is `true` ([Order lifecycle](/trade/order-status)). Send `Prefer: respond-async` to get `202` with the order `working` at once.
+  <Step title="Follow it">
+    The answer is the order: read its `statusUrl` until `terminal` is `true` ([Order lifecycle](/trade/order-status)). `Prefer: respond-async` answers `202` with the order `working` at once.
   </Step>
 </Steps>
 
 ## Result
 
-The order ends `filled`, with `filledQuantity` and `averagePrice`, or `unfilled` with nothing traded and the cause in `operation.dispatch.noFillReason` (for example `priceMoved`: the price moved past your bound).
+The order ends `filled`, with `filledQuantity` and `averagePrice`, or `unfilled` with nothing traded and the cause in `operation.dispatch.noFillReason` (such as `priceMoved`: the price moved past your bound). It never rests: to wait for a price, place a [limit order](/trade/limit-orders).
 
 ## Your bound
 
-**Your bound protects the order.** TetraFi checks it, then sends the venue an order that cannot fill past it. Bound the side you did not fix: `minReceive` when you fix what you sell, `maxPay` when you fix what you buy.
+- **`slippageBps`:** how far from the quote's estimate you accept.
+- **`minReceive`:** the least you receive, when you fix what you sell.
+- **`maxPay`:** the most you pay, when you fix what you buy.
 
-| Send | It means |
-| --- | --- |
-| `slippageBps` (1 to 9999) | How far from the quote's estimate you accept. Add `slippageReference: "mid"` to measure from the pair's mid instead, where the venue supports it. |
-| `minReceive` | The least you accept to receive, in the asset you buy. |
-| `maxPay` | The most you accept to pay, in the asset you sell. |
-| None | The venue's own market order, `ioc`, where the route takes an unprotected order. |
-
-With a bound, `timeInForce` defaults to `fok`: the whole amount or nothing, so the order never ends partly filled. Send `ioc` to take what fills now and cancel the rest, where the venue takes it. A market order never takes `gtd`.
-
-<Warning>
-A bound beyond your workspace's maximum slippage is refused whatever else you send. A bound more than 10% from the estimate needs `"acknowledgeHighSlippage": true`, which only a person who accepted that risk should send.
-</Warning>
-
-How a bound turns into the price sent, and what each venue does with it: [Slippage and protection](/trade/slippage).
+With a bound the order is fill-or-kill (`fok`) unless you send `ioc`. How a bound becomes the price sent: [Slippage and protection](/trade/slippage).
 
 ## Order without a quote
 
-`{kind: "market", sell, buy, sellAmount, venues, slippageBps}` asks one venue account for its price and orders it in one call. Name the account in `venues` by its `acct_…` id, the `accountId` of its item in [`GET …/accounts?kind=venueAccount`](/trade/balances#list-your-exchange-accounts). If the venue has no price for your size, nothing is sent (`409 VENUE_QUOTE_NOT_PRICED`, with `details.cause`).
-
-To split one order across several venues, or let TetraFi pick the best one, see [Sweep or take the best venue](/trade/route-across-venues).
+`{kind: "market", sell, buy, sellAmount, venues, slippageBps}` asks one venue account for its price and orders it in one call. `venues` holds the account's `acct_…` id, its `accountId` in [`GET …/accounts?kind=venueAccount`](/trade/balances#list-your-exchange-accounts). To split the order across venues, or send it to the best one: [Sweep or take the best venue](/trade/route-across-venues).
 
 ## Errors you may see
 
-Nothing was sent in any of these, and the quote can still be ordered unless it says otherwise.
+Nothing is sent in any of these.
 
 | Code | What it means and what to do |
 | --- | --- |
-| `400 PROTECTION_REQUIRED` | No bound where the route needs one, two bounds, or the wrong side's bound. `details.field` names what to send. |
+| `400 PROTECTION_REQUIRED` | No bound where the route needs one, two bounds, or the wrong side's. `details.field` names what to send. |
 | `403 WORKSPACE_SLIPPAGE_LIMIT_EXCEEDED` | The bound is beyond your workspace maximum. Tighten it, or ask an admin. |
-| `422 HIGH_SLIPPAGE_ACK_REQUIRED` | The bound is more than 10% from the estimate. Tighten it, or acknowledge it. |
-| `409 VENUE_QUOTE_OUTSIDE_BOUNDS` | The venue's price is already beyond your bound. Act on `details.remediation`: `widenLimit` (see `details.requiredSlippageBps`) or `requote`. |
+| `422 HIGH_SLIPPAGE_ACK_REQUIRED` | The bound is more than 10% from the estimate. Tighten it, or send `"acknowledgeHighSlippage": true` only for a person who accepted that risk. |
+| `409 VENUE_QUOTE_OUTSIDE_BOUNDS` | The venue's price is already past your bound. Act on `details.remediation`: `widenLimit` (see `details.requiredSlippageBps`) or `requote`. |
+| `409 VENUE_QUOTE_NOT_PRICED` | Without a quote, the venue has no price for your size; `details.cause` says why. |
 | `409 QUOTE_ALREADY_ORDERED` | The market quote was ordered before; `details.orderId` names that order. |
-| `422 TIME_IN_FORCE_UNSUPPORTED` | The venue does not take that `timeInForce`; `details.anyOf` lists what it takes. |
 
-Every other code: [Error codes](/reference/error-codes).
-
-<Card title="Run the full script" icon="terminal" href="https://github.com/TetraFi/docs/blob/main/samples/http/market-order.sh">
-  Requests market quotes; with `TETRAFI_PLACE_ORDER=1`, orders the best and follows it.
-</Card>
+Every other code: [Error codes](/reference/error-codes). The [full script](https://github.com/TetraFi/docs/blob/main/samples/http/market-order.sh) requests market quotes and, with `TETRAFI_PLACE_ORDER=1`, orders the best and follows it.
 
 </View>
 
@@ -93,18 +77,16 @@ Every other code: [Error codes](/reference/error-codes).
     In **Trade**, set **You pay**, **You receive** and the amount, then select **Request quotes**. A market card reads **Live** and updates itself.
   </Step>
   <Step title="Set your slippage">
-    Select a market card to open Review. **Slippage** starts at your workspace default; the line under it shows the least you receive. Or type a **Minimum receive**.
+    Select a market card to open Review. **Slippage** starts at your workspace default, and the line under it shows the least you receive. Or type a **Minimum receive**.
   </Step>
   <Step title="Place it">
-    Select **Place market order**.
+    Select **Place market order**. The app calls this **Execute at market**.
   </Step>
 </Steps>
 
 ## Result
 
-**Trade history** shows it filled, or **Not filled**: the price moved past your bound and nothing traded.
-
-Default and maximum slippage: **Settings › Trading settings › Slippage**.
+**Trade history** shows it filled, or **Not filled**: the price moved past your bound and nothing traded. Default and maximum slippage: **Settings › Trading settings › Slippage**.
 
 </View>
 
@@ -113,6 +95,9 @@ Default and maximum slippage: **Settings › Trading settings › Slippage**.
 <CardGroup cols={2}>
   <Card title="Sweep or take the best venue" icon="shuffle" href="/trade/route-across-venues">
     Split one order across venues, or send it to the best one.
+  </Card>
+  <Card title="Place a limit order" icon="chart-line" href="/trade/limit-orders">
+    Wait for your price instead.
   </Card>
   <Card title="Order lifecycle" icon="list-check" href="/trade/order-status">
     What each status means, and when an order is final.

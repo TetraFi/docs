@@ -1,50 +1,62 @@
 ---
 title: "Place an order list"
-sidebarTitle: "Order lists"
-description: "Orders that act on each other: oco (one cancels the other), oto (one places the other) and bracket (an entry with a take-profit and a stop-loss)."
+sidebarTitle: "Order lists (OCO, OTO, bracket)"
+description: "Orders that act on each other, placed as one: oco (one cancels the other), oto (one triggers the other) and bracket (an entry with a take-profit and a stop-loss)."
 keywords: ["order list", "oco", "one cancels the other", "oto", "one triggers the other", "bracket", "legs", "first", "then", "thenSizing", "matchFill", "fixed", "entry", "takeProfit", "stopLoss", "LIST_LEGS_INVALID"]
 ---
 
 import Offers from '/snippets/samples/order-types-lists-offers.mdx';
 import Place from '/snippets/samples/order-types-lists-place.mdx';
 
-A list is placed as one order, its parent, whose `legs` are full orders with their own ids, each readable and cancellable.
+An order list places orders that act on each other as one parent order, whose `legs` are full orders, each with its own id.
 
 | `kind` | Body | Rule |
 | --- | --- | --- |
-| `oco` | `legs`: two `limit`, `stop`, `takeProfit` or `trailingStop` bodies | The first leg to fill cancels the other |
-| `oto` | `first`, `then`: single orders, `thenSizing` | `first` filling places `then` |
-| `bracket` | `entry` (`limit`, `market`, `stop`, `takeProfit` or `trailingStop`), `takeProfit`, `stopLoss` (`stop` or `trailingStop`, `kind` required) | The entry filling places both; the first of them to fill cancels the other. A waiting entry's `then` must be a `limit` with `timeInForce` `gtc` |
+| `oco`, one-cancels-the-other (OCO) | `legs`: two `limit`, `stop`, `takeProfit` or `trailingStop` bodies | The first leg to fill cancels the other |
+| `oto`, one-triggers-the-other (OTO) | `first`, `then`, `thenSizing` | `first` filling places `then` |
+| `bracket` | `entry`, `takeProfit`, `stopLoss` | The entry filling places both; the first of them to fill cancels the other |
 
 ## What you need
 
 - **Permission:** Submit orders ([permissions](/authentication#permissions)).
-- **A venue account whose route offers the kind**, so the venue links its orders ([where each is offered](/trade/order-types#where-each-is-offered)).
+- **A route that offers the kind:** the venue links the orders itself ([where each is offered](/trade/order-types#where-each-is-offered)).
 
 ## Steps
 
 <Steps>
   <Step title="Check the route">
-    Its `orderTypes.offers` on `GET /pairs` must list the kind.
+    On [`GET /api/v1/pairs`](/api-reference/trading/list-pairs), the route's `orderTypes.offers` lists the kind.
 
     <Offers />
   </Step>
   <Step title="Place it">
-    `thenSizing` is `matchFill` (the follow-up sells what `first` filled) or `fixed` (its own amount); `matchFill` works only when the follow-up sells what the first order buys.
+    [`POST /api/v1/orders`](/api-reference/orders/place-order) with the list's body:
+
+    - **`thenSizing`** (OTO): `matchFill`, the follow-up sells what `first` filled (only when it sells what `first` buys), or `fixed`, its own amount.
+    - **`entry`** (bracket): a `limit`, `market`, `stop`, `takeProfit` or `trailingStop` body. A waiting entry's `then` is a `limit` with `timeInForce` `gtc`.
+    - **`stopLoss`** (bracket): a `stop` or `trailingStop`, with its `kind`.
 
     <Place />
+  </Step>
+  <Step title="Follow it">
+    [`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order) with the list's id reads the parent and its legs ([Order lifecycle](/trade/order-status)).
   </Step>
 </Steps>
 
 ## Result
 
-`POST /orders` answers the parent: `orderId` is the list's id, `kind` its rule and `legs` its orders; each leg's `list` names the parent and its `role`. `GET /orders/{orderId}` reads it, and `POST /orders/{orderId}/cancel` cancels the whole list. `GET /orders` lists the legs and never the parent, so counts and totals never count a list twice: group the legs by `list.id`.
+The answer is the parent: `orderId` is the list's id, `kind` its rule and `legs` its orders; each leg's `list` names the parent and its `role`.
+
+- **Cancel:** `POST /orders/{orderId}/cancel` on the list's id cancels every leg ([Cancel or adjust](/trade/cancel-or-adjust)).
+- **List:** `GET /orders` lists the legs, never the parent, so no total counts a list twice. Group legs by `list.id`.
 
 ## Errors you may see
 
+Nothing is placed in any of these.
+
 | Code | What it means and what to do |
 | --- | --- |
-| `400 ORDER_TYPE_UNSUPPORTED` | The route does not offer the kind; `details.offeredVenues` lists the venues that do. Nothing is placed. |
+| `400 ORDER_TYPE_UNSUPPORTED` | The route does not offer the kind; `details.offeredVenues` lists the venues that do. |
 | `422 LIST_LEGS_INVALID` | Another leg count or kind, or `matchFill` where the follow-up does not sell what the first buys (it names `thenSizing`). |
 
 Every other code: [Order error codes](/reference/errors/orders).
@@ -52,6 +64,9 @@ Every other code: [Order error codes](/reference/errors/orders).
 ## Next
 
 <CardGroup cols={2}>
+  <Card title="Stop and take-profit" icon="arrow-down" href="/trade/stop-orders">
+    The legs a bracket protects with.
+  </Card>
   <Card title="TWAP" icon="clock" href="/trade/twap">
     Equal slices over a set time.
   </Card>
