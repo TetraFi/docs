@@ -60,8 +60,8 @@ def quote_id_of(item):
 
 def order_body(quote, slippage_bps=None):
     # A firm quote (quoteId, q_) is ordered as it stands: no protection. A market quote
-    # (marketQuoteId, mq_) needs exactly one: your slippageBps against its estimate, or its own
-    # minReceive (maxPay on a buyAmount request). Execution never goes past it.
+    # (marketQuoteId, mq_) gets one here: your slippageBps against its estimate, or its own
+    # minReceive (maxPay on a buyAmount request). Without one, it has no price limit.
     if quote.get("quoteId"):
         return compact({"kind": "quote", "quoteId": quote["quoteId"]})
     body = {"kind": "market", "marketQuoteId": quote["marketQuoteId"]}

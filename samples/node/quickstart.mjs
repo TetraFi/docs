@@ -29,8 +29,8 @@ function required(name) {
 }
 
 // A firm quote (quoteId, q_) is ordered as it stands: no protection. A market quote
-// (marketQuoteId, mq_) needs exactly one: your slippageBps against its estimate, or its own
-// minReceive (maxPay on a buyAmount request). Execution never goes past it.
+// (marketQuoteId, mq_) gets one here: your slippageBps against its estimate, or its own
+// minReceive (maxPay on a buyAmount request). Without one, it has no price limit.
 function orderBody(quote, slippageBps = process.env.TETRAFI_SLIPPAGE_BPS) {
   if (quote.quoteId) return json({ kind: 'quote', quoteId: quote.quoteId });
   const body = { kind: 'market', marketQuoteId: quote.marketQuoteId };
