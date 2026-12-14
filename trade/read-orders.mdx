@@ -1,24 +1,23 @@
 ---
 title: "Read and list orders"
 sidebarTitle: "Read and list"
-description: "Read an order until it is final, list and filter your orders, find the order a quote request became, and catch up after a gap."
-keywords: ["read order", "polling", "statusUrl", "list orders", "GET /orders", "clientOrderId", "quoteRequestId", "owner=me", "fills", "catch up", "sort=-updatedAt", "version", "websocket", "orders:*", "resumeFrom", "resync"]
+description: "Read an order until it is final, list and filter your orders, find the order a quote request became, catch up after a gap, and read every change an order went through."
+keywords: ["read order", "polling", "statusUrl", "list orders", "GET /orders", "clientOrderId", "quoteRequestId", "owner=me", "fills", "catch up", "sort=-updatedAt", "version", "websocket", "orders:*", "resync", "order history", "events", "seq", "actor"]
 ---
 
 import OrderStatus from '/snippets/samples/order-status.mdx';
 import OrdersList from '/snippets/samples/orders-list.mdx';
+import OrderHistory from '/snippets/samples/order-history.mdx';
 
 Use reads to follow an order to its end and to rebuild your copy after a gap; what each status means is on [Order lifecycle](/trade/order-status).
 
-## What you need
-
-- **Permission:** Read orders ([permissions](/authentication#permissions)).
+**Needs:** Read orders ([permissions](/authentication#permissions)).
 
 <View title="With the API" icon="code">
 
 ## Read one order
 
-Read its `statusUrl`, or [`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order), until `terminal` is `true`. Between reads, wait for `next.retryAfter`, a [webhook](/trade/webhooks) or a [live update](#follow-orders-live).
+Read its `statusUrl`, or [`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order), until `terminal` is `true`. Between reads, wait for `next.retryAfter`, a [webhook](/trade/webhooks) or a [live update](/trade/streaming).
 
 <OrderStatus />
 
@@ -55,10 +54,17 @@ After a restart, a dropped connection or missed webhooks, list `GET /api/v1/orde
 
 - **Replace** your copy of an order when the answer's `version` is higher, and add the `fills` you lack, by `fillId`.
 - **Keep** the newest `updatedAt` you have seen as your next checkpoint; an order that changes while you page shows up in the next catch-up.
+- **Live:** subscribe to `orders:*` on the WebSocket, resuming after a drop (`"resumeFrom": {"stream": "os_8d1f…", "seq": 41}`; the SDK's `streamOrders()` does it for you). On `resync` (`reason: "resumeUnavailable"` or `missed`), run this catch-up ([Stream order changes](/trade/streaming)).
 
-## Follow orders live
+## Read an order's history
 
-Open the WebSocket (`GET /api/v1/ws`) and subscribe to `orders:*`: each change arrives as the whole order, numbered so you can resume after a drop (`"resumeFrom": {"stream": "os_8d1f…", "seq": 41}`); the SDK's `streamOrders()` resumes for you. On `resync` (`reason: "resumeUnavailable"` or `missed`), run the [catch-up](#catch-up-after-a-gap). Protocol: [Stream order changes](/trade/streaming).
+[`GET /api/v1/workspaces/{workspaceId}/events`](/api-reference/activity/list-events) with `subjectType=order&subjectId=<orderId>` reads every change an order went through, one event each, numbered by `data.seq` from 1 with no gaps. In the app it is the order's **History** tab.
+
+<OrderHistory />
+
+<Accordion title="Events and who acted">
+  Each event's `id` is `orderHistory:<orderId>:<seq>` and its `data` the `OrderEvent`. `sort=occurredAt` reads oldest first, in `seq` order; the default is newest first. `actor.kind` says who acted: `apiKey` with its key id, `user` (a person of your workspace, never named to an API key: no id, email or IP address), `system`, or `provider` for the venue. An order your key may not read, another workspace's included, answers 404 `ORDER_NOT_FOUND`; an order with no recorded history reads as no events. Treat an unknown `type` as another change.
+</Accordion>
 
 ## Errors you may see
 
