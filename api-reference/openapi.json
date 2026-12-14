@@ -5968,7 +5968,7 @@
           "orders"
         ],
         "summary": "List an order's fills",
-        "description": "Every fill of one order, page by page: each item is the same object as the order's `fills[]`, which holds only the latest 50 (`fillsScope`). Newest first; `sort=executedAt` reads oldest first. `childId` keeps one venue order's fills (comma = any of); an id that is not a child of this order matches nothing. Voided fills never appear. A GET never calls a venue.",
+        "description": "Every fill of one order, page by page, newest first: each item is the same object as the order's `fills[]`, which holds only the latest 50 (`fillsScope`). Voided fills never appear. A GET never calls a venue.",
         "operationId": "listOrderFills",
         "parameters": [
           {
@@ -6006,7 +6006,7 @@
           {
             "name": "childId",
             "in": "query",
-            "description": "Only these venue orders' fills (comma = any of)",
+            "description": "Only these venue orders' fills (comma = any of); an id that is not a child of this order matches nothing",
             "required": false,
             "schema": {
               "type": "string"
@@ -6015,7 +6015,7 @@
           {
             "name": "sort",
             "in": "query",
-            "description": "`-executedAt` (default, newest first) or `executedAt`",
+            "description": "`-executedAt` (default, newest first) or `executedAt` (oldest first): `sort=executedAt` reads oldest first",
             "required": false,
             "schema": {
               "type": "string"
@@ -6322,7 +6322,7 @@
           "orders"
         ],
         "summary": "Stream order changes, quotes and prices over a WebSocket",
-        "description": "Upgrades to a WebSocket that pushes each committed change of the workspace's orders, numbered so a client that drops can resume without a gap, and streams quotes and prices: the same events `POST /api/v1/quotes` and `GET /api/v1/prices/stream` send, on one socket.\n\n## Authentication\n\nProgrammatic clients send `X-API-Key` (signed like any request when the key requires signing) or `Authorization: Bearer` on the upgrade. A credential in the URL (`?token=`) is always refused with `401 WS_TICKET_REQUIRED`, even beside a valid ticket or header.\nOrder subscriptions read one workspace: an API key's own (it implies it), or the one a session names with `?workspaceId=<id>` (if a key sends it, it must be its own). They need effective `ViewOrders` permission (an API key: `orders_read`). Events are filtered against that workspace before delivery.\nThe `quotes` and `prices:` topics read the socket's workspace too, with the scope and permission their routes need (an API key: `quotes_write`, `prices_read`); another workspace is refused at the handshake (`WORKSPACE_SCOPE_MISMATCH`).\nAnonymous connections are accepted but cannot subscribe to topics.\n\n## Protocol\n\nEvery frame is a JSON text message with a `type`: the client sends `WsClientMessage`, the server sends `WsServerMessage`. Both are open: skip a frame `type` or a field you do not know.\n\n### Streams, seq and resume\n\nEach `orders:` subscription is a stream with an opaque `stream` id. The `subscribed` frame names it and the `seq` numbering continues from (0 on a new stream); every `event` frame carries `stream` and its `seq`, which rises by exactly 1 per frame for this connection. Keep the last `{stream, seq}` you applied per topic.\nAfter a drop, subscribe again with `resumeFrom: {stream, seq}`: within 5 minutes every change you missed follows in order, once, then live frames (`subscribed` says `resumed: true`). When the server cannot prove the gap (older than the window, an unknown stream, its log lost, another credential), it sends `resync` with reason `resumeUnavailable` and a new stream: re-read your orders (`GET /api/v1/orders?terminal=false` plus the orders you track); nothing is replayed partially. A live loss the log cannot cover sends `resync` with reason `missed`. Treat a `seq` gap you observe, and an unknown `reason`, like `resumeUnavailable`.\nEach frame's order carries its `version`; a frame whose `version` is not above the last you applied for that order can be dropped.\n\n### Quote and price topics\n\n`quotes` runs one `POST /api/v1/quotes` body, sent as `request`, and `prices:BASE-QUOTE` runs `GET /api/v1/prices/stream` for that pair, its other query parameters sent as `query`. Each `event` frame carries the route's event: `event` is its name and `data` its data, byte for byte what the route's event stream sends (`subscribed`, `quote`, `marketQuote`, `source`, `complete`, `pushedMarketQuote`, `marketQuoteWithdrawn`, `subscriptionEnded`, `snapshot`, `delta`, `end`, `error`, an open set). `WsEventFrame` types `data` for each `event`; skip an `event` you do not know. The same gates, caps and limits apply: a quote subscription's window is at most 120 seconds with at most one push per second per card, and each `prices:` topic takes one of the open price-stream places of `GET /api/v1/prices/stream` (4 per API key or signed-in session, 16 per workspace, across every server).\nA refusal before the topic opens is one `event` frame named `error` carrying the error body the route answers (its code and details: for example `RATE_LIMITED` with `details.limit` `priceStreams`), and no `subscribed` frame.\nEach topic is a stream with its own `stream` id and `seq`, as on `orders:`. A quote or price topic never replays: after a drop, subscribe again (a `resumeFrom` is answered with a new stream, `resumed: false`); its first frames are the whole state (the opening round, the current snapshot).\nRenew a quote subscription by sending the same `request` again on the same socket, after `subscriptionEnded` or before it: the renewal asks market quotes only, so no desk is asked for a firm price twice; it replaces the running subscription. A server process that is shutting down first ends each topic with its own end event (`subscriptionEnded` with reason `serverClosed`, `end` with reason `serverClosed`), then closes with code 1001: reconnect and subscribe again. Access is re-checked while a topic is open, prices moving or not: within 15 seconds of the socket's key being revoked or expiring, its session ending, or its membership or permission being removed, a `quotes` topic ends with `subscriptionEnded` reason `authorityLost` and a `prices:` topic with an `error` event naming the refusal's code.\n\n### Client → Server messages\n\n```json\n{\"type\": \"subscribe\", \"topic\": \"orders:*\"}\n{\"type\": \"subscribe\", \"topic\": \"orders:*\", \"resumeFrom\": {\"stream\": \"os_8d1f0c2a9b7e4f61a3c5d9e2b4f6a8c0\", \"seq\": 41}}\n{\"type\": \"subscribe\", \"topic\": \"quotes\", \"request\": {\"sell\": {\"asset\": \"USDT\"}, \"buy\": {\"asset\": \"USDC\"}, \"sellAmount\": \"5.1\", \"subscribe\": \"PT60S\"}}\n{\"type\": \"subscribe\", \"topic\": \"prices:BTC-USDT\", \"query\": {\"throttleMs\": \"1000\", \"depth\": \"5\"}}\n{\"type\": \"unsubscribe\", \"topic\": \"orders:*\"}\n{\"type\": \"ping\"}\n```\n\n### Server → Client messages\n\n**Subscription acknowledged:**\n```json\n{\"type\": \"subscribed\", \"topic\": \"orders:*\", \"stream\": \"os_8d1f0c2a9b7e4f61a3c5d9e2b4f6a8c0\", \"seq\": 0, \"resumed\": false}\n```\n\n**Order changed:** `event` is `orderUpdated` and `data` the whole order (schema `Order`), the same object `GET /api/v1/orders/{orderId}` returns to the subscriber, for every product (`kind`) and mode (`mode`), sent after each committed change.\n```json\n{\"type\": \"event\", \"topic\": \"orders:<orderId>\", \"event\": \"orderUpdated\", \"stream\": \"os_8d1f0c2a9b7e4f61a3c5d9e2b4f6a8c0\", \"seq\": 42, \"data\": {\"orderId\": \"…\", \"kind\": \"limit\", \"mode\": \"basic\", \"status\": \"partiallyFilled\", \"terminal\": false, \"version\": 5, \"…\": \"…\"}}\n```\n\n**Quote or price event:** `data` is the route's event data, named by `event`.\n```json\n{\"type\": \"event\", \"topic\": \"quotes\", \"stream\": \"qs_5b0e…\", \"seq\": 7, \"event\": \"pushedMarketQuote\", \"data\": {\"marketQuoteId\": \"mq_…\", \"replaces\": \"mq_…\", \"pushedAt\": \"2026-12-04T19:09:05.118Z\", \"…\": \"…\"}}\n{\"type\": \"event\", \"topic\": \"prices:BTC-USDT\", \"stream\": \"ps_91c2…\", \"seq\": 3, \"event\": \"snapshot\", \"data\": {\"base\": {\"asset\": \"BTC\"}, \"quote\": {\"asset\": \"USDT\"}, \"seq\": 3, \"…\": \"…\"}}\n```\n\n**Heartbeat:** every 30 seconds, each stream's current `seq` (browsers and most clients cannot see protocol pings). If no frame or heartbeat arrives for about 60 seconds, reconnect and resume.\n```json\n{\"type\": \"heartbeat\", \"at\": \"2026-12-03T10:01:00Z\", \"streams\": [{\"topic\": \"orders:*\", \"stream\": \"os_8d1f0c2a9b7e4f61a3c5d9e2b4f6a8c0\", \"seq\": 42}]}\n```\n\n**Re-read:**\n```json\n{\"type\": \"resync\", \"topic\": \"orders:*\", \"reason\": \"resumeUnavailable\"}\n{\"type\": \"resync\", \"topic\": \"orders:*\", \"reason\": \"missed\", \"stream\": \"os_c410…\", \"seq\": 0}\n```\n\n**Venue display (working orders):** when the venue's private stream reports a working order of the subscribed workspace (placed, filled, cancelled, expired), the server sends its view at once, before TetraFi has read and recorded the change. It is display only: recorded is always false, nothing is stored, and no webhook or signal follows it. The recorded change follows as the usual event frame (on the Binance spot testnet, about 1 to 2 s later). Figures are the venue's own decimal strings, null when the venue sent none; venueExecution and venueStatus are the venue's own values (an open set); asOf is the recorded order's own asOf, which a display frame never advances.\n```json\n{\"type\": \"orderDisplay\", \"topic\": \"orders:<orderId>\", \"data\": {\"orderId\": \"…\", \"recorded\": false, \"source\": \"venueStream\", \"venue\": \"binance-orderbook\", \"venueOrderId\": \"472457\", \"venueExecution\": \"…\", \"venueStatus\": \"…\", \"lastFillQuantity\": \"60\", \"lastFillPrice\": \"0.0863\", \"venueFilledQuantity\": \"60\", \"venueTime\": \"2026-11-28T19:12:47.886Z\", \"receivedAt\": \"2026-11-28T19:12:48.003Z\", \"asOf\": \"2026-11-28T19:12:40.512Z\"}}\n```\n\n**Error:**\n```json\n{\"type\": \"error\", \"code\": \"INVALID_TOPIC\", \"message\": \"...\"}\n```\n\n**Pong (response to client ping):**\n```json\n{\"type\": \"pong\"}\n```\n\n## Topics\n\n| Topic pattern | Description |\n|---|---|\n| `orders:<orderId>` | Each change of one order, as the whole order; for a working order also its venue display frames |\n| `orders:*` | Each change of every order visible to the authenticated `workspaceId`, as the whole order |\n| `quotes` | The event stream of one `POST /api/v1/quotes` body (`request`), a subscription included |\n| `prices:BASE-QUOTE` | The event stream of `GET /api/v1/prices/stream` for one pair, with `query` |\n\nThe `venue-trades:` topics are retired: subscribing answers `INVALID_TOPIC` naming `orders:`.\n\n## Connection limits\n\n- Max **5 concurrent connections per user per server process** (each API replica has its own cap)\n- Max **50 subscriptions per connection**\n- Idle connections closed after **5 minutes** of inactivity\n- Server sends a ping every **30 seconds**; reply with pong to keep alive\n- A server process that is shutting down (a deploy or rollout) closes its sockets with code **1001** (going away): reconnect and subscribe again\n- A socket subscribed to `orders:` whose order access is refused, checked on every order frame and every 30 s heartbeat (a revoked API key, a removed member, a lost order-read permission or scope) closes with code **1008** (policy violation): reconnect only with a credential that still reads orders. A momentary failure to read that access keeps the socket open (a frame due then is not sent)\n- A socket whose stream a newer connection resumed closes with code **4009** (stream taken over): do not reconnect it, the newer connection owns the stream\n\n## Error codes\n\n| Code | Meaning |\n|---|---|\n| `INVALID_TOPIC` | Topic string is malformed or uses an unknown prefix |\n| `SUBSCRIPTION_LIMIT` | Max 50 subscriptions per connection reached |\n| `INVALID_MESSAGE` | Message is not valid JSON or has unknown `type` |\n| `UNAUTHORIZED` | The session may not subscribe to this topic |\n| `ORDER_STREAM_UNAVAILABLE` | This server cannot stream order changes (it keeps no order log): read `GET /api/v1/orders` instead |\n| `AUTHORIZATION_UNAVAILABLE` | The socket's current access to a `quotes` or `prices:` topic could not be read: nothing opened; subscribe again shortly |\n",
+        "description": "Upgrades to a WebSocket that pushes each committed change of the workspace's orders, numbered so a dropped client resumes without a gap, and streams quotes and prices on the same socket. Send `X-API-Key` or `Authorization: Bearer` on the upgrade. Frames, resume and limits: the Stream order changes guide.",
         "operationId": "ws_handler",
         "parameters": [
           {
@@ -6355,7 +6355,7 @@
           {
             "name": "workspaceId",
             "in": "query",
-            "description": "Workspace scope for authenticated streams. Required for every topic of a session and must match the token/API-key workspace or an active membership.",
+            "description": "Workspace scope for authenticated streams. Required for every topic of a session and must match the token/API-key workspace or an active membership. An API key implies its own workspace; if it sends this, it must be its own.",
             "required": false,
             "schema": {
               "type": "string"
@@ -7180,7 +7180,7 @@
           "orders"
         ],
         "summary": "Adjust a working order",
-        "description": "Changes a working limit order's limit price, its total quantity, or both, at its venue. Send `limitPrice`, `quantity` (the new total, what already filled included, above it) or both. The answer is the order at once, with pendingAction adjust; once the venue confirms it reads its new terms. A venue that cancels and places a new order (Binance) gives the order a new venue order id in its children, keeps every fill on the order, and the order loses its place in the queue. If that venue cancels the order but refuses its new one, what was left of the order is cancelled and the order reads cancelled. Raising what the order needs at the venue reserves the extra funds now; lowering it releases them once the venue confirms. A paused venue account or a frozen workspace refuses an adjust; cancelling is always allowed. An adjust that raises the order's value (what already filled at its own price plus the new remainder at the new price, above the quantity times the limit price the order was counted at; for a sell, also more base sold) passes the checks a new order of that value passes: the member's trading step-up, the workspace's Treasury policy and the pre-trade compliance checks. A Treasury rule that would ask for approval refuses it, since a working order cannot wait for one. Lowering the value passes none of them again. It takes no precondition: the adjust acts on the order as it reads when it arrives, a change the order's current state forbids is refused (409 ORDER_NOT_ADJUSTABLE), and an If-Match sent anyway is ignored, never 412. Read the answer's limitPrice and quantity to see the terms it applied to.",
+        "description": "Changes a working limit order's limit price, its total quantity, or both, at its venue. The answer is the order at once with pendingAction adjust; it reads its new terms once the venue confirms. It takes no precondition: an If-Match sent is ignored, never 412.",
         "operationId": "adjust_order",
         "parameters": [
           {
@@ -7247,7 +7247,7 @@
             }
           },
           "202": {
-            "description": "Accepted: the order with pendingAction adjust. Read it, or follow its order events, for the venue's answer.",
+            "description": "Accepted: the order with pendingAction adjust. Read it, or follow its order events, for the venue's answer; its limitPrice and quantity are the terms the adjust applied to, judged against the order as it read when the adjust arrived.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7665,7 +7665,7 @@
           "orders"
         ],
         "summary": "Complete a held route",
-        "description": "Completes a held two-leg route order: its second leg is sent again, as a new child with the next attempt, from the middle asset the venue account holds (the order's next.middleAssetHeld). A route that sold an exact amount spends what is held: send no body to keep the route's own least receipt (pro rata to what is held), or one of minReceive (the least of the asset the route buys to receive for it) and slippageBps (how far below the second leg's quoted rate it may go). A route that buys an exact amount (it was quoted with buyAmount) whose first leg delivered in full receives exactly what it still owes and spends at most what is held: slippageBps caps that spend at what is owed over the second leg's quoted rate less the slippage, and a minReceive above what is owed is refused with 400 PROTECTION_NOT_ACCEPTED, nothing sent. If the venue refused that owed-only amount for size (next.middleAssetHeld.code BELOW_MIN_QUANTITY or BELOW_MIN_NOTIONAL), Complete spends what is held instead, receiving at least the bound. The answer is the order at once, working with its next absent while the leg runs; read it, or follow its order events. Filled: the order ends filled. Nothing within the bound: it is held again, its next.middleAssetHeld.code ROUTE_LEG_NOT_FILLED. To sell the middle asset back or keep it, cancel the order with heldAsset sellBack or keep.",
+        "description": "Completes a held two-leg route order: its second leg is sent again, as a new child, from the middle asset the venue account holds (next.middleAssetHeld). Send no body to keep the route's own bound, or one of minReceive and slippageBps. The answer is the order at once, working.",
         "operationId": "retry_order",
         "parameters": [
           {
@@ -7710,7 +7710,7 @@
         },
         "responses": {
           "202": {
-            "description": "Accepted: the order, working, its second leg on its way.",
+            "description": "Accepted: the order, its second leg sent again as a new child with the next attempt, working with its next absent while its second leg runs; read it, or follow its order events. Filled: the order ends filled. Nothing within the bound: it is held again, its next.middleAssetHeld.code ROUTE_LEG_NOT_FILLED. To sell the middle asset back or keep it, cancel the order with heldAsset sellBack or keep.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8098,7 +8098,7 @@
           "orders"
         ],
         "summary": "Cancel all working orders",
-        "description": "Cancels every working order of the workspace that the body names: all of them with `{}`, or those of one venue account (`accountId`, its account id `acct_…`) and pair (`base`, `quote`). Orders placed outside TetraFi are never touched. Each order is cancelled as its own cancel would cancel it, at most 500 per call; `remaining` says how many matching orders it left, so call it again until it reads 0. Or, with `clientOrderId` alone, the one order of the workspace that holds that reference, of any kind, cancelled exactly as `POST /orders/{orderId}/cancel` would cancel it and answered in the same parts: the order in `orderIds`, or in `refused` with the refusal its own cancel answers; a reference no order holds answers an empty list. Cancelling is allowed also while the workspace is frozen or the venue account is paused.",
+        "description": "Cancels the workspace's working orders that the body names: all with `{}`, or one venue account's and pair's, at most 500 per call; call again until `remaining` reads 0. `clientOrderId` alone cancels the one order holding it. Allowed while the workspace is frozen or the venue account is paused.",
         "operationId": "cancel_all_orders",
         "parameters": [
           {
@@ -9924,12 +9924,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "trades_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "trades_read"
             ]
           }
@@ -10282,12 +10282,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "trades_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "trades_read"
             ]
           }
@@ -10832,7 +10832,7 @@
           "treasury"
         ],
         "summary": "One inventory account with every position and its breakdown",
-        "description": "The account as the list shows it, under the same admission (a member without `view_wallets` reads only wallets whose resource policy permits their balances). A missing or hidden account is `ACCOUNT_NOT_FOUND`. A retired organisation wallet, which the list leaves out, still reads here with `retiredAt`, read-only. Registered external wallets with detail permission carry `ownership.status`: `proven`, `pending`, `notProven`, `noLongerHolds` or `unknown`, plus retained proof time, prover and signature method. A departed prover makes the proof no longer hold; failed evidence or membership reads are unknown. Organisation wallets and custody accounts carry no ownership field. A wallet originally created by a venue whitelist import carries `whitelistImport {venue, venueConnectionId, at}` from that import's registration; manual wallets carry none. Original hidden policies remain hidden. Provider observations are read-only facts, never signing authority. Privy owner sessions cannot be observed server-side; Turnkey has no per-wallet login session. No provider call is made. `include=controls` adds the account's control register as `included.controls[<accountId>]` (never inline as `controls`), projected exactly as its row in the list projects it; it is the only relation one account takes. An optional source the read could not reach is named in the account's `unreachable` (`balancesFreshness`: a custodian copy's freshness was unreadable, so `balancesFreshness` is absent; the balances still answer).",
+        "description": "The account as the list shows it, under the same admission: a member without `view_wallets` reads only wallets whose resource policy permits their balances. A missing or hidden account is `ACCOUNT_NOT_FOUND`. A retired organisation wallet, which the list omits, still reads here with `retiredAt`, read-only.",
         "operationId": "get_treasury_inventory_account",
         "parameters": [
           {
@@ -10856,7 +10856,7 @@
           {
             "name": "include",
             "in": "query",
-            "description": "`controls` adds the account's control register",
+            "description": "`controls` adds the account's control register as `included.controls[<accountId>]` (never inline as `controls`), projected exactly as its row in the list projects it; it is the only relation one account takes",
             "required": false,
             "schema": {
               "type": "string"
@@ -10865,7 +10865,7 @@
         ],
         "responses": {
           "200": {
-            "description": "",
+            "description": "The account, with every position and its breakdown. No provider call is made.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11648,22 +11648,22 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "treasury_read"
             ]
           },
           {
-            "bearer_auth": [
+            "api_key": [
               "settlements_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "treasury_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "settlements_read"
             ]
           }
@@ -11987,22 +11987,22 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "treasury_read"
             ]
           },
           {
-            "bearer_auth": [
+            "api_key": [
               "settlements_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "treasury_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "settlements_read"
             ]
           }
@@ -12546,12 +12546,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "treasury_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "treasury_read"
             ]
           }
@@ -13005,12 +13005,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "treasury_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "treasury_read"
             ]
           }
@@ -13439,12 +13439,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "treasury_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "treasury_read"
             ]
           }
@@ -13896,12 +13896,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "treasury_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "treasury_read"
             ]
           }
@@ -14350,12 +14350,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "treasury_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "treasury_read"
             ]
           }
@@ -14838,12 +14838,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "treasury_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "treasury_read"
             ]
           }
@@ -15168,12 +15168,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "fee_schedule_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "fee_schedule_read"
             ]
           }
@@ -15543,22 +15543,22 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "compliance_read"
             ]
           },
           {
-            "bearer_auth": [
+            "api_key": [
               "capabilities_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "compliance_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "capabilities_read"
             ]
           }
@@ -15908,12 +15908,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "webhooks_write"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "webhooks_write"
             ]
           }
@@ -16350,12 +16350,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "webhooks_write"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "webhooks_write"
             ]
           }
@@ -16695,12 +16695,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "webhooks_write"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "webhooks_write"
             ]
           }
@@ -17210,12 +17210,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "webhooks_write"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "webhooks_write"
             ]
           }
@@ -17523,12 +17523,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "webhooks_write"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "webhooks_write"
             ]
           }
@@ -17888,12 +17888,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "webhooks_write"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "webhooks_write"
             ]
           }
@@ -18332,12 +18332,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "webhooks_write"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "webhooks_write"
             ]
           }
@@ -18688,12 +18688,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "webhooks_write"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "webhooks_write"
             ]
           }
@@ -19072,12 +19072,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "webhooks_write"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "webhooks_write"
             ]
           }
@@ -19415,12 +19415,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "webhooks_write"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "webhooks_write"
             ]
           }
@@ -19785,12 +19785,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "settlements_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "settlements_read"
             ]
           }
@@ -20190,12 +20190,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "settlements_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "settlements_read"
             ]
           }
@@ -20557,12 +20557,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "settlements_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "settlements_read"
             ]
           }
@@ -20946,12 +20946,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "settlements_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "settlements_read"
             ]
           }
@@ -21308,12 +21308,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "settlements_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "settlements_read"
             ]
           }
@@ -21727,12 +21727,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "settlements_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "settlements_read"
             ]
           }
@@ -22131,12 +22131,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "settlements_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "settlements_read"
             ]
           }
@@ -22522,12 +22522,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "settlements_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "settlements_read"
             ]
           }
@@ -22899,12 +22899,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "settlements_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "settlements_read"
             ]
           }
@@ -23252,12 +23252,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "settlements_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "settlements_read"
             ]
           }
@@ -24405,22 +24405,22 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "orders_write"
             ]
           },
           {
-            "bearer_auth": [
+            "api_key": [
               "treasury_write"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "orders_write"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "treasury_write"
             ]
           }
@@ -24808,12 +24808,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "treasury_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "treasury_read"
             ]
           }
@@ -25161,12 +25161,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "treasury_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "treasury_read"
             ]
           }
@@ -25554,22 +25554,22 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "orders_write"
             ]
           },
           {
-            "bearer_auth": [
+            "api_key": [
               "treasury_write"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "orders_write"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "treasury_write"
             ]
           }
@@ -25582,7 +25582,7 @@
           "venue-connections"
         ],
         "summary": "Read one venue connection with its key's grant rows",
-        "description": "One of your workspace's venue connections: its venue and site, lifecycle, trading and withdrawal status, the checks per operation, and `capabilities`, one row per permission the venue reported for the connection's key (read, trade, withdrawal and the others), each with its result, when it was observed and when it expires; a key permission row lists every grant the venue reported in `grants`. `control` adds the venue's last good answers, the key's safety facts and any FIX sessions. List your venue accounts with `GET …/accounts?kind=venueAccount` and take each row's `connections[].connectionId`. A member reads it with View wallets, Place orders or Manage credentials. An API key or OAuth client needs `treasury_read` and the same permission now; it reads no key metadata (`keyFingerprint` and `credentialRevision` null), no removal preview (`control.disconnect`) and no recovery-only keys (`control.recoveryOnlyKeys`), and a funding link or wallet trading source naming an account it does not read is left out and named in `unreachable` (`PROGRAMMATIC_READ_WITHHELD`, `id` the connection). Another workspace's connection, or an unknown id, answers 404. Nothing here returns a key, secret, passphrase or FIX session credential. Connecting, replacing and removing a connection stay with a signed-in member.",
+        "description": "One of your workspace's venue connections: venue and site, lifecycle, trading and withdrawal status, checks per operation, and `capabilities`, each permission the venue reported for its key. `control` adds the venue's last good answers and the key's safety facts. It never returns a key, secret, passphrase or FIX session credential.",
         "operationId": "get_venue_connection",
         "parameters": [
           {
@@ -25597,7 +25597,7 @@
           {
             "name": "connectionId",
             "in": "path",
-            "description": "Opaque workspace-scoped connection identity",
+            "description": "Opaque workspace-scoped connection identity: list your venue accounts with `GET …/accounts?kind=venueAccount` and take each row's `connections[].connectionId`. Connecting, replacing and removing a connection stay with a signed-in member",
             "required": true,
             "schema": {
               "type": "string"
@@ -25796,7 +25796,7 @@
             }
           },
           "403": {
-            "description": "INSUFFICIENT_SCOPE for an API key or OAuth client without treasury_read; INSUFFICIENT_PERMISSION without View wallets, Place orders or Manage credentials; VENUE_CONNECTION_WORKSPACE_TYPE for a workspace that does not trade its own balance",
+            "description": "INSUFFICIENT_SCOPE for an API key or OAuth client without treasury_read; INSUFFICIENT_PERMISSION without View wallets, Place orders or Manage credentials (an API key or OAuth client needs that permission too, now); VENUE_CONNECTION_WORKSPACE_TYPE for a workspace that does not trade its own balance",
             "content": {
               "application/json": {
                 "schema": {
@@ -25826,7 +25826,7 @@
             }
           },
           "404": {
-            "description": "VENUE_CONNECTION_NOT_FOUND: no connection with this id in your workspace",
+            "description": "VENUE_CONNECTION_NOT_FOUND: no connection with this id in your workspace; another workspace's connection answers the same",
             "content": {
               "application/json": {
                 "schema": {
@@ -25992,12 +25992,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "treasury_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "treasury_read"
             ]
           }
@@ -26303,12 +26303,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "treasury_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "treasury_read"
             ]
           }
@@ -26618,12 +26618,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "treasury_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "treasury_read"
             ]
           }
@@ -26636,7 +26636,7 @@
           "credit"
         ],
         "summary": "Read the workspace's credit terms and headroom",
-        "description": "The workspace's credit terms with today's utilization: `intradayLimitUsd`, `utilizedTodayUsd` and `availableUsd` (the headroom to size orders against), `settlementCapUsd`, the networks and bridge it settles through, and when the intraday figure resets. Needs view_credit; an API key also needs `treasury_read`. `null` when the workspace has no credit terms yet. Changing the terms is for a signed-in member.",
+        "description": "The workspace's credit terms with today's utilization: `availableUsd` is the headroom to size orders against, until `resetsAt`. `null` when the workspace has no credit terms yet. Needs view_credit; an API key also needs `treasury_read`. Changing the terms is for a signed-in member.",
         "operationId": "get_credit_terms",
         "parameters": [
           {
@@ -26945,12 +26945,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "treasury_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "treasury_read"
             ]
           }
@@ -27320,12 +27320,12 @@
         },
         "security": [
           {
-            "bearer_auth": [
+            "api_key": [
               "orders_read"
             ]
           },
           {
-            "api_key": [
+            "bearer_auth": [
               "orders_read"
             ]
           }
@@ -27557,7 +27557,7 @@
       },
       "AdjustOrderRequest": {
         "type": "object",
-        "description": "The body of `POST /orders/{orderId}/adjust`: a working limit order's new limit price, its new\ntotal quantity, or both. A venue that cancels and replaces (Binance) places a new order at the\nvenue: the order keeps its id and its fills, gets a new venue order id and loses its place in\nthe queue.",
+        "description": "The body of `POST /orders/{orderId}/adjust`: a working limit order's new limit price, its new\ntotal quantity, or both. A venue that cancels and replaces (Binance) places a new order at the\nvenue: the order keeps its id and its fills, gets a new venue order id in its children and loses\nits place in the queue. If that venue cancels the order but refuses its new one, what was left\nof the order is cancelled and the order reads cancelled.\n\nRaising what the order needs at the venue reserves the extra funds now; lowering it releases\nthem once the venue confirms. A paused venue account or a frozen workspace refuses an adjust;\ncancelling is always allowed. An adjust that raises the order's value (what already filled at\nits own price plus the new remainder at the new price, above the quantity times the limit price\nthe order was counted at; for a sell, also more base sold) passes the checks a new order of that\nvalue passes: the member's trading step-up, the workspace's Treasury policy and the pre-trade\ncompliance checks. A Treasury rule that would ask for approval refuses it, since a working order\ncannot wait for one. Lowering the value passes none of them again. A change the order's current\nstate forbids is refused with 409 ORDER_NOT_ADJUSTABLE.",
         "properties": {
           "limitPrice": {
             "$ref": "#/components/schemas/DecimalAmount",
@@ -27565,7 +27565,7 @@
           },
           "quantity": {
             "$ref": "#/components/schemas/DecimalAmount",
-            "description": "The order's new total quantity in base asset, what already filled included: above what\nalready filled, on the venue's lot step."
+            "description": "The order's new total quantity in base asset, what already filled included: above what\nalready filled (else 422 ADJUST_BELOW_FILLED), on the venue's lot step."
           }
         },
         "additionalProperties": false
@@ -29957,7 +29957,8 @@
                     "type": "null"
                   },
                   {
-                    "$ref": "#/components/schemas/TradeApiKey"
+                    "$ref": "#/components/schemas/TradeApiKey",
+                    "description": "The API key that placed the order, when a key placed it."
                   }
                 ],
                 "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator."
@@ -29968,14 +29969,16 @@
                     "type": "null"
                   },
                   {
-                    "$ref": "#/components/schemas/OrderChannel"
+                    "$ref": "#/components/schemas/OrderChannel",
+                    "description": "How the order was placed: in the app or through the API."
                   }
                 ],
                 "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator."
               },
               "createdAt": {
                 "type": "string",
-                "format": "date-time"
+                "format": "date-time",
+                "description": "When the order was placed."
               },
               "custodyVaultAddress": {
                 "type": "string",
@@ -30008,7 +30011,8 @@
                 "description": "Legacy LP label; use venueName and executionMethod for venue display."
               },
               "lpSource": {
-                "type": "string"
+                "type": "string",
+                "description": "A display label for where the trade's liquidity came from."
               },
               "lpVenueId": {
                 "type": "string",
@@ -30031,7 +30035,8 @@
                 "description": "Who acts next: the same decision the order read carries."
               },
               "orderId": {
-                "type": "string"
+                "type": "string",
+                "description": "The order this trade row belongs to."
               },
               "orderKind": {
                 "$ref": "#/components/schemas/OrderKind",
@@ -30048,7 +30053,8 @@
                 "$ref": "#/components/schemas/RoutingPath"
               },
               "routingPathLabel": {
-                "type": "string"
+                "type": "string",
+                "description": "A display label for the order's routing path."
               },
               "settlementFacts": {
                 "$ref": "#/components/schemas/TradeRowSettlement",
@@ -30065,7 +30071,8 @@
               },
               "slippageBps": {
                 "type": "integer",
-                "format": "int64"
+                "format": "int64",
+                "description": "The trade's slippage against its quote, in basis points, when recorded;\ndeliveredBuyProvenance says whether it was measured."
               },
               "status": {
                 "$ref": "#/components/schemas/PublicOrderStatus",
@@ -31800,20 +31807,25 @@
         ],
         "properties": {
           "availableUsd": {
-            "type": "string"
+            "type": "string",
+            "description": "Today's headroom, the intraday limit less what is used, in US dollars: size orders against it."
           },
           "bridgeProvider": {
-            "type": "string"
+            "type": "string",
+            "description": "The bridge the workspace settles through between networks."
           },
           "intradayLimitUsd": {
-            "type": "string"
+            "type": "string",
+            "description": "How much the workspace may trade on credit in one day, in US dollars."
           },
           "lpFeeTier": {
-            "type": "string"
+            "type": "string",
+            "description": "The liquidity-provider fee tier the terms set."
           },
           "resetsAt": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When the intraday figure next resets to zero."
           },
           "revision": {
             "type": "integer",
@@ -31821,23 +31833,28 @@
             "description": "The terms' edit revision: it advances when a limit, tier, network or bridge changes,\nnever with utilization. Also the ETag; send it as If-Match on `PUT …/credit`."
           },
           "settlementCapUsd": {
-            "type": "string"
+            "type": "string",
+            "description": "The most one settlement may carry, in US dollars."
           },
           "settlementChains": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "The networks the workspace settles through."
           },
           "updatedAt": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When the terms last changed."
           },
           "utilizedTodayUsd": {
-            "type": "string"
+            "type": "string",
+            "description": "How much of today's intraday limit is already used, in US dollars."
           },
           "workspaceId": {
-            "type": "string"
+            "type": "string",
+            "description": "The workspace these terms belong to."
           }
         }
       },
@@ -38315,7 +38332,8 @@
             "description": "When the venue was asked."
           },
           "attemptId": {
-            "type": "string"
+            "type": "string",
+            "description": "The ask's id."
           },
           "childId": {
             "type": "string",
@@ -38428,16 +38446,18 @@
             "description": "The refusal's stable code, as the order's own cancel would answer it."
           },
           "message": {
-            "type": "string"
+            "type": "string",
+            "description": "The refusal in words."
           },
           "orderId": {
-            "type": "string"
+            "type": "string",
+            "description": "The order that was not cancelled."
           }
         }
       },
       "OrderCancelAllRequest": {
         "type": "object",
-        "description": "`POST /orders:cancel`: which of the workspace's working orders to cancel. Every field narrows;\nnone cancels every working order of the workspace. Orders placed outside TetraFi are never\ntouched.",
+        "description": "`POST /orders:cancel`: which of the workspace's working orders to cancel. Every field narrows;\nnone cancels every working order of the workspace. Orders placed outside TetraFi are never\ntouched. Each order is cancelled as its own cancel would cancel it.",
         "properties": {
           "accountId": {
             "type": "string",
@@ -38449,7 +38469,7 @@
           },
           "clientOrderId": {
             "type": "string",
-            "description": "Cancel the one order of this workspace that holds this reference, of any kind, as its own\ncancel would (`POST /orders/{orderId}/cancel`). Sent alone: with `accountId`, `base` or `quote`\nit answers 400 INVALID_REQUEST naming clientOrderId. A reference no order holds answers an\nempty list; one a placement still in flight holds answers 409 ORDER_IN_PROGRESS."
+            "description": "Cancel the one order of this workspace that holds this reference, of any kind, as its own\ncancel would (`POST /orders/{orderId}/cancel`). Sent alone: with `accountId`, `base` or `quote`\nit answers 400 INVALID_REQUEST naming clientOrderId. The order is answered in the same parts:\nin orderIds, or in refused with the refusal its own cancel answers. A reference no order holds\nanswers an empty list; one a placement still in flight holds answers 409 ORDER_IN_PROGRESS."
           },
           "quote": {
             "type": "string",
@@ -39783,7 +39803,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/OrderFill"
-            }
+            },
+            "description": "This page's fills, each the same object as the order's fills."
           },
           "nextCursor": {
             "type": [
@@ -40449,7 +40470,8 @@
         ],
         "properties": {
           "orderId": {
-            "type": "string"
+            "type": "string",
+            "description": "The order whose own read failed."
           },
           "reason": {
             "type": "string",
@@ -40496,7 +40518,8 @@
             "description": "The refusal's or the unanswered cancel's recorded code (for example `VENUE_NO_ANSWER`);\nabsent when none was recorded, and for a reason under which no cancel was sent (past the\nper-call limit, or held by a rate limit)."
           },
           "orderId": {
-            "type": "string"
+            "type": "string",
+            "description": "The order still working."
           },
           "reason": {
             "$ref": "#/components/schemas/OrderNotStoppedReason"
@@ -41189,7 +41212,8 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/OrderStepAuthority"
+                "$ref": "#/components/schemas/OrderStepAuthority",
+                "description": "Which owner-granted authority produced the step's signature or send; absent before one did."
               }
             ],
             "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator."
@@ -41249,7 +41273,8 @@
               "string",
               "null"
             ],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When the step was signed, sent or refused; absent while it waits."
           },
           "legId": {
             "type": "string",
@@ -41268,10 +41293,12 @@
             "description": "CAIP-2 network of the step's wallet and transaction."
           },
           "organisationWalletId": {
-            "type": "string"
+            "type": "string",
+            "description": "The organisation wallet that signs the step."
           },
           "payloadDigest": {
-            "type": "string"
+            "type": "string",
+            "description": "The digest of the exact payload the wallet signs."
           },
           "purpose": {
             "$ref": "#/components/schemas/ClientStepPurpose"
@@ -41318,7 +41345,8 @@
             "$ref": "#/components/schemas/OrderStepStatus"
           },
           "stepId": {
-            "type": "string"
+            "type": "string",
+            "description": "The step's id."
           },
           "summary": {
             "$ref": "#/components/schemas/OrderStepSummary",
@@ -41795,7 +41823,8 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/WalletStepAmount"
+                "$ref": "#/components/schemas/WalletStepAmount",
+                "description": "The least the step must receive, when it receives."
               }
             ],
             "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator."
@@ -41806,7 +41835,8 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/WalletStepAmount"
+                "$ref": "#/components/schemas/WalletStepAmount",
+                "description": "What the step pays from the wallet, when it pays."
               }
             ],
             "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator."
@@ -41851,13 +41881,15 @@
           "broadcastAttempts": {
             "type": "integer",
             "format": "int32",
+            "description": "How many times the transaction was handed to the network.",
             "minimum": 0
           },
           "failureCode": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The send's failure code, when it failed."
           },
           "failureData": {
             "type": [
@@ -41871,7 +41903,8 @@
               "string",
               "null"
             ],
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When the transaction was first handed to the network."
           },
           "landed": {
             "oneOf": [
@@ -41891,6 +41924,7 @@
               "null"
             ],
             "format": "int64",
+            "description": "The block the transaction was mined in, once mined.",
             "minimum": 0
           },
           "provider": {
@@ -41900,7 +41934,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "The signing provider's own reference for the send, when it gave one."
           },
           "replacementFailureCode": {
             "type": [
@@ -42124,7 +42159,8 @@
                 "description": "Block-explorer URL for `hash` when TetraFi knows the chain's explorer; when absent, the\nclient falls back to its own per-chain explorer list."
               },
               "hash": {
-                "type": "string"
+                "type": "string",
+                "description": "The transaction's hash, in the network's native encoding."
               },
               "label": {
                 "type": "string",
@@ -45023,7 +45059,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CorridorEstimate"
-            }
+            },
+            "description": "The historical estimates, one per corridor, source and fee basis recently observed."
           },
           "corridorEstimatesConnection": {
             "oneOf": [
@@ -46204,6 +46241,7 @@
           "count": {
             "type": "integer",
             "format": "int32",
+            "description": "How many of the venue's pools on the pair this cause withholds.",
             "minimum": 0
           }
         }
@@ -46217,7 +46255,8 @@
         ],
         "properties": {
           "cause": {
-            "type": "string"
+            "type": "string",
+            "description": "The floor's cause for this pool, from the same open set as each cause entry."
           },
           "pool": {
             "$ref": "#/components/schemas/PricePool"
@@ -47792,7 +47831,8 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/SourceOption"
-                }
+                },
+                "description": "The wallets and accounts offered as this quote's trading source, funding account or delivery\ntarget, grouped by kind; empty when there is nothing to choose."
               },
               "sourceRefusal": {
                 "$ref": "#/components/schemas/QuoteTradingSourceRefusal"
@@ -47935,6 +47975,7 @@
           "seconds": {
             "type": "integer",
             "format": "int64",
+            "description": "The estimated time to delivery, in seconds.",
             "minimum": 0
           }
         }
@@ -48183,16 +48224,19 @@
           "requiredSamples": {
             "type": "integer",
             "format": "int64",
+            "description": "How many samples the figures need before they are shown.",
             "minimum": 0
           },
           "samples": {
             "type": "integer",
             "format": "int64",
+            "description": "How many firm answers the figure is measured on.",
             "minimum": 0
           },
           "windowSeconds": {
             "type": "integer",
             "format": "int64",
+            "description": "The look-back window the samples come from, in seconds.",
             "minimum": 0
           },
           "withinP90AbsBps": {
@@ -52437,16 +52481,16 @@
       },
       "RetryOrderRequest": {
         "type": "object",
-        "description": "The body of `POST /orders/{orderId}/retry`, optional: the bound of the held route order's\nsecond leg sent again for what is held. At most one field.",
+        "description": "The body of `POST /orders/{orderId}/retry`, optional: the bound of the held route order's\nsecond leg sent again for what is held. At most one field.\n\nA route that sold an exact amount spends what is held; no body keeps the route's own least\nreceipt, pro rata to what is held. A route that buys an exact amount (it was quoted with\nbuyAmount) whose first leg delivered in full receives exactly what it still owes and spends at\nmost what is held. If the venue refused that owed-only amount for size (next.middleAssetHeld.code\nBELOW_MIN_QUANTITY or BELOW_MIN_NOTIONAL), the retry spends what is held instead, receiving at\nleast the bound.",
         "properties": {
           "minReceive": {
             "$ref": "#/components/schemas/DecimalAmount",
-            "description": "The least of the asset the route buys to receive for what is held, in that asset."
+            "description": "The least of the asset the route buys to receive for what is held, in that asset. On a route\nthat buys an exact amount, a minReceive above what is still owed is refused with 400\nPROTECTION_NOT_ACCEPTED, and nothing is sent."
           },
           "slippageBps": {
             "type": "integer",
             "format": "int32",
-            "description": "How far below the second leg's quoted rate the trade may go, in basis points. Absent with no\nminReceive: the route's own least receipt, pro rata to what is held.",
+            "description": "How far below the second leg's quoted rate the trade may go, in basis points. Absent with no\nminReceive: the route's own least receipt, pro rata to what is held. On a route that buys an\nexact amount it caps the spend at what is owed over the second leg's quoted rate less the\nslippage.",
             "minimum": 0
           }
         },
@@ -53424,7 +53468,8 @@
                 "description": "Exact decimal asset units, never a floating-point number."
               },
               "asset": {
-                "type": "string"
+                "type": "string",
+                "description": "The asset owed."
               },
               "closure": {
                 "oneOf": [
@@ -53447,7 +53492,8 @@
               },
               "dueAt": {
                 "type": "string",
-                "format": "date-time"
+                "format": "date-time",
+                "description": "When the obligation is due; dueBasis says how to read it."
               },
               "dueBasis": {
                 "$ref": "#/components/schemas/ObligationDueBasis",
@@ -53461,10 +53507,12 @@
                   "string",
                   "null"
                 ],
-                "format": "date-time"
+                "format": "date-time",
+                "description": "When the obligation was met in full; null until then."
               },
               "obligationId": {
-                "type": "string"
+                "type": "string",
+                "description": "The obligation's id."
               },
               "origin": {
                 "$ref": "#/components/schemas/ObligationOrigin"
@@ -53477,33 +53525,40 @@
               },
               "policyVersion": {
                 "type": "integer",
-                "format": "int64"
+                "format": "int64",
+                "description": "The version of the deadline policy the obligation is held to."
               },
               "readAt": {
                 "type": "string",
-                "format": "date-time"
+                "format": "date-time",
+                "description": "When this read was taken."
               },
               "remainingAmount": {
                 "$ref": "#/components/schemas/DecimalAmount"
               },
               "revision": {
                 "type": "integer",
-                "format": "int64"
+                "format": "int64",
+                "description": "The obligation's revision: it advances when the obligation changes."
               },
               "status": {
                 "$ref": "#/components/schemas/ObligationState"
               },
               "tradeId": {
-                "type": "string"
+                "type": "string",
+                "description": "The trade the obligation comes from, when it comes from one."
               },
               "venueAccountId": {
-                "type": "string"
+                "type": "string",
+                "description": "The venue account the obligation settles."
               },
               "windowId": {
-                "type": "string"
+                "type": "string",
+                "description": "The settlement window the obligation belongs to, when it belongs to one."
               },
               "workspaceId": {
-                "type": "string"
+                "type": "string",
+                "description": "The workspace the obligation belongs to."
               }
             }
           }
@@ -54968,14 +55023,16 @@
                   "string",
                   "null"
                 ],
-                "format": "date-time"
+                "format": "date-time",
+                "description": "The scheduled settlement completion time, or null when no fixed time is specified."
               },
               "cutoffAt": {
                 "type": [
                   "string",
                   "null"
                 ],
-                "format": "date-time"
+                "format": "date-time",
+                "description": "The trade cutoff, or null when no separate cutoff is specified."
               },
               "failure": {
                 "oneOf": [
@@ -54983,7 +55040,8 @@
                     "type": "null"
                   },
                   {
-                    "$ref": "#/components/schemas/SettlementRefusal"
+                    "$ref": "#/components/schemas/SettlementRefusal",
+                    "description": "Why the window could not settle, when it failed."
                   }
                 ],
                 "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator."
@@ -54997,22 +55055,27 @@
                   "string",
                   "null"
                 ],
-                "format": "date-time"
+                "format": "date-time",
+                "description": "The scheduled payment deadline, or null when no fixed deadline is specified."
               },
               "readAt": {
                 "type": "string",
-                "format": "date-time"
+                "format": "date-time",
+                "description": "When this read was taken."
               },
               "scheduleId": {
-                "type": "string"
+                "type": "string",
+                "description": "The schedule that produced this window."
               },
               "scheduleVersion": {
                 "type": "integer",
-                "format": "int64"
+                "format": "int64",
+                "description": "The version of the schedule that produced this window."
               },
               "snapshotAt": {
                 "type": "string",
-                "format": "date-time"
+                "format": "date-time",
+                "description": "When the window's position was snapshotted."
               },
               "statement": {
                 "oneOf": [
@@ -55020,16 +55083,19 @@
                     "type": "null"
                   },
                   {
-                    "$ref": "#/components/schemas/IndicativeStatement"
+                    "$ref": "#/components/schemas/IndicativeStatement",
+                    "description": "The window's indicative statement, when one was built."
                   }
                 ],
                 "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator."
               },
               "status": {
-                "type": "string"
+                "type": "string",
+                "description": "Where the window stands in its settlement lifecycle."
               },
               "windowId": {
-                "type": "string"
+                "type": "string",
+                "description": "The window's id."
               }
             }
           }
@@ -56273,7 +56339,8 @@
                 "$ref": "#/components/schemas/TradeKind"
               },
               "tradeId": {
-                "type": "string"
+                "type": "string",
+                "description": "The trade's id: an order id, or a venue trade's operation id. The trade read takes it as its tradeId."
               },
               "projection": {
                 "$ref": "#/components/schemas/TradeProjection"
@@ -57631,7 +57698,8 @@
                 "$ref": "#/components/schemas/TradeKind"
               },
               "tradeId": {
-                "type": "string"
+                "type": "string",
+                "description": "The trade's id: an order id, or a venue trade's operation id. The trade read takes it as its tradeId."
               },
               "projection": {
                 "$ref": "#/components/schemas/TradeProjection"
@@ -59999,7 +60067,7 @@
             "properties": {
               "control": {
                 "$ref": "#/components/schemas/VenueConnectionControl",
-                "description": "The connection's control facts: the venue's last good answers, the key's safety facts and\nFIX sessions, and, for a member's session, the removal preview and recovery-only keys."
+                "description": "The connection's control facts: the venue's last good answers, the key's safety facts and\nFIX sessions, and, for a member's session, the removal preview (`control.disconnect`) and\nrecovery-only keys (`control.recoveryOnlyKeys`), which an API key or OAuth client never reads."
               },
               "unreachable": {
                 "type": "array",
@@ -64923,7 +64991,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/StreamPatch"
-            }
+            },
+            "description": "The changes since the pair's previous frame, applied in order."
           },
           "quote": {
             "$ref": "#/components/schemas/PricesPairSide"
@@ -64931,6 +65000,7 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The pair's frame number: one above the frame these changes apply to.",
             "minimum": 0
           }
         }
@@ -65128,13 +65198,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The stream's current seq: the number of its last frame sent.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic's stream id."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The subscribed topic."
           }
         }
       },
@@ -65171,10 +65244,12 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The last seq the client applied on that stream.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The stream id the client was reading."
           }
         }
       },
@@ -70223,7 +70298,8 @@
         ],
         "properties": {
           "grantId": {
-            "type": "string"
+            "type": "string",
+            "description": "The signing grant used."
           },
           "kind": {
             "type": "string",
@@ -70244,7 +70320,8 @@
         ],
         "properties": {
           "authorizationId": {
-            "type": "string"
+            "type": "string",
+            "description": "The owner's authorization for this step."
           },
           "kind": {
             "type": "string",
@@ -70273,7 +70350,8 @@
             "description": "New values may be added; treat unknown values as other."
           },
           "userId": {
-            "type": "string"
+            "type": "string",
+            "description": "The member whose connected wallet broadcast the step."
           }
         }
       },
@@ -70434,10 +70512,12 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Safe structured detail of the failure, when recorded; never a provider response body."
           },
           "reason": {
-            "type": "string"
+            "type": "string",
+            "description": "Why the transaction could not be prepared, a stable token."
           }
         }
       },
@@ -70462,10 +70542,12 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Safe structured detail of the refusal, when recorded; never a provider response body."
           },
           "reason": {
-            "type": "string"
+            "type": "string",
+            "description": "Why the wallet refused to send, a stable token."
           }
         }
       },
@@ -70588,7 +70670,8 @@
             "description": "New values may be added; treat unknown values as other."
           },
           "field": {
-            "type": "string"
+            "type": "string",
+            "description": "The step's field that fell outside the grant or the accepted quote."
           }
         }
       },
@@ -71801,7 +71884,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/RouteHeldChoice"
-            }
+            },
+            "description": "The transitions the server accepts now; empty while the held amount is not final."
           },
           "code": {
             "type": "string",
@@ -71823,7 +71907,8 @@
             "description": "New values may be added; treat unknown values as other."
           },
           "legId": {
-            "type": "string"
+            "type": "string",
+            "description": "The route leg that did not complete: the second leg."
           }
         }
       },
@@ -76915,10 +77000,12 @@
             "description": "On `quotes`: the `POST /api/v1/quotes` body, the same object that route takes. Sending\nthe same body again on this socket renews the subscription with market quotes only."
           },
           "resumeFrom": {
-            "$ref": "#/components/schemas/WsResumePoint"
+            "$ref": "#/components/schemas/WsResumePoint",
+            "description": "On an orders topic: the stream and last seq applied, to resume after a drop."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic to subscribe: orders, a colon and an order id (or a star for every order); quotes;\nor prices, a colon and the pair as BASE-QUOTE."
           },
           "type": {
             "type": "string",
@@ -76937,7 +77024,8 @@
         ],
         "properties": {
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic to stop, as it was subscribed."
           },
           "type": {
             "type": "string",
@@ -76989,13 +77077,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The frame's number on its stream, rising by exactly 1 per frame for this connection.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic's stream id, once the topic opened."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The subscribed topic this frame belongs to."
           }
         }
       },
@@ -77022,13 +77113,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The frame's number on its stream, rising by exactly 1 per frame for this connection.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic's stream id, once the topic opened."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The subscribed topic this frame belongs to."
           }
         }
       },
@@ -77055,13 +77149,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The frame's number on its stream, rising by exactly 1 per frame for this connection.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic's stream id, once the topic opened."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The subscribed topic this frame belongs to."
           }
         }
       },
@@ -77088,13 +77185,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The frame's number on its stream, rising by exactly 1 per frame for this connection.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic's stream id, once the topic opened."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The subscribed topic this frame belongs to."
           }
         }
       },
@@ -77121,13 +77221,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The frame's number on its stream, rising by exactly 1 per frame for this connection.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic's stream id, once the topic opened."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The subscribed topic this frame belongs to."
           }
         }
       },
@@ -77154,13 +77257,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The frame's number on its stream, rising by exactly 1 per frame for this connection.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic's stream id, once the topic opened."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The subscribed topic this frame belongs to."
           }
         }
       },
@@ -77187,13 +77293,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The frame's number on its stream, rising by exactly 1 per frame for this connection.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic's stream id, once the topic opened."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The subscribed topic this frame belongs to."
           }
         }
       },
@@ -77220,13 +77329,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The frame's number on its stream, rising by exactly 1 per frame for this connection.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic's stream id, once the topic opened."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The subscribed topic this frame belongs to."
           }
         }
       },
@@ -77253,13 +77365,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The frame's number on its stream, rising by exactly 1 per frame for this connection.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic's stream id, once the topic opened."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The subscribed topic this frame belongs to."
           }
         }
       },
@@ -77286,13 +77401,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The frame's number on its stream, rising by exactly 1 per frame for this connection.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic's stream id, once the topic opened."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The subscribed topic this frame belongs to."
           }
         }
       },
@@ -77323,13 +77441,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The frame's number on its stream, rising by exactly 1 per frame for this connection.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic's stream id, once the topic opened."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The subscribed topic this frame belongs to."
           }
         }
       },
@@ -77356,13 +77477,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The frame's number on its stream, rising by exactly 1 per frame for this connection.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic's stream id, once the topic opened."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The subscribed topic this frame belongs to."
           }
         }
       },
@@ -77389,13 +77513,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The frame's number on its stream, rising by exactly 1 per frame for this connection.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic's stream id, once the topic opened."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The subscribed topic this frame belongs to."
           }
         }
       },
@@ -77422,13 +77549,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The frame's number on its stream, rising by exactly 1 per frame for this connection.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic's stream id, once the topic opened."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The subscribed topic this frame belongs to."
           }
         }
       },
@@ -77455,13 +77585,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The frame's number on its stream, rising by exactly 1 per frame for this connection.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic's stream id, once the topic opened."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The subscribed topic this frame belongs to."
           }
         }
       },
@@ -77488,13 +77621,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The frame's number on its stream, rising by exactly 1 per frame for this connection.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic's stream id, once the topic opened."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The subscribed topic this frame belongs to."
           }
         }
       },
@@ -77521,13 +77657,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The frame's number on its stream, rising by exactly 1 per frame for this connection.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic's stream id, once the topic opened."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The subscribed topic this frame belongs to."
           }
         }
       },
@@ -77554,13 +77693,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The frame's number on its stream, rising by exactly 1 per frame for this connection.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic's stream id, once the topic opened."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The subscribed topic this frame belongs to."
           }
         }
       },
@@ -77587,13 +77729,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The frame's number on its stream, rising by exactly 1 per frame for this connection.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic's stream id, once the topic opened."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The subscribed topic this frame belongs to."
           }
         }
       },
@@ -77606,18 +77751,22 @@
         ],
         "properties": {
           "resumed": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "True when the subscription resumed an earlier stream, so every missed change follows."
           },
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The number the stream's frames continue from: 0 on a new stream.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The stream id the topic's frames are numbered on."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic that was subscribed."
           },
           "type": {
             "type": "string",
@@ -77638,7 +77787,8 @@
         ],
         "properties": {
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic that was unsubscribed."
           },
           "type": {
             "type": "string",
@@ -77685,10 +77835,12 @@
         ],
         "properties": {
           "data": {
-            "type": "object"
+            "type": "object",
+            "description": "The venue's display-only view of the working order, as this frame's description lists it."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The order topic the display belongs to."
           },
           "type": {
             "type": "string",
@@ -77710,10 +77862,12 @@
         ],
         "properties": {
           "code": {
-            "type": "string"
+            "type": "string",
+            "description": "The refusal's stable code, an open set."
           },
           "message": {
-            "type": "string"
+            "type": "string",
+            "description": "What was refused, in words."
           },
           "type": {
             "type": "string",
@@ -77755,13 +77909,16 @@
           "seq": {
             "type": "integer",
             "format": "int64",
+            "description": "The number the new stream continues from.",
             "minimum": 0
           },
           "stream": {
-            "type": "string"
+            "type": "string",
+            "description": "The new stream id the topic continues on."
           },
           "topic": {
-            "type": "string"
+            "type": "string",
+            "description": "The topic to re-read; absent when every subscribed topic must be re-read."
           },
           "type": {
             "type": "string",
@@ -77784,13 +77941,15 @@
         "properties": {
           "at": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When the server sent the heartbeat."
           },
           "streams": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WsStreamPosition"
-            }
+            },
+            "description": "Each open stream's current position."
           },
           "type": {
             "type": "string",
@@ -77850,7 +78009,8 @@
             ],
             "properties": {
               "tradeId": {
-                "type": "string"
+                "type": "string",
+                "description": "The trade's id: an order id, or a venue trade's operation id. The trade read takes it as its tradeId."
               }
             }
           }
@@ -77904,7 +78064,8 @@
             ],
             "properties": {
               "tradeId": {
-                "type": "string"
+                "type": "string",
+                "description": "The trade's id: an order id, or a venue trade's operation id. The trade read takes it as its tradeId."
               }
             }
           }
@@ -78096,7 +78257,8 @@
             ],
             "properties": {
               "tradeId": {
-                "type": "string"
+                "type": "string",
+                "description": "The trade's id: an order id, or a venue trade's operation id. The trade read takes it as its tradeId."
               }
             }
           }
@@ -78150,7 +78312,8 @@
             ],
             "properties": {
               "tradeId": {
-                "type": "string"
+                "type": "string",
+                "description": "The trade's id: an order id, or a venue trade's operation id. The trade read takes it as its tradeId."
               }
             }
           }
