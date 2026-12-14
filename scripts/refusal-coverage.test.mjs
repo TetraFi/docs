@@ -6,7 +6,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { declaredCodes, documentedCodes, documentedSiteCodes, generatedCodes, main, withheldCodes } from './refusal-coverage.mjs';
 
-const page = readFileSync(path.join(import.meta.dirname, '..', 'trade', 'errors.mdx'), 'utf8');
+// A hand-written refusal table of the shape the guides use, so the rules are tested apart from any page's
+// current wording (a page trimmed to its budget once took every test's rows with it).
+const page = ['## Errors you may see', '', '| Code | What it means and what to do |', '| --- | --- |',
+  ...['WORKSPACE_REQUIRED', 'AUTH_REQUIRED', 'RATE_LIMITED', 'IP_NOT_ALLOWED', 'QUOTE_ALREADY_ORDERED']
+    .map((code, i) => `| \`${[403, 401, 429, 403, 409][i]} ${code}\` | Why, and what to do. |`), ''].join('\n');
 const rows = [...documentedCodes(page)];
 // One entry per code, as scripts/sync-contract.mjs writes it on an area page (reference/errors/<area>.mdx).
 const entry = (code, shown = code, sent = '') => `<span id="${code}" style={{ scrollMarginTop: '10rem' }}></span><code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>${shown.replace(/_/g, '_<wbr />')}</code> · 400 · Retry: no${sent}<br />Meaning.<br />**Do:** Fix it.`;
@@ -38,8 +42,8 @@ function run(codes, { generated = rows, documented = page } = {}) {
 
 test('the guides have refusal rows to compare', () => {
   for (const code of ['WORKSPACE_REQUIRED', 'AUTH_REQUIRED', 'RATE_LIMITED', 'IP_NOT_ALLOWED']) assert.ok(rows.includes(code), code);
-  const site = documentedSiteCodes(path.join(import.meta.dirname, '..'));
-  for (const code of ['ASSET_UNKNOWN', 'SAME_ASSET_NEEDS_NETWORK', 'QUOTE_ALREADY_ORDERED', 'WORKSPACE_REQUIRED']) assert.ok(site.has(code), code);
+  // The site itself still has hand-written refusal rows for the gate to compare.
+  assert.ok(documentedSiteCodes(path.join(import.meta.dirname, '..')).size > 0);
 });
 
 test('a refusal table on any guide page is checked', () => {
@@ -122,7 +126,7 @@ test('only an entry head whose shown name is its anchor counts as a generated co
 });
 
 test('hand-written refusal tables are checked, but source reasons and prose are not', () => {
-  const documented = page.replace('## Refusals on any request', '## Refusals on any request\n| Code | Meaning |\n| `EXTRA_TABLE_CODE` | x |');
+  const documented = `${page}\n## Refusals on any request\n| Code | Meaning |\n| --- | --- |\n| \`EXTRA_TABLE_CODE\` | x |\n`;
   const result = run({ codes: rows }, { documented: `${documented}\nMention \`PROSE_ONLY_CODE\`.` });
   assert.equal(result.status, 1, result.stdout);
   assert.match(result.stdout, /^REFUSAL_UNKNOWN EXTRA_TABLE_CODE$/m);

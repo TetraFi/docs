@@ -546,7 +546,7 @@ export function pageReads(text, { operationOf = () => null, regionOps = new Map(
       const raw = token[0];
       if (raw.endsWith(':')) {
         const key = JSON.parse(raw.slice(0, raw.lastIndexOf(':')).trim());
-        if (key === '...') continue;
+        if (key === '...' || key === '…') continue; // a placeholder for the fields left out (docs-standards §8)
         const frame = stack.at(-1); if (!frame) continue;
         frame.key = key;
         const parts = stack.flatMap((entry) => entry.type === 'array' ? [ARRAY] : entry.key ? [entry.key] : []);

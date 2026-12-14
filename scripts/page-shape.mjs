@@ -7,8 +7,8 @@
 //      The type comes from the page's top-level Guides group (GROUP_TYPES), or PAGE_TYPES for a page that
 //      differs from its group. TYPE_BUDGETS, in prose words:
 //        quickstart   600  one runnable path: key, price, quote, order, status
-//        how-to       800  one task: Goal, What you need, Steps, Result, Errors you may see, Next
-//        concept     1100  one idea, explained once; every other page links to it
+//        how-to       600  one task: Goal, What you need, Steps, Result, Errors you may see, Next
+//        concept      900  one idea, explained once; every other page links to it
 //        recipe       900  one end-to-end scenario that strings several tasks together
 //      Why total words (2026-12-14): the earlier rule counted only words visible before anything was
 //      opened, which pushed content into accordions (574 of them) instead of off the page. Folding text
@@ -51,7 +51,7 @@ import { pathToFileURL } from 'node:url';
 const root = process.env.TETRAFI_DOCS_ROOT ?? path.resolve(import.meta.dirname, '..');
 const update = process.argv.includes('--update');
 const PAGE_BUDGET = 350;
-const TYPE_BUDGETS = { quickstart: 600, 'how-to': 800, concept: 1100, recipe: 900 };
+const TYPE_BUDGETS = { quickstart: 600, 'how-to': 600, concept: 900, recipe: 900 };
 const GROUP_TYPES = { 'Get started': 'how-to', Concepts: 'concept', 'How-to': 'how-to', Recipes: 'recipe' };
 const PAGE_TYPES = { quickstart: 'quickstart', overview: 'concept' };
 const ACCORDION_LIMIT = 4;

@@ -7,8 +7,8 @@ words (everything a reader can open, accordion bodies included; code blocks excl
 | Type | Budget | One page is |
 | --- | --- | --- |
 | quickstart | 600 | one runnable path: key, price, quote, order, status |
-| how-to | 800 | one task, start to finish |
-| concept | 1,100 | one idea, explained once; every other page links to it |
+| how-to | 600 | one task, start to finish |
+| concept | 900 | one idea, explained once; every other page links to it |
 | recipe | 900 | one end-to-end scenario that strings several tasks together |
 
 Worked examples: `trade/market-orders.mdx` (how-to) and `trade/order-status.mdx` (concept).

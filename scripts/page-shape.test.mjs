@@ -108,10 +108,10 @@ test('a guide counts accordion bodies and its longest view, never code', () => {
   assert.equal(guideWords(page), 4 + 3);
 });
 
-test('a how-to over 800 words, with field tags or too many accordions fails', () => {
-  const long = `---\ntitle: "G"\n---\n${Array.from({ length: 801 }, (_, i) => `w${i}`).join(' ')}\n`;
+test('a how-to over 600 words, with field tags or too many accordions fails', () => {
+  const long = `---\ntitle: "G"\n---\n${Array.from({ length: 601 }, (_, i) => `w${i}`).join(' ')}\n`;
   const over = site({ lead: '', specFacts: {}, guide: long })();
-  assert.match(over.output, /PAGE_OVER_BUDGET guide 801 words, how-to budget 800/);
+  assert.match(over.output, /PAGE_OVER_BUDGET guide 601 words, how-to budget 600/);
   const fields = site({ lead: '', specFacts: {}, guide: '<ParamField body="a" type="string">A.</ParamField>\n' })();
   assert.match(fields.output, /GUIDE_FIELD_TAG guide 1/);
   const folded = site({ lead: '', specFacts: {}, guide: '<Accordion title="a">b</Accordion>\n'.repeat(5) })();
