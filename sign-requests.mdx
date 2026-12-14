@@ -9,10 +9,37 @@ import SignRequest from '/snippets/samples/sign-request.mdx';
 
 Every [venue-trading key](/authentication#trade-on-your-venue-accounts) signs each request with its request-signing secret. An unsigned request answers `401 AUTH_REQUIRED` with `details.reason` `signatureRequired`.
 
-## What you need
+## The headers
 
-- **A signing key:** its API key and its request-signing secret, both shown once when the key was created ([Authenticate](/authentication)).
-- **A clock in sync:** keep your servers NTP-synced.
+| Header | Value |
+| --- | --- |
+| `X-Timestamp` | Unix time in seconds, within 300 seconds of TetraFi's clock; a write at most 10 seconds ahead. |
+| `X-Nonce` | Writes only (`POST`, `PUT`, `PATCH`, `DELETE`): a fresh random value, 16 to 128 characters of `A-Z`, `a-z`, `0-9`, `-` and `_`. |
+| `X-Signature` | Lower-case hexadecimal HMAC-SHA256 of the string to sign, keyed with the secret's 32 bytes: decode its 64 hexadecimal characters first. |
+
+**The samples sign for you.** The [HTTP samples](https://github.com/TetraFi/docs/tree/main/samples/http) sign every call (`add_signature`); the one-line cURL examples in the guides show the key header only. The spec states this contract in the API-key scheme's `x-request-signing` extension.
+
+### The nonce
+
+Generate it from a cryptographic source, for example 18 random bytes in base64url. Each nonce is accepted once per key, by every TetraFi server, restarts included.
+
+<CodeGroup>
+```bash Bash
+nonce=$(openssl rand -base64 18 | tr '+/' '-_' | tr -d '=')
+```
+
+```javascript Node.js
+crypto.randomBytes(18).toString('base64url')
+```
+
+```python Python
+secrets.token_urlsafe(18)
+```
+</CodeGroup>
+
+**Retries and polling.** A retried write signs again with a new nonce and timestamp, keeping its `Idempotency-Key` and body ([Retries and recovery](/trade/orders#retries-and-recovery)). A read has no nonce, so the same signed read is accepted again within 300 seconds: polling needs none.
+
+**Needs:** a signing key: its API key and its request-signing secret, both shown once when the key was created ([Authenticate](/authentication)); and servers kept NTP-synced.
 
 ## Steps
 
@@ -38,37 +65,7 @@ Every [venue-trading key](/authentication#trade-on-your-venue-accounts) signs ea
   </Step>
 </Steps>
 
-## The headers
-
-| Header | Value |
-| --- | --- |
-| `X-Timestamp` | Unix time in seconds, within 300 seconds of TetraFi's clock; a write at most 10 seconds ahead. |
-| `X-Nonce` | Writes only (`POST`, `PUT`, `PATCH`, `DELETE`): a fresh random value, 16 to 128 characters of `A-Z`, `a-z`, `0-9`, `-` and `_`. |
-| `X-Signature` | Lower-case hexadecimal HMAC-SHA256 of the string to sign, keyed with the secret's 32 bytes: decode its 64 hexadecimal characters first. |
-
-**The samples sign for you.** The [HTTP samples](https://github.com/TetraFi/docs/tree/main/samples/http) sign every call (`add_signature`); the one-line cURL examples in the guides show the key header only. The spec states this contract in the API-key scheme's `x-request-signing` extension.
-
-## The nonce
-
-Generate it from a cryptographic source, for example 18 random bytes in base64url. Each nonce is accepted once per key, by every TetraFi server, restarts included.
-
-<CodeGroup>
-```bash Bash
-nonce=$(openssl rand -base64 18 | tr '+/' '-_' | tr -d '=')
-```
-
-```javascript Node.js
-crypto.randomBytes(18).toString('base64url')
-```
-
-```python Python
-secrets.token_urlsafe(18)
-```
-</CodeGroup>
-
-**Retries and polling.** A retried write signs again with a new nonce and timestamp, keeping its `Idempotency-Key` and body ([Retries and recovery](/trade/orders#retries-and-recovery)). A read has no nonce, so the same signed read is accepted again within 300 seconds: polling needs none.
-
-## Test values
+### Test values
 
 <Accordion title="Inputs and expected signatures">
 The secret is an example, never a real one:
