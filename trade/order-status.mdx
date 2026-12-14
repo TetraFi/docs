@@ -1,25 +1,42 @@
 ---
 title: "Order lifecycle"
 sidebarTitle: "Order lifecycle"
-description: "How an order moves from accepted to final, what each status means, when it is final, and how to read what it did, what it cost and when it settles."
+description: "What each order status means, when an order is final, and how to read what it did and when it settles."
 keywords: ["order status", "order lifecycle", "terminal", "statusUrl", "outcomeUnknown", "partiallyFilled", "reviewRequired", "next.kind", "endReason", "fills", "fees", "unrecordedFees", "feesInPrice", "settlesBy", "settlementStatus", "lastAction", "pendingAction", "review"]
 ---
 
-**Stop on `terminal`, never on a `status`:** `terminal` is `true` only when execution and settlement are both done, so a filled order still settling reads `filled` with `terminal` `false`.
+An order's lifecycle is the path it takes from the moment TetraFi accepts it until it is final.
+
+**In short**
+
+- An order is final when its `terminal` field reads `true`. Execution and settlement are then both done.
+- Watch `terminal`, never `status`. A filled order that is still settling reads `filled` while `terminal` is still `false`.
+- Until the order is final, read it again. Its `next` field says when, or what to do.
+- To act on an order, [read and list](/trade/read-orders) it, [cancel](/trade/cancel-order) or [adjust](/trade/adjust-order) it. After a timeout, [retry and recover](/trade/orders) it without ordering twice.
 
 <Warning>
 **An unknown outcome is not a failure.** `outcomeUnknown` means TetraFi is reconciling the outcome: the trade may have filled. Keep reading, never order again, and check your venue account if it ends that way.
 </Warning>
 
-**Act on an order:** [read and list](/trade/read-orders) them, [cancel](/trade/cancel-order) one or all, [adjust](/trade/adjust-order) a limit's price or size or a stop's trigger, and [retry and recover](/trade/orders) after a timeout without ordering twice.
-
 ## The lifecycle
 
+Most orders go from `pending` to `working` to a final status. Statuses can be skipped.
+
 ```mermaid
-flowchart LR
-  P[pending] --> W[working] --> F[filled]
+flowchart TD
+  P[pending] --> W[working]
+  P --> WT[waiting] -->|trigger or slice| W
   P --> R[refused]
+  W --> PF[partiallyFilled] --> F[filled]
+  W --> F
   W --> U[unfilled]
+  W --> C[cancelled]
+  W --> E[expired]
+  PF --> C
+  PF --> E
+  W --> FA[failed]
+  W --> RF[refunded]
+  W --> RR[reviewRequired] --> W
   W --> O[outcomeUnknown] -->|reconciled| T[its real outcome]
 ```
 
@@ -27,28 +44,42 @@ flowchart LR
 | --- | --- |
 | `pending`, `waiting`, `working`, `partiallyFilled`, `reviewRequired`, `outcomeUnknown` | `filled`, `unfilled`, `cancelled`, `refused`, `expired`, `failed`, `refunded` |
 
-- **Open set:** statuses can be skipped and new ones can appear; `terminal` decides ([Conventions](/reference/conventions#values)).
-- **Unknown `kind`:** follow `status` and `terminal`; never resubmit it. The TypeScript SDK marks it `unknownKind: true`.
+<Accordion title="A status or order kind you do not know">
+
+- Statuses can be skipped, and new ones can appear. Decide on `terminal` ([Conventions](/reference/conventions#values)).
+- If you do not know an order's `kind`, follow its `status` and `terminal`. Never resubmit it.
+- The TypeScript SDK marks such an order `unknownKind: true`.
+
+</Accordion>
 
 ## Statuses
 
 | `status` | What it means, and what to do |
 | --- | --- |
-| `pending` | Accepted; nothing sent to a venue yet. |
-| `waiting` | A stop, list or TWAP waiting for its trigger or slice ([Order types](/trade/order-types)). |
-| `working` | Executing at the venue. An on-chain Basic order reads `status: working` before it signs. |
-| `partiallyFilled` | Part filled, the rest still works (`filledQuantity`, `remainingQuantity`). If the rest ends unfilled, it reads `cancelled` or `expired` and keeps its fills. |
-| `reviewRequired` | A person must review it (a compliance hold, say). |
+| `pending` | TetraFi accepted it. Nothing has gone to a venue yet. |
+| `waiting` | A stop, list or TWAP waits for its trigger or slice ([Order types](/trade/order-types)). |
+| `working` | It is executing at the venue. |
+| `partiallyFilled` | Part filled, and the rest still works. |
+| `reviewRequired` | A person must review it, such as for a compliance hold. |
 | `outcomeUnknown` | Being reconciled; it may have filled. Never order again. |
 | `filled` | Executed in full. From a venue balance, final at once (`settlementStatus` `settled`); on credit, final only when its window settles (`awaitingWindow` until then), or `failed`. |
-| `unfilled` | Nothing traded: not filled, or never sent (`operation.dispatch.notSentCause` says why). An on-chain swap never sent reads `notSentReason: ON_CHAIN_UNSENT`; a mined approval keeps its network fee. |
-| `refused` | A pre-trade check refused it before anything was sent (`operation.complianceRefusal`). |
-| `cancelled` | Cancelled before it was sent, or while it worked; what filled stays filled. |
-| `expired` | A resting order reached its end time, or an `ioc` order ended part unfilled; what filled stays filled. |
+| `unfilled` | Nothing traded. It did not fill, or TetraFi never sent it. |
+| `refused` | A pre-trade check refused it before anything was sent. |
+| `cancelled` | It was cancelled before it was sent, or while it worked. What filled stays filled. |
+| `expired` | A resting order reached its end time, or an `ioc` order ended part unfilled. What filled stays filled. |
 | `failed` | **Not proof nothing traded**: read the fills and the trade's `settlement.failureReason` ([Read one trade](/trade/trade-history#read-one-trade)). |
 | `refunded` | Your funds were returned. |
 
 To trade again, order a new quote.
+
+<Accordion title="Partial fills, unsent and refused orders, and on-chain orders">
+
+- **Partial fill.** Read `filledQuantity` and `remainingQuantity`. If the rest ends unfilled, the order reads `cancelled` or `expired` and keeps its fills.
+- **Never sent.** An `unfilled` order's `operation.dispatch.notSentCause` says why TetraFi did not send it.
+- **Refused.** A refused order's `operation.complianceRefusal` names the check.
+- **On-chain.** An on-chain Basic order reads `status: working` before it signs. An on-chain swap that was never sent reads `notSentReason: ON_CHAIN_UNSENT`. If its approval was already mined, the order keeps that approval's network fee.
+
+</Accordion>
 
 <Accordion title="Every other transition">
 
@@ -64,7 +95,7 @@ To trade again, order a new quote.
 
 ## While it is not final
 
-`next` is present only while there is something to do:
+Read `next` to learn what to do. It is present only while there is something to do.
 
 | `next` | What to do |
 | --- | --- |
@@ -72,41 +103,80 @@ To trade again, order a new quote.
 | `next.kind: "contact"` | A person has to look at the order: contact support with `reference`. |
 | `next.kind: "sign"` | Your own wallet signs `next.step` (its `stepId`, `legId` and `signer`): [Sign with your own wallet](/trade/sign-with-your-own-wallet#submit-a-step). |
 
-Without `next`, read it again when a [webhook](/trade/webhooks) says it changed.
+Without `next`, read the order again when a [webhook](/trade/webhooks) says it changed.
 
-Beside `status`, never changing it:
+<Accordion title="Fields beside status: actions in flight, review, and why it ended">
 
-- **`pendingAction`, `lastAction`:** a cancel or adjust still in flight, and the last one asked, with its `status` (`pending`, `applied`, `refused`, or `unresolved`: the venue's answer could not be read back) and a `code` such as `CANCEL_NOT_OPEN_UNRESOLVED`. Treat an unknown value as `pending`.
-- **`review`:** TetraFi flagged the order for a person to check with the venue (`reason`: `venueOrderMissing`, `fillUnreconciled`, `holdUnsettled` or `other`). Meanwhile an adjust answers `409 ORDER_UNDER_REVIEW`; a cancel is never refused.
-- **`endReason`, `endedAt`:** why a final order ended, such as `ORDER_FILLED`, `USER_CANCELLED`, `VENUE_CANCELLED`, `NOT_FILLED_IMMEDIATELY`, `IOC_REMAINDER_EXPIRED`, `EXPIRE_AT_REACHED` or a refused order's `refusalCode`. Treat an unknown code as an end to read.
+These fields sit beside `status` and never change it.
+
+**`pendingAction` and `lastAction`.** `pendingAction` is a cancel or adjust still in flight. `lastAction` is the last one you asked for. Each carries a `status` and a `code`, such as `CANCEL_NOT_OPEN_UNRESOLVED`.
+
+| Action `status` | Means |
+| --- | --- |
+| `pending` | Still in flight. Treat an unknown value as `pending`. |
+| `applied` | It took effect. |
+| `refused` | It was refused. |
+| `unresolved` | The venue's answer could not be read back. |
+
+**`review`.** TetraFi flagged the order for a person to check with the venue. Its `reason` says why: `venueOrderMissing`, `fillUnreconciled`, `holdUnsettled` or `other`. Meanwhile an adjust answers `409 ORDER_UNDER_REVIEW`. A cancel is never refused.
+
+**`endReason` and `endedAt`.** They say why and when a final order ended. Treat an unknown code as an end to read. The codes include:
+
+- `ORDER_FILLED`, `USER_CANCELLED` and `VENUE_CANCELLED`;
+- `NOT_FILLED_IMMEDIATELY` and `IOC_REMAINDER_EXPIRED`;
+- `EXPIRE_AT_REACHED`;
+- a refused order's `refusalCode`.
+
+</Accordion>
 
 ## What the order did
 
-A Basic order records what happened, not what the quote said:
-
-| Read | It tells you |
-| --- | --- |
-| `filledQuantity`, `averagePrice` | What filled, in `quantityAsset` (`{asset, network, variant}`), at the fill-weighted price `{amount, base, quote}`; `null` while unconfirmed. A whole-lot venue can fill a little under `quantity` and still read `filled`. |
-| `asked`, `done` | What you asked, and what it `spent` and `received`; `residual` says the difference ([Exact amounts](/trade/slippage#which-side-is-exact)). |
-| `fills` | The latest 50 confirmed fills (`fillsScope` says whether that is all). Deduplicate by `fillId`. A fill the venue later cancelled or corrected keeps its row with `voided`; `correctedBy` names its replacement. |
-| `fees` | Each fee, `{amount, asset, takenFrom}` with its `kind` (`trading`, `relayer`, `forwarding`, `transfer`, `network`, `platform`) and `includedInPrice`. |
-| `slippage`, `reference` | Its tolerance and what it was priced against ([Slippage](/trade/slippage)). |
-| `children` | The venue orders it sent, each with its own status and fills. |
-| `placedBy` | `{kind: "apiKey", keyId, name}` or `{kind: "member", userId, name}`. |
+A Basic order records what happened, not what the quote said. Read `fills` for each fill and `fees` for each fee.
 
 <Note>
 Show a fee kind in `unrecordedFees` as "not recorded" and one in `feesInPrice` as "included in price", never as 0.
 </Note>
 
+<Accordion title="Each field that records what the order did">
+
+| Read | It tells you |
+| --- | --- |
+| `filledQuantity`, `averagePrice` | What filled, in `quantityAsset` (`{asset, network, variant}`), at the fill-weighted price `{amount, base, quote}`. Both read `null` while unconfirmed. A whole-lot venue (one that fills only in fixed lot sizes) can fill a little under `quantity` and still read `filled`. |
+| `asked`, `done` | What you asked, and what it `spent` and `received`. `residual` says the difference ([Exact amounts](/trade/slippage#which-side-is-exact)). |
+| `fills` | The latest 50 confirmed fills. `fillsScope` says whether that is all. Deduplicate by `fillId`. A fill the venue later cancelled or corrected keeps its row with `voided`, and `correctedBy` names its replacement. |
+| `fees` | Each fee, `{amount, asset, takenFrom}`, with its `kind` (`trading`, `relayer`, `forwarding`, `transfer`, `network`, `platform`) and `includedInPrice`. |
+| `slippage`, `reference` | Its tolerance, and what it was priced against ([Slippage](/trade/slippage)). |
+| `children` | The venue orders it sent, each with its own status and fills. |
+| `placedBy` | `{kind: "apiKey", keyId, name}` or `{kind: "member", userId, name}`. |
+
+</Accordion>
+
 Every field: [Get order](/api-reference/orders/get-order) and [List order fills](/api-reference/orders/list-order-fills).
 
 ## When it settles
 
-- **`settlesBy`:** the latest time the order settles or can no longer execute under its terms; for an on-chain Basic swap, the last wallet step's send-by time. `null` when none is recorded (an exchange account trade, a same-chain DEX swap).
-- **`settlementStatus`:** settlement is never a `status`; on a `mode: "basic"` order this reads it (`settled`, `awaitingWindow`, `failed`, and more). Scheduled settlement: [Funding and settlement](/trade/settlement-and-credit).
-- **Estimates:** a quote's `expiresAt`, `orderableUntil` and `settles` never prove settlement. A `null` is not immediate settlement and a passed `settlesBy` is not failure: read until `terminal` is `true`.
+Settlement is never a `status`. Read `settlementStatus` for where settlement stands, and `settlesBy` for when it should end. Neither proves anything until `terminal` is `true`.
+
+<Accordion title="settlementStatus, settlesBy, and estimates that prove nothing">
+
+| Field | What it says |
+| --- | --- |
+| `settlementStatus` | Where settlement stands on a `mode: "basic"` order: `settled`, `awaitingWindow`, `failed`, and more. |
+| `settlesBy` | The latest time the order settles, or can no longer execute under its terms. For an on-chain Basic swap, it is the last wallet step's send-by time. |
+
+- `settlesBy` reads `null` when no time is recorded, for example for an exchange account trade or a same-chain DEX swap.
+- A `null` `settlesBy` is not immediate settlement. A passed `settlesBy` is not a failure.
+- A quote's `expiresAt`, `orderableUntil` and `settles` are estimates. They never prove settlement.
+
+</Accordion>
+
+Scheduled settlement: [Funding and settlement](/trade/settlement-and-credit).
 
 ## In the app
+
+The app uses its own status words, such as **In progress**, **Completed** and **Unknown**.
+
+<Accordion title="What each status in the app means">
 
 | The app shows | Final? | Means |
 | --- | --- | --- |
@@ -116,3 +186,16 @@ Every field: [Get order](/api-reference/orders/get-order) and [List order fills]
 | **Failed** | Yes | Not proof nothing traded: open it. |
 | **Refunded** | Yes | Your funds were returned. |
 | **Unknown** | No | Reconciling; never order again. |
+
+</Accordion>
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Read and list orders" icon="list" href="/trade/read-orders">
+    Follow an order until it is final.
+  </Card>
+  <Card title="Receive webhooks" icon="bell" href="/trade/webhooks">
+    Get told when an order changes.
+  </Card>
+</CardGroup>
