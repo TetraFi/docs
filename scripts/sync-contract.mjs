@@ -186,6 +186,38 @@ const FIRST_CODE_TODO = new Map(FIRST_CODES);
 const cell = (value) => String(value).replace(/&/g, '&amp;').replace(/\|/g, '&#124;')
   .replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\{/g, '&#123;').replace(/\}/g, '&#125;').replace(/\r?\n/g, '<br />');
 
+// The error body's fields, from the spec's ApiError and ApiErrorDetails schemas: the one home of what each field
+// means, so a guide links here instead of keeping its own table. A field the page names that the spec lost, or left
+// undescribed, refuses the page: the API owns the wording.
+const ERROR_BODY_FIELDS = ['error', 'message', 'retryable', 'docUrl', 'requestId', 'timestamp', 'next', 'details'];
+const ERROR_DETAIL_KEYS = ['field', 'value', 'reason', 'retryAfter', 'remediation', 'legId', 'stepId', 'venueId'];
+export function errorBodyLines(spec) {
+  const schemas = spec?.components?.schemas ?? {};
+  // A description sits on the property, or on the branch of its allOf/oneOf that carries one; the first paragraph is
+  // the meaning (a later one lists tokens), and the spec's hard line breaks are not sentences.
+  const describe = (schema, name) => {
+    const property = schema?.properties?.[name];
+    const text = property?.description ?? [...(property?.allOf ?? []), ...(property?.oneOf ?? [])].find((branch) => branch?.description)?.description;
+    if (!text) throw new Error(`ERROR_BODY_FIELD_UNDESCRIBED ${name}: the spec's error schema has no description for it`);
+    return text.split(/\n\s*\n/)[0].replace(/\s*\n\s*/g, ' ').trim();
+  };
+  const body = schemas.ApiError;
+  const details = schemas.ApiErrorDetails;
+  if (!body || !details) throw new Error('ERROR_BODY_SCHEMA_MISSING ApiError and ApiErrorDetails must be in the spec');
+  const required = new Set(body.required ?? []);
+  return [
+    '| Field | What it is |',
+    '| :--- | :--- |',
+    ...ERROR_BODY_FIELDS.map((name) => `| \`${name}\` | ${cell(describe(body, name))}${required.has(name) ? '' : ' Optional.'} |`),
+    '',
+    `**\`details\` keys.** ${details.description ? cell(details.description.split(/\n\s*\n/)[0].replace(/\s*\n\s*/g, ' ').trim()) : ''} The common ones:`,
+    '',
+    ...ERROR_DETAIL_KEYS.map((name) => `- **\`details.${name}\`:** ${cell(describe(details, name))}`),
+    '',
+    '`legId`, `stepId` and `venueId` let one refusal on a route over several venues (coming) say which part failed.',
+  ];
+}
+
 function errorCodesPage() {
   const from = path.join(source, 'integrator', 'error-codes.json');
   const raw = sourceText('integrator/error-codes.json');
@@ -200,6 +232,9 @@ function errorCodesPage() {
   const misfiled = contract.codes.filter((row) => typeof row.code === 'string' && /[a-z]/.test(row.code)).map((row) => row.code);
   if (misfiled.length) throw new Error(`ERROR_CODE_READ_VALUE_IN_CODES ${misfiled.join(', ')}: rfq's export must list read values in readValues`);
   const rules = rulesFor(root, allowedInternalNames(path.join(source, 'integrator', 'openapi.json')));
+  const specRaw = sourceText('integrator/openapi.json');
+  if (specRaw === null) throw new Error('ERROR_BODY_SPEC_MISSING the error catalogue is published without integrator/openapi.json');
+  const errorBody = errorBodyLines(JSON.parse(specRaw));
   const hits = [];
   for (const [kind, rows] of [['code', contract.codes], ['code', contract.readValues], ['reason', contract.sourceReasons]]) {
     const seen = new Set();
@@ -404,15 +439,9 @@ function errorCodesPage() {
     generatedNote,
     ...(withheldRows.length ? [`{/* Withheld by the leak rules until the API changes its text: ${withheldRows.join(', ')} */}`] : []),
     '',
-    'Every refusal answers with one error body. Match on its `error` code; its `docUrl` opens that code\'s entry. [Errors and refusals](/trade/errors) shows each field and how to handle each class.',
+    'Every refusal answers with one error body. Match on its `error` code; its `docUrl` opens that code\'s entry. [Handle errors](/trade/errors) says how to act on each class.',
     '',
-    '| Field | What to do with it |',
-    '| :--- | :--- |',
-    '| `error` | The stable code. Match on it and look it up by area below. |',
-    '| `message` | For people. Show or log it; never match on it. |',
-    '| `retryable` | `true`: the same request, unchanged, may succeed later. `false`: change something first. |',
-    '| `details` | Per-code detail, such as `details.field` or `details.retryAfter`. Ignore keys you do not know. |',
-    '| `docUrl` | The code\'s entry in this reference. |',
+    ...errorBody,
     '',
     '## Retry safely',
     '',
