@@ -96,4 +96,8 @@ test('structure that names what the spec lacks is refused', () => {
     { type: 'object', properties: { timing: { type: 'string' }, byKind: { type: 'object', additionalProperties: { type: 'string' } } } }] };
   assert.deepEqual(bad({ examples: { e: { value: { method: 'x', timing: 'now', byKind: { orderBook: 'mq_1' } }, schema: merged } } }), []);
   assert.match(bad({ examples: { e: { value: { other: 1 }, schema: merged } } }).join(), /EXAMPLE_FIELD_UNKNOWN e\.other/);
+  // A free-form object takes any key; an object that names its fields still refuses an unknown one.
+  const open = { type: 'object', properties: { data: { type: 'object', description: 'Fields may be added.' } } };
+  assert.deepEqual(bad({ examples: { e: { value: { data: { anything: 1, nested: { x: 2 } } }, schema: open } } }), []);
+  assert.match(bad({ examples: { e: { value: { data: {}, extra: 1 }, schema: open } } }).join(), /EXAMPLE_FIELD_UNKNOWN e\.extra/);
 });

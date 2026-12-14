@@ -494,9 +494,16 @@ export function checkStructure(doc, { ranks, objects, shapes, endpoints, example
   const fieldSets = (schema, seen = new Set()) => [flattenObject(schema, resolve).properties,
     ...choicesOf(schema, seen).flatMap((option) => fieldSets(option, seen))];
   const mapValues = (schema) => [resolve(schema), ...(resolve(schema)?.allOf ?? []).map(resolve)].find((n) => n?.additionalProperties && typeof n.additionalProperties === 'object')?.additionalProperties;
+  // A free-form object (`type: object` naming no fields, no choice and no closed map) takes any key: an order event's
+  // `data` is one ("Fields may be added").
+  const freeForm = (schema) => {
+    const node = resolve(schema);
+    return node?.type === 'object' && !node.properties && !node.allOf && !node.oneOf && !node.anyOf && (node.additionalProperties ?? true) === true;
+  };
   const checkExample = (value, schema, at) => {
     if (value === null || typeof value !== 'object') return;
     if (Array.isArray(value)) { const items = resolve(schema)?.items ?? schema?.items; value.forEach((item, i) => checkExample(item, items, `${at}[${i}]`)); return; }
+    if (freeForm(schema)) return;
     const [flat, ...options] = fieldSets(schema);
     const map = mapValues(schema);
     for (const [k, v] of Object.entries(value)) {
