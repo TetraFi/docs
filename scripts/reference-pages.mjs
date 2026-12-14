@@ -224,7 +224,7 @@ export function fieldLines(where, name, schema, { required, resolve, depth = 0, 
     // The view's toggles as MDX blocks: an MDX page needs <details> and <summary> on their own lines.
     // A brief field (an answer's essentials, whose object page has the rest) shows its lead and empty case only.
     (brief ? description.replace(/\s*<details>[\s\S]*?<\/details>/g, '') : description).replace(/<details><summary>/g, '<details>\n<summary>'),
-    ...(values.length === 1 ? (unlisted.length ? [`Always \`${values[0]}\`.`] : []) : unlisted.length && values.length <= 16 ? [`One of ${values.map((v) => `\`${v}\``).join(', ')}.`] : []),
+    ...(values.length === 1 ? (unlisted.length ? [`Always \`${values[0]}\`.`] : []) : unlisted.length && values.length <= 16 ? [`One of ${values.map((v) => `\`${v}\``).join(' · ')}.`] : []),
     ...(constraints.length && !brief ? [`Format: ${constraints.join(', ')}.`] : []),
   ].filter(Boolean).join('\n\n');
   const kids = depth < maxDepth ? childrenOf(schema, resolve) : null;
