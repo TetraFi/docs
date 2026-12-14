@@ -56,7 +56,7 @@ One or two sentences: what this does and when to choose it instead of a sibling 
 - **The rules this page owns,** as bold lead-ins or one short table. A rule another page owns is one line and a
   link to it (`scripts/fact-homes.json` lists the owners).
 
-**Needs:** Submit orders ([permissions](/authentication#permissions)), a connected venue account with funds ([Set up](/before-you-trade)).
+**Needs:** Submit orders ([permissions](/authentication#choose-key-permissions)), a connected venue account with funds ([Set up](/before-you-trade)).
 
 <View title="With the API" icon="code">
 

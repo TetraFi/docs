@@ -8,6 +8,13 @@ test('a heading is a link target by its slug', () => {
   assert.ok(anchorsIn('### `POST /v1/orders` and you\n').has('post-v1orders-and-you'));
 });
 
+// Mintlify renders "## Choose the key's permissions" with id "choose-the-key’s-permissions" (seen in the preview).
+test('an apostrophe inside a word is curled and kept, as Mintlify renders it', () => {
+  const anchors = anchorsIn("## Choose the key's permissions\n");
+  assert.ok(anchors.has('choose-the-key’s-permissions'));
+  assert.equal(anchors.has('choose-the-keys-permissions'), false);
+});
+
 test('an explicit span or a id is a link target, so a renamed heading keeps its old anchor', () => {
   const page = '<span id="errors-you-may-see" />\n## If it fails\n\n<span id="a" /><span id="b"></span>\n<a id="old-result"></a>\n<a href="/x" id="late" >x</a>\n';
   const anchors = anchorsIn(page);

@@ -12,6 +12,8 @@ export const slug = (heading) =>
     .replace(/`/g, '')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .toLowerCase()
+    // Mintlify curls an apostrophe inside a word first ("key's" renders id "key’s"), so it stays.
+    .replace(/(\w)'(\w)/g, '$1’$2')
     // Mintlify drops ASCII punctuation but keeps other characters (a curly apostrophe stays).
     .replace(/[!-,./:-@[-^`{-~]/g, '')
     .trim()
@@ -29,7 +31,7 @@ export function anchorsIn(text) {
   ]);
 }
 
-const LINK = /(?:\]\(|href=["'])(\/[a-z0-9/_-]*)?#([a-z0-9_-]+)[)"']/g;
+const LINK = /(?:\]\(|href=["'])(\/[a-z0-9/_-]*)?#([a-z0-9_’-]+)[)"']/g;
 
 // Broken links in `files`, each read through `read(file)`; `read` returns null for a missing page,
 // which `mint broken-links` reports, not this check.
