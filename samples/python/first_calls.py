@@ -16,6 +16,8 @@ def install_test_doubles():
     import os, secrets, time, urllib.request
 
     class Answer:
+        headers = {}
+
         def __enter__(self):
             return self
 
@@ -66,6 +68,7 @@ def call(method, path, body=None, headers=None):
     req = urllib.request.Request(BASE + path, data or None, h, method=method)
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
+            call.headers = resp.headers  # the last answer's headers
             return json.load(resp)
     except urllib.error.HTTPError as error:
         raise SystemExit(f"{error.code} {error.read().decode()}")

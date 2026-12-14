@@ -53,6 +53,8 @@ same way and yields each event; cURL needs none, since `tetrafi` passes `-N` and
 | `*/balances.*` | Balances (workspace and exchange-account reads), Fees |
 | `*/credit.*` | Trade on a credit account |
 | `*/webhooks.*` | Webhooks: create an endpoint and keep its secret, send a test delivery, read deliveries |
+| `*/conventions.*` | Conventions: paging, your own request id and the rate-limit headers, decimal values |
+| `*/errors.*` | Errors (read a refusal, the wrong workspace) and Rate limits (wait out a 429) |
 | `node/price-stream.mjs` | Prices: follow the stream and apply each delta (Node.js only) |
 | `answers/*.json`, `answers/*.http` | The answer under each snippet of the same name |
 

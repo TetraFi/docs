@@ -1,159 +1,55 @@
 #!/usr/bin/env bash
-# Errors: three refusals, each read from the one error body every refusal uses.
-#   - a quote request for an asset TetraFi does not list (400 ASSET_UNKNOWN);
-#   - two quote requests at once, so one is rate limited (429 RATE_LIMITED), then retried;
-#   - a request naming a workspace other than the key's own (403 WORKSPACE_SCOPE_MISMATCH).
+# The Errors and Rate limits pages' calls: three refusals, each read from the one error body every
+# refusal uses: a quote for an asset TetraFi does not list (400 ASSET_UNKNOWN), two quote requests
+# at once so one is rate limited (429 RATE_LIMITED) and then retried, and a request naming another
+# workspace (403 WORKSPACE_SCOPE_MISMATCH). Each region is one example a page shows; `tetrafi` is
+# the request helper (request-helper.sh), shown once per page in "Set up the request helper".
 #
-# Needs bash, curl, jq and openssl. Reads:
-#   TETRAFI_BASE_URL        https://api.tetrafi.io in production
-#   TETRAFI_API_KEY         your API key, with Read quotes and Submit orders
-#   TETRAFI_SIGNING_SECRET  the key's signing secret, when request signing is on
-# Optional:
-#   TETRAFI_SELL, TETRAFI_BUY     the pair for the rate-limit step (default USDC for USDT)
-#
-# Nothing is ordered. The last line printed is one JSON summary. The script exits 1 when a
-# refusal does not arrive as documented.
+# Needs bash, curl, jq and openssl. Reads TETRAFI_API_KEY and TETRAFI_SIGNING_SECRET;
+# TETRAFI_BASE_URL is optional. Nothing is ordered.
 set -euo pipefail
-
-: "${TETRAFI_BASE_URL:?Set TETRAFI_BASE_URL}"
-: "${TETRAFI_API_KEY:?Set TETRAFI_API_KEY}"
-
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-
-# tetrafi METHOD PATH [BODY] [HEADER]
-# Sends one request and prints the response body. On an error status it also prints
-# the body to stderr and returns 1. With TETRAFI_SIGNING_SECRET set, it signs the request.
-tetrafi() {
-  local method=$1 path=$2 body=${3:-} extra=${4:-}
-  local headers=(
-    -H "X-API-Key: $TETRAFI_API_KEY"
-    -H "Accept: application/json"
-  )
-  if [[ -n $body ]]; then headers+=(-H "Content-Type: application/json"); fi
-  if [[ -n $extra ]]; then headers+=(-H "$extra"); fi
-  if [[ -n ${TETRAFI_SIGNING_SECRET:-} ]]; then
-    local timestamp digest signature canonical
-    timestamp=$(date +%s)
-    digest=$(printf '%s' "$body" | openssl dgst -sha256 -r | cut -d' ' -f1)
-    canonical=$timestamp
-    case $method in POST | PUT | PATCH | DELETE)
-      # A write carries a fresh X-Nonce (base64url, accepted once) as the second signed line.
-      local nonce
-      nonce=$(openssl rand -base64 18 | tr '+/' '-_' | tr -d '=')
-      canonical+=$'\n'$nonce
-      headers+=(-H "X-Nonce: $nonce") ;;
-    esac
-    signature=$(printf '%s\n%s\n%s\n%s' "$canonical" "$method" "$path" "$digest" \
-      | openssl dgst -sha256 -mac HMAC -macopt "hexkey:$TETRAFI_SIGNING_SECRET" -r | cut -d' ' -f1)
-    headers+=(-H "X-Timestamp: $timestamp" -H "X-Signature: $signature")
-  fi
-  local response status
-  response=$(curl -sS -X "$method" "$TETRAFI_BASE_URL$path" "${headers[@]}" \
-    ${body:+--data "$body"} -w $'\n%{http_code}')
-  status=${response##*$'\n'}
-  response=${response%$'\n'*}
-  printf '%s\n' "$response"
-  if (( status >= 400 )); then
-    printf '%s\n' "$response" >&2
-    return 1
-  fi
-}
-
-# expect CODE BODY: the refusal must carry this code and a requestId, or the script stops.
-expect() {
-  if ! jq -e --arg code "$1" '.error == $code and (.requestId | type == "string" and length > 0)
-    and (.message | type == "string")' <<<"$2" >/dev/null 2>&1; then
-    jq -c -n --arg code "$1" --arg got "$2" '{error: "UNEXPECTED_ANSWER", expected: $code, got: ($got | fromjson? // $got)}' >&2
-    exit 1
-  fi
-}
-
-sell=${TETRAFI_SELL:-USDC}
-buy=${TETRAFI_BUY:-USDT}
+source "$(dirname "$0")/request-helper.sh"
 
 # region errors-parse
-# Every refusal is one JSON body:
-# {error, message, requestId, timestamp, docUrl, next?, details?}.
-# Match on `error`, never on `message`. Keep `requestId` for support;
-# docUrl links the code's entry.
-unknown='{"kind":"pair","sell":{"asset":"NOT_AN_ASSET"},
+# Every refusal is one JSON body: error, message, requestId, timestamp,
+# docUrl, and next or details when there are any. Match on error, never on
+# message; keep requestId for support.
+body='{"kind":"pair","sell":{"asset":"NOT_AN_ASSET"},
   "buy":{"asset":"USDT"},"sellAmount":"10"}'
-if refusal=$(tetrafi POST /api/v1/quotes "$unknown" 2>/dev/null); then
-  echo '{"error":"EXPECTED_A_REFUSAL"}' >&2
-  exit 1
-fi
-jq -c '{error, requestId, docUrl, next, details}' <<<"$refusal" >&2
+refusal=$(tetrafi POST /api/v1/quotes "$body")
+echo "$refusal"
 case $(jq -r '.error' <<<"$refusal") in
   ASSET_UNKNOWN | NETWORK_UNKNOWN | VENUE_UNKNOWN)
-    echo "use values from GET /api/v1/assets:" \
-      "$(jq -c '.details' <<<"$refusal")" >&2 ;;
-  *)
-    echo "refused: $(jq -r '.message' <<<"$refusal")" \
-      "(requestId $(jq -r '.requestId' <<<"$refusal"))" >&2 ;;
+    echo 'Use a value from GET /api/v1/assets.' ;;
 esac
 # endregion
-expect ASSET_UNKNOWN "$refusal"
-parse=$(jq -c '{error, requestId, next}' <<<"$refusal")
+
+sleep "${TETRAFI_PACE_SECONDS:-3}" # stay inside the quote rate limit
 
 # region errors-rate-limit
-# One live quote request every 3 seconds. Send two at once: one is
-# answered, the other answers 429 RATE_LIMITED with details.limit (such as
-# quotes), details.retryAfter (ISO 8601, such as PT3S) and the same wait in
-# whole seconds in the Retry-After header. Wait that long, then retry once.
-# Each signature is accepted once, so the two requests differ in amount.
-quote_body() {
-  jq -c -n --arg sell "$sell" --arg buy "$buy" --arg amount "$1" \
-    '{kind: "pair", sell: {asset: $sell}, buy: {asset: $buy},
-      sellAmount: $amount}'
+# One live quote request every 3 seconds. Of two sent at once, one answers
+# 429 RATE_LIMITED with details.retryAfter (ISO 8601, such as PT3S) and the
+# same wait in the Retry-After header: wait that long, then retry once.
+# Each signature is accepted once, so the two bodies differ in amount.
+ask() {
+  tetrafi POST /api/v1/quotes '{"kind":"pair","sell":{"asset":"USDC"},
+  "buy":{"asset":"USDT"},"sellAmount":"'$1'"}'
 }
-tetrafi POST /api/v1/quotes "$(quote_body 10)" >"$tmp/first" 2>/dev/null &
-first=$!
-tetrafi POST /api/v1/quotes "$(quote_body 11)" >"$tmp/second" 2>/dev/null &
-second=$!
-wait "$first" && first_ok=true || first_ok=false
-wait "$second" && second_ok=true || second_ok=false
-
-if [[ $first_ok == true ]]; then limited=$(<"$tmp/second") amount=11
-else limited=$(<"$tmp/first") amount=10; fi
-jq -c '{error, requestId, retryAfter: .details.retryAfter}' <<<"$limited" >&2
-if [[ $(jq -r '.error' <<<"$limited") =~ ^(QUOTE_)?RATE_LIMITED$ ]]; then
-  # PT3S is 3 seconds; a fraction such as PT1.5S rounds up.
-  wait_seconds=$(jq -r '.details.retryAfter
-    | capture("^PT(?<s>[0-9.]+)S$").s | tonumber | ceil' <<<"$limited")
-  sleep "$wait_seconds"
-  retried=$(tetrafi POST /api/v1/quotes "$(quote_body "$amount")")
-  echo "retried after ${wait_seconds}s:" \
-    "$(jq '.quotes | length' <<<"$retried") quotes" >&2
-fi
+ask 10 >10.json & ask 11 >11.json & wait
+for amount in 10 11; do
+  answer=$(<"$amount.json")
+  [[ $(jq -r '.error // empty' <<<"$answer") == RATE_LIMITED ]] || continue
+  echo "$answer"
+  sleep "$(jq -r '.details.retryAfter | ltrimstr("PT") | rtrimstr("S")
+    | tonumber | ceil' <<<"$answer")"
+  ask "$amount"
+done
 # endregion
-if [[ $first_ok == "$second_ok" ]]; then
-  jq -c -n --argjson a "$first_ok" --argjson b "$second_ok" \
-    '{error: "UNEXPECTED_ANSWER", expected: "one answered, one RATE_LIMITED", firstAnswered: $a, secondAnswered: $b}' >&2
-  exit 1
-fi
-limited_code=$(jq -r '.error' <<<"$limited")
-expect RATE_LIMITED "$limited"
-retry_after=$(jq -r '.details.retryAfter' <<<"$limited")
-rate_limit=$(jq -c -n --arg r "$retry_after" --argjson s "$wait_seconds" --argjson q "$(jq '.quotes | length' <<<"$retried")" \
-  --arg id "$(jq -r '.requestId' <<<"$limited")" --arg code "$limited_code" \
-  '{error: $code, requestId: $id, retryAfter: $r, waitedSeconds: $s, retryQuotes: $q}')
 
 # region errors-wrong-workspace
-# An API key implies its workspace, so it never needs X-Workspace-Id; a
-# workspace path names it. A header it does send must name the key's own:
-# any other workspace answers 403 WORKSPACE_SCOPE_MISMATCH.
-other_workspace=$(openssl rand -hex 16 \
-  | sed -E 's/(.{8})(.{4})(.{4})(.{4})(.{12})/\1-\2-\3-\4-\5/')
-if refusal=$(tetrafi GET /api/v1/assets "" \
-  "X-Workspace-Id: $other_workspace" 2>/dev/null); then
-  echo '{"error":"EXPECTED_A_REFUSAL"}' >&2
-  exit 1
-fi
-jq -c '{error, message, requestId}' <<<"$refusal" >&2
+# A key implies its workspace, so it never needs X-Workspace-Id. A header it
+# does send must name the key's own: any other answers 403
+# WORKSPACE_SCOPE_MISMATCH.
+other=11111111-1111-4111-8111-111111111111
+tetrafi GET /api/v1/assets '' -H "X-Workspace-Id: $other"
 # endregion
-expect WORKSPACE_SCOPE_MISMATCH "$refusal"
-wrong=$(jq -c '{error, requestId}' <<<"$refusal")
-
-jq -c -n --argjson parse "$parse" --argjson rateLimit "$rate_limit" --argjson wrongWorkspace "$wrong" \
-  '{parse: $parse, rateLimit: $rateLimit, wrongWorkspace: $wrongWorkspace}'

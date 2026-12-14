@@ -45,6 +45,7 @@ async function call(method, path, body, extra = {}) {
   const res = await fetch(BASE + path, {
     method, headers, body: data || undefined,
   });
+  call.headers = res.headers; // the last answer's headers
   const text = await res.text();
   if (!res.ok) throw new Error(`${res.status} ${text}`);
   return JSON.parse(text);
