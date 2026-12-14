@@ -1,50 +1,63 @@
 ---
 title: "Place a TWAP order"
 sidebarTitle: "TWAP"
-description: "Trade an amount in equal slices over a set time, each slice a bounded market order."
+description: "How to trade an amount in equal slices over a set time, each slice a protected market order."
 keywords: ["twap", "time weighted", "time-weighted average price", "kind twap", "schedule", "durationSeconds", "intervalSeconds", "slices", "slicesSent", "slicesLeft", "nextAt", "TWAP_SCHEDULE_INVALID"]
 ---
 
 import Offers from '/snippets/samples/order-types-twap-offers.mdx';
 import Place from '/snippets/samples/order-types-twap-place.mdx';
 
-Choose a time-weighted average price (TWAP) order to spread a trade over time: TetraFi sends one slice at placement, then one every `intervalSeconds` until `durationSeconds` have passed.
+**In short**
 
-**Needs:** Submit orders ([permissions](/authentication#permissions)), on a route that offers it: any route that takes limit orders lists `twap`, and TetraFi sends each slice ([`handledBy`](/trade/order-types#characteristics) `tetrafi`; [where each is offered](/trade/order-types#where-each-is-offered)).
+- A time-weighted average price (TWAP) order spreads a trade over time.
+- TetraFi sends one slice at placement, then one every `intervalSeconds` until `durationSeconds` have passed.
+- Each slice is a market order that fills now within its protection, or not at all.
+- TetraFi holds funds for the whole amount from placement until the schedule ends.
 
-## Steps
+**Needs:** Submit orders ([permissions](/authentication#permissions)), on a route that offers it ([where each is offered](/trade/order-types#where-each-is-offered)). Any route that takes limit orders lists `twap`. TetraFi sends each slice, so [`handledBy`](/trade/order-types#characteristics) reads `tetrafi`.
+
+## Place the TWAP
 
 <Steps>
-  <Step title="Check the route">
-    On [`GET /api/v1/pairs`](/api-reference/trading/list-pairs), the route's `orderTypes.offers` lists `twap`.
+  <Step title="Check the route offers it">
+    Find the route in [`GET /api/v1/pairs`](/api-reference/trading/list-pairs), and check that `twap` is in its `orderTypes.offers`.
 
     <Offers />
   </Step>
   <Step title="Place it">
-    [`POST /api/v1/orders`](/api-reference/orders/place-twap) `{kind: "twap", sell, buy, sellAmount, venues, schedule}`:
+    Send [`POST /api/v1/orders`](/api-reference/orders/place-twap) with `{kind: "twap", sell, buy, sellAmount, venues, schedule}`.
 
-    - **`venues`:** one venue account (`acct_…`); a TWAP takes no `routing`.
-    - **Amount:** in the pair's base asset: `sellAmount` when you sell it, `buyAmount` when you buy it.
-    - **`schedule`:** `intervalSeconds` from 10 to 86,400 and no longer than `durationSeconds`, which is at most 604,800 (seven days); at most 10,000 slices, each at least the venue's minimum.
-    - **`slippageBps`:** each slice's bound from the pair's reference price; absent, your workspace's default ([Slippage](/trade/slippage)).
+    | Field | What to send |
+    | --- | --- |
+    | `venues` | One venue account (`acct_…`). A TWAP takes no `routing`. |
+    | Amount | In the pair's base asset: `sellAmount` when you sell it, `buyAmount` when you buy it. |
+    | `schedule` | `intervalSeconds` and `durationSeconds`. The limits are below. |
+    | `slippageBps` | Each slice's protection from the pair's reference price. Without it, TetraFi uses your workspace's default ([Slippage](/trade/slippage)). |
+
+    <Accordion title="Schedule limits">
+    - `intervalSeconds` runs from 10 to 86,400, and no longer than `durationSeconds`.
+    - `durationSeconds` is at most 604,800 (seven days).
+    - A schedule has at most 10,000 slices, each at least the venue's minimum.
+    </Accordion>
 
     <Place />
   </Step>
   <Step title="Follow it">
-    [`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order) until `terminal` is `true` ([Order lifecycle](/trade/order-status)).
+    Poll the order with [`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order). Stop when its `terminal` field reads `true` ([Order lifecycle](/trade/order-status)).
   </Step>
 </Steps>
 
-## Result
+## Read its schedule
 
-The order's `schedule` shows `slicesSent`, `slicesLeft` and `nextAt`. Selling 10 USDC for USDT over 600 seconds every 60 sends 10 slices of 1 USDC.
+The order's `schedule` shows `slicesSent`, `slicesLeft` and `nextAt`. For example, selling 10 USDC for USDT over 600 seconds, every 60 seconds, sends 10 slices of 1 USDC.
 
-- **Each slice** is a market order that fills now within its bound or not at all; what one leaves is spread over the slices still to come.
-- **Funds** for the whole amount are held from placement until the schedule ends.
+What one slice leaves unfilled is spread over the slices still to come.
 
-## Reading the schedule
+<Accordion title="The plan, slice by slice">
+`schedule.slices` is the plan. It has one row per slice, with its `sliceNo`, `plannedAt`, `plannedQuantity` and what it did. A slice still to come shows a forecast, which moves as fills and skips land.
 
-`schedule.slices` is the plan: one row per slice with its `sliceNo`, `plannedAt`, `plannedQuantity` and what it did. A slice still to come shows a forecast that moves as fills and skips land. `schedule.arrivalMid` is the pair's mid when the order started, absent when no book within 2 s gave one.
+`schedule.arrivalMid` is the pair's mid when the order started. It is absent when no book within 2 seconds gave a mid.
 
 | `status` | What it means |
 | --- | --- |
@@ -52,32 +65,39 @@ The order's `schedule` shows `slicesSent`, `slicesLeft` and `nextAt`. Selling 10
 | `released`, `sent` | Its venue order is written, then at the venue (`childId`, `sentAt`). |
 | `ended` | Its venue order ended; `filledQuantity` says what it filled. |
 | `notSent` | Refused before its send, or withdrawn by a cancel. |
-| `skipped` | TetraFi skipped it: `reason` is `late`, `restart`, `unpriced`, `belowMinimum` (its share moves to the next slice), `nothingLeft` or `unreadable`; `cause` adds detail. |
+| `skipped` | TetraFi skipped it. `reason` says why: `late`, `restart`, `unpriced`, `belowMinimum`, `nothingLeft` or `unreadable`. `cause` adds detail. A `belowMinimum` slice's share moves to the next slice. |
 | `notReached` | The order ended before it came due. |
 
-A skipped slice never stops the schedule, except `unreadable`, which ends it there. Each venue order in `children` carries `sentAt` and `midAtSend`, the mid when it was sent.
+A skipped slice never stops the schedule, except `unreadable`, which ends it there. Each venue order in `children` carries `sentAt`, and `midAtSend`, the mid when it was sent.
+</Accordion>
 
 ## Changing a running TWAP
 
-[`POST /api/v1/orders/{orderId}/adjust`](/api-reference/orders/adjust-order) with `schedule`: one or two of `endAt`, `slicesLeft` and `intervalSeconds`, and the third follows. To finish in 10 slices by 15:00 UTC:
+Send [`POST /api/v1/orders/{orderId}/adjust`](/api-reference/orders/adjust-order) with a `schedule`. Set one or two of `endAt`, `slicesLeft` and `intervalSeconds`, and TetraFi works out the third. To finish in 10 slices by 15:00 UTC:
 
 ```json Request
 { "schedule": { "endAt": "2026-12-14T15:00:00Z", "slicesLeft": 10 } }
 ```
 
-Slices already sent keep their times and fills; the rest spread evenly over the time left. The `200` answer carries the new `schedule`. A TWAP takes no other field (`400 INVALID_REQUEST` names it, as it does for none or all three); a schedule that cannot run is `422 TWAP_SCHEDULE_INVALID` with `details.field`.
+Slices already sent keep their times and fills. The rest spread evenly over the time left. The `200` answer carries the new `schedule`.
 
-## Errors you may see
+<Accordion title="What a TWAP change refuses">
+- A TWAP takes no field other than `schedule`. `400 INVALID_REQUEST` names the field.
+- Sending none or all three of the schedule fields also answers `400 INVALID_REQUEST`.
+- A schedule that cannot run answers `422 TWAP_SCHEDULE_INVALID`, with `details.field`.
+</Accordion>
 
-Nothing is placed in any of these.
+## If TetraFi refuses the TWAP
+
+Nothing is placed when you get one of these.
 
 | Code | What it means and what to do |
 | --- | --- |
-| `400 ORDER_TYPE_UNSUPPORTED` | The route does not offer it, or the order names no single venue account; `details.offeredVenues` lists the venues that do. |
-| `400 INVALID_REQUEST` | `protection: "none"`: every slice is bounded. Send `slippageBps`, or leave both out. |
-| `422 TWAP_SCHEDULE_INVALID` | The schedule breaks a rule above; `details.field` names the field. |
+| `400 ORDER_TYPE_UNSUPPORTED` | The route does not offer a TWAP, or the order names no single venue account. `details.offeredVenues` names the venues offering it. |
+| `400 INVALID_REQUEST` | You sent `protection: "none"`, but every slice is protected. Send `slippageBps`, or leave both out. |
+| `422 TWAP_SCHEDULE_INVALID` | The schedule breaks one of its limits. `details.field` names the field. |
 
-Every other code: [Order error codes](/reference/errors/orders).
+Look up any other code in [Order error codes](/reference/errors/orders).
 
 ## Next
 
