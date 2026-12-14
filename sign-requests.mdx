@@ -1,13 +1,20 @@
 ---
 title: "Sign requests"
 sidebarTitle: "Request signing"
-description: "Sign every request a venue-trading key sends: the three headers, the string to sign, the nonce, the published test values, retries and signature refusals."
+description: "Sign each request an API key with venue trading sends, and check your signer against the published test values."
 keywords: ["HMAC", "HMAC-SHA256", "X-Signature", "X-Nonce", "X-Timestamp", "signing secret", "request signing", "test vectors", "signatureInvalid", "x-request-signing"]
 ---
 
 import SignRequest from '/snippets/samples/sign-request.mdx';
 
-Every [venue-trading key](/authentication#trade-on-your-venue-accounts) signs each request with its request-signing secret. An unsigned request answers `401 AUTH_REQUIRED` with `details.reason` `signatureRequired`.
+**In short**
+
+- Every [venue-trading key](/authentication#trade-on-your-venue-accounts) signs each request with its request-signing secret.
+- You send three headers beside your API key: a timestamp, a nonce and the signature.
+- An unsigned request answers `401 AUTH_REQUIRED`, with `details.reason` `signatureRequired`.
+- Check your signer against the [test values](#test-values) before you call the API.
+
+**Needs:** a signing key: its API key and its request-signing secret, both shown once when the key was created ([Authenticate](/authentication)). Keep your servers NTP-synced.
 
 ## The headers
 
@@ -21,7 +28,7 @@ Every [venue-trading key](/authentication#trade-on-your-venue-accounts) signs ea
 
 ### The nonce
 
-Generate it from a cryptographic source, for example 18 random bytes in base64url. Each nonce is accepted once per key, by every TetraFi server, restarts included.
+Generate it from a cryptographic source, for example 18 random bytes in base64url. TetraFi accepts each nonce once per key, on every server, restarts included.
 
 <CodeGroup>
 ```bash Bash
@@ -37,15 +44,19 @@ secrets.token_urlsafe(18)
 ```
 </CodeGroup>
 
-**Retries and polling.** A retried write signs again with a new nonce and timestamp, keeping its `Idempotency-Key` and body ([Retries and recovery](/trade/orders#retries-and-recovery)). A read has no nonce, so the same signed read is accepted again within 300 seconds: polling needs none.
+<Accordion title="Retries and polling: when to sign again">
 
-**Needs:** a signing key: its API key and its request-signing secret, both shown once when the key was created ([Authenticate](/authentication)); and servers kept NTP-synced.
+A retried write signs again with a new nonce and timestamp. It keeps its `Idempotency-Key` and body ([Retries and recovery](/trade/orders#retries-and-recovery)).
 
-## Steps
+A read has no nonce, so TetraFi accepts the same signed read again within 300 seconds. Polling needs no new signature in that time.
+
+</Accordion>
+
+## Sign a request
 
 <Steps>
   <Step title="Build the string to sign">
-    Join these lines with newlines, no trailing newline. A read leaves out the nonce line; a request without a body hashes zero bytes.
+    Join these lines with newlines, with no trailing newline. A read leaves out the nonce line. A request without a body hashes zero bytes.
 
     ```text
     <X-Timestamp>
@@ -97,11 +108,13 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 
 ## Rotate the signing secret
 
-Rotate it in the app, signed in: a key or token cannot. The new secret is shown once and replaces the old one at once. Only the key's owner, or for a service-account key a member who manages credentials, can rotate it.
+Rotate it in the app, signed in; an API key or token cannot rotate it. The app shows the new secret once, and it replaces the old one at once.
 
-## Errors you may see
+Only the key's owner can rotate it. For a service-account key, a member who manages credentials can.
 
-A failed check answers `401 AUTH_REQUIRED` with `details.reason`:
+## If it fails
+
+A failed check answers `401 AUTH_REQUIRED`, and `details.reason` says why:
 
 | `details.reason` | What went wrong and what to do |
 | --- | --- |
@@ -111,7 +124,7 @@ A failed check answers `401 AUTH_REQUIRED` with `details.reason`:
 | `nonceRequired`, `nonceInvalid` | A write has no `X-Nonce`, or it is malformed or the header appears twice. |
 | `signatureReplayed` | This nonce was already accepted for the key. Use a new one. |
 
-`503 API_KEY_UNAVAILABLE` means the key or signing state could not be confirmed, and the nonce may be recorded: sign again with a new timestamp and nonce, then retry. Every other code: [Error codes](/reference/error-codes).
+`503 API_KEY_UNAVAILABLE` means TetraFi could not confirm the key or its signing state, and it may have recorded the nonce. Sign again with a new timestamp and nonce, then retry. Every other code: [Error codes](/reference/error-codes).
 
 ## Next
 
