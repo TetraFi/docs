@@ -1,0 +1,78 @@
+"""The request helper every guide's Python samples call: `call(method, path, body=None,
+headers=None)` signs one request, sends it and returns the decoded JSON answer. It is the same
+`call` the Quickstart's first step defines. Guide pages show it once, in the toggle "Set up the
+request helper", and each step's sample is then the call itself. Standard library only, Python 3.8
+or later.
+
+Reads TETRAFI_API_KEY and TETRAFI_SIGNING_SECRET; TETRAFI_BASE_URL is optional
+(https://api.tetrafi.io when unset). The topic scripts import it: `from request_helper import call`.
+`python3 request_helper.py --self-test` checks the signing against the published test values offline.
+"""
+import sys
+
+# region request-helper
+import hashlib, hmac, json, os, secrets, time, urllib.error, urllib.request
+
+BASE = os.environ.get("TETRAFI_BASE_URL", "https://api.tetrafi.io")
+WRITES = ("POST", "PUT", "PATCH", "DELETE")
+
+
+def call(method, path, body=None, headers=None):
+    data = b""
+    if body is not None:
+        data = json.dumps(body, separators=(",", ":")).encode()
+    ts = str(int(time.time()))
+    h = {"X-API-Key": os.environ["TETRAFI_API_KEY"], "X-Timestamp": ts}
+    h.update(headers or {})
+    lines = [ts]
+    if method in WRITES:
+        h["X-Nonce"] = secrets.token_urlsafe(18)
+        lines.append(h["X-Nonce"])
+    lines += [method, path, hashlib.sha256(data).hexdigest()]
+    secret = bytes.fromhex(os.environ["TETRAFI_SIGNING_SECRET"])
+    signed = "\n".join(lines).encode()
+    h["X-Signature"] = hmac.new(secret, signed, hashlib.sha256).hexdigest()
+    if data:
+        h["Content-Type"] = "application/json"
+    req = urllib.request.Request(BASE + path, data or None, h, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return json.load(resp)
+    except urllib.error.HTTPError as error:
+        raise SystemExit(f"{error.code} {error.read().decode()}")
+# endregion
+
+if __name__ == "__main__" and "--self-test" in sys.argv:
+    # Offline: a fixed clock and nonce, the example secret, and no network.
+    SENT = []
+
+    class Answer:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return b"{}"
+
+    def fake_urlopen(req, timeout):
+        SENT.append(req)
+        return Answer()
+
+    os.environ["TETRAFI_API_KEY"] = "example"
+    os.environ["TETRAFI_SIGNING_SECRET"] = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    time.time = lambda: 1795000000
+    secrets.token_urlsafe = lambda n: "Ex4mpleNonce_0123456789"
+    urllib.request.urlopen = fake_urlopen
+    # The published test values (sign-requests.mdx, Test values): a signed read and a signed write.
+    call("GET", "/api/v1/orders?limit=5")
+    example = {"kind": "market", "marketQuoteId": "mq_example",
+               "minReceive": {"asset": "USDT", "amount": "9.95"}}
+    call("POST", "/api/v1/orders", example)
+    read, write = (dict(req.header_items()) for req in SENT)
+    assert read["X-signature"] == "29c51b5c2e63a4c97526add948df624234cc531952995ebb761bd1c50be47e54", read
+    assert "X-nonce" not in read
+    assert write["X-signature"] == "e4312b6ec4b1f791423d2d528ae37364e252d8afd9873401cfddeaace7ed72c0", write
+    assert SENT[1].data == b'{"kind":"market","marketQuoteId":"mq_example","minReceive":{"asset":"USDT","amount":"9.95"}}'
+    print("Python request helper: signing vectors pass")
