@@ -16,7 +16,7 @@ import SearchFirmOnly from '/snippets/samples/search-firm-only.mdx';
 import SearchSortFastest from '/snippets/samples/search-sort-fastest.mdx';
 import SearchPriceProtection from '/snippets/samples/search-price-protection.mdx';
 
-`filters`, `types`, `sort` and `slippageBps` narrow, order and protect a [quote request](/search/how-it-works). An omitted filter keeps everything. A venue must pass every filter you send to be asked; one that does not reads `status: "filteredOut"` in `sources`, `asked: "notConsulted"`. When nothing is left, the quote lists are empty and `sources` shows why.
+`filters`, `types`, `sort` and `slippageBps` narrow, order and bound a [quote request](/search/how-it-works); an omitted filter keeps everything.
 
 ## What you need
 
@@ -25,46 +25,57 @@ import SearchPriceProtection from '/snippets/samples/search-price-protection.mdx
 
 <View title="With the API" icon="code">
 
-## Every filter
+## Steps
 
-| Send | Keeps | Example |
-| --- | --- | --- |
-| `sell.network`, `buy.network` | That side on that CAIP-2 network | `"sell": {"asset": "USDC", "network": "eip155:8453"}` |
-| `filters.locations` | Quotes that execute there: `singleChain`, `crossChain`, `offChain` | `"locations": ["singleChain"]` |
-| `filters.modalities` | Venues of those types: `amm`, `solver`, `bridge`, `rfq`, `orderBook`, `fiat` | `"modalities": ["rfq", "orderBook"]` |
-| `filters.venues` | Only the venues you name (`include`), or all but them (`exclude`); an empty `include` keeps all | `"venues": {"exclude": ["binance-orderbook"]}` |
-| `filters.variants` | `nativeOnly`: the native form of that side's asset; each side is `any` by default | `"variants": {"buy": "nativeOnly"}` |
-| `types` (at the root) | `["firm"]` firm quotes only; `["market"]` market quotes only | `"types": ["firm"]` |
-| `sort` | `netReceived` (default) or `fastest` | `"sort": "fastest"` |
-| `slippageBps` | How far a market quote's fill may fall from its estimate | `"slippageBps": 100` |
+<Steps>
+  <Step title="Add what you need to the request">
+    [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with any of these:
+
+    | Send | Keeps |
+    | --- | --- |
+    | `sell.network`, `buy.network` | That side on that CAIP-2 network: `"sell": {"asset": "USDC", "network": "eip155:8453"}` |
+    | `filters.locations` | Quotes that execute there (`singleChain`, `crossChain`, `offChain`): `"locations": ["singleChain"]` |
+    | `filters.modalities` | Venues of those types (`amm`, `solver`, `bridge`, `rfq`, `orderBook`, `fiat`): `"modalities": ["rfq", "orderBook"]` |
+    | `filters.venues` | Only those (`include`) or all but them (`exclude`): `"venues": {"exclude": ["binance-orderbook"]}` |
+    | `filters.variants` | The native form of a side's asset: `"variants": {"buy": "nativeOnly"}` |
+    | `types` (at the root) | Firm or market quotes only: `"types": ["firm"]` |
+    | `sort` | `netReceived` (default) or `"sort": "fastest"` |
+    | `slippageBps` | A market quote's bound from its estimate: `"slippageBps": 100` |
+  </Step>
+  <Step title="Read who was asked">
+    A venue that fails any filter reads `status: "filteredOut"`, `asked: "notConsulted"` in `sources`.
+  </Step>
+</Steps>
+
+## Result
+
+The quote lists hold only what you kept, in your `sort`. Each filter in detail:
 
 ## Chains and routes
 
-An asset such as `USDC` carries no chain: left open, a side trades on any chain it is deployed on, or on your venue accounts ([where a quote executes](/search/quote-sources#where-a-quote-executes)).
+Left open, a side trades on any chain its asset is deployed on, or on your venue accounts ([where a quote executes](/search/quote-sources#where-a-quote-executes)).
 
-**Single-chain:** pin both sides to the same chain and keep `singleChain`.
-
-<SearchSingleChain />
-
-**Cross-chain:** pin the two sides to different chains; to move one asset between chains, put it on both sides and pin at least one. `settles` says when it should arrive, such as `{"kind": "immediate", "expected": "PT10S"}`.
-
-<SearchCrossChain />
-
-**Off-chain:** keep `offChain` and pin no chain. Only your venue accounts answer.
-
-<SearchOffChain />
+- **Single-chain:** pin both sides to the same chain and keep `singleChain`.
+- **Cross-chain:** pin the sides to different chains; `settles` says when it should arrive, such as `{"kind": "immediate", "expected": "PT10S"}`.
+- **Off-chain:** keep `offChain` and pin no chain; only your venue accounts answer.
 
 `mixed` is not a filter value. To move a card to another chain route, [requote it](/search/requote).
+
+<SearchSingleChain />
+<SearchCrossChain />
+<SearchOffChain />
 
 ## Venues
 
 `filters.modalities` matches each venue's `venue.modality`. `filters.venues` takes any id a response gives a venue:
 
-- `venue.id`, the venue on one network class, as `GET /api/v1/venues` and orders name it: `binance-orderbook-testnet` keeps (or drops) Binance's testnet order book only.
-- `venue.executionTypeId`, the route that executes (`binance-orderbook`), on every network class. On mainnet a venue's `id` is its execution type, so `binance-orderbook` covers both classes.
-- `venue.venueId`, the named venue (`binance`), which covers all its routes on every class.
+| Id | Covers |
+| --- | --- |
+| `venue.id` (`binance-orderbook-testnet`) | One venue on one network class |
+| `venue.executionTypeId` (`binance-orderbook`) | The route that executes, on every class (on mainnet, the `id` itself) |
+| `venue.venueId` (`binance`) | Every route of the named venue, on every class |
 
-[`GET /api/v1/venues`](/api-reference/venues/list-venues) (needs `treasury_read`) lists every id, one row per venue and network class. An id no venue has is `400 VENUE_UNKNOWN`.
+[`GET /api/v1/venues`](/api-reference/venues/list-venues) (needs `treasury_read`) lists every id.
 
 ```bash
 curl -sS "$TETRAFI_BASE_URL/api/v1/venues?limit=100" -H "X-API-Key: $TETRAFI_API_KEY" | jq -r '.items[] | "\(.id)\t\(.enablementName)"'
@@ -79,41 +90,39 @@ curl -sS "$TETRAFI_BASE_URL/api/v1/venues?limit=100" -H "X-API-Key: $TETRAFI_API
 
 ## Native only
 
-Each asset's variants have a `kind`: `native` (the asset itself), `bridged` (such as `USDC.e`), `wrapped` (such as `WETH`), `omnichain` or `test`; treat one you do not recognise as not native. `nativeOnly` acts on each venue's routes: with `buy: "nativeOnly"` on a search for ETH, a pool paying out WETH drops out, while venue accounts holding native ETH still quote. A venue whose only route uses another variant reads `unavailable`, reason `onchainAssetVariantFiltered`.
+A variant's `kind` is `native`, `bridged` (`USDC.e`), `wrapped` (`WETH`), `omnichain` or `test`; treat an unknown one as not native. With `buy: "nativeOnly"` on ETH, a pool paying out WETH drops out. A venue whose only route uses another variant reads `unavailable`, reason `onchainAssetVariantFiltered`.
 
 <SearchNativeOnly />
 
 ## Firm only
 
-`types: ["firm"]` asks every venue that sells firm quotes once, without waiting for market quotes ([each `types` value](/search/firmness-and-lifetime#ask-for-firm-quotes)).
+`types: ["firm"]` asks every firm-quote venue once ([each value](/search/firmness-and-lifetime#ask-for-firm-quotes)).
 
 <SearchFirmOnly />
 
 ## Sort
 
-Each array is sorted on its own: `netReceived` puts the most `netReceived` first for a `sellAmount`, the least `sell.amount` first for a `buyAmount`; `fastest`, the soonest `settles`. A quote whose value cannot be read (an `unavailable` `netReceived`, `settles` of kind `unstated`) goes last. Ties go to quotes whose every fee is known, then by venue id.
+Each array sorts on its own: `netReceived` puts the most `netReceived` first (the least `sell.amount` for a `buyAmount`), `fastest` the soonest `settles`. An unreadable value (`unavailable` `netReceived`, `settles` kind `unstated`) goes last; ties go to fully known fees, then venue id.
 
 <SearchSortFastest />
 
 ## Slippage
 
-`slippageBps`, in basis points (100 is 1%), sets each market quote's bound: for a `sellAmount`, `minReceive` (the estimate less the slippage, rounded up at the buy asset's precision); for a `buyAmount`, `maxPay` (plus the slippage, rounded down at the sell asset's precision). Without it, your workspace's default applies (0.5% unless an Owner changed it). A firm quote has no bound: it fills at its price or not at all.
+`slippageBps` (100 is 1%) sets each market quote's `minReceive`, or `maxPay` for a `buyAmount`; absent, your workspace's default (0.5% unless an Owner changed it). 50 basis points on an estimate of `40.052381` USDC gives a `minReceive` of `39.85212` ([Slippage and protection](/trade/slippage)).
 
 <SearchPriceProtection />
-
-For example, 50 basis points on an estimate of `40.052381` USDC gives a `minReceive` of `39.85212`. A [requote](/search/requote) and the [order](/trade/market-orders) can send their own.
 
 ## Errors you may see
 
 | Code | What it means and what to do |
 | --- | --- |
-| `400 SAME_ASSET_NEEDS_NETWORK` | The same asset on both sides, with no chain pinned or the same chain and `nativeOnly` on both. Pin a chain on one side, or two different chains. |
-| `400 NETWORK_PIN_NEEDS_ONCHAIN_ASSET` | A pinned side, but `filters.locations` allows only `offChain`. Remove the pin, or allow `singleChain` or `crossChain`. |
+| `400 SAME_ASSET_NEEDS_NETWORK` | The same asset on both sides, with no chain pinned, or the same chain and `nativeOnly` on both. Pin a chain on one side, or two different chains. |
+| `400 NETWORK_PIN_NEEDS_ONCHAIN_ASSET` | A pinned side, but `filters.locations` allows only `offChain`. |
 | `400 ASSET_NOT_ON_NETWORK` | The pinned chain has no deployment of that asset; `details.value` is the chain. |
 | `400 NETWORK_UNKNOWN`, `VENUE_UNKNOWN` | An unknown chain or venue id; `details.value` names it. |
-| `400 INVALID_REQUEST` | A filter value not listed above, `filters.locations` with `mixed`, an empty or repeated `types`, an unknown `sort`, or `slippageBps` out of range. `message` names the field. |
+| `400 INVALID_REQUEST` | Another filter value, `mixed`, an empty or repeated `types`, an unknown `sort`, or `slippageBps` out of range. `message` names the field. |
 
-Every other code: [Error codes](/reference/error-codes). The [filters script](https://github.com/TetraFi/docs/blob/main/samples/http/search-filters.sh) runs each filter, with no order placed.
+Every other code: [Error codes](/reference/error-codes). The [filters script](https://github.com/TetraFi/docs/blob/main/samples/http/search-filters.sh) runs each filter.
 
 </View>
 
@@ -121,7 +130,17 @@ Every other code: [Error codes](/reference/error-codes). The [filters script](ht
 
 ## Steps
 
-**More filters** in **Trade** narrows the search before you ask. Venues chosen there or in the book's **Sources** apply to the book, quotes and order ticket alike. Above the quotes, **All**, **Firm**, **Market**, **Needs a step** and **Expired** narrow the list ([what each means](/search/firmness-and-lifetime)). A card with several chain routes reads **Best route** on the one expected to return the most, gas included; select it to pick another, and only that card is asked again and reads **Your choice**.
+<Steps>
+  <Step title="Narrow the search">
+    **More filters** in **Trade** narrows the search before you ask. Venues chosen there or in the book's **Sources** apply to the book, quotes and order ticket alike.
+  </Step>
+  <Step title="Narrow the list">
+    Above the quotes, **All**, **Firm**, **Market**, **Needs a step** and **Expired** narrow the list ([what each means](/search/firmness-and-lifetime)).
+  </Step>
+  <Step title="Pick a route">
+    A card with several chain routes reads **Best route** on the one expected to return the most, gas included. Select it to pick another: only that card is asked again, and reads **Your choice**.
+  </Step>
+</Steps>
 
 </View>
 
