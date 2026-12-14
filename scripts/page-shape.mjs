@@ -65,12 +65,8 @@ const REFERENCE_BUDGET_EXCEPTIONS = {
 };
 // Guides at their word count when the 2026-12-14 Guides IA began. A page here may only shrink.
 const PENDING_TRIM = {
-  'search/firmness-and-lifetime': 1779,
   'search/prices': 2409,
-  'search/how-it-works': 3621,
   'trade/quote-subscriptions': 1273,
-  'recipes/cross-chain-stablecoins': 491,
-  'recipes/own-wallet-trade': 622,
 };
 const REFERENCE_PAGES = ['reference/introduction', 'reference/conventions', 'reference/rate-limits'];
 const factsFile = path.join(root, 'scripts', 'page-facts.json');

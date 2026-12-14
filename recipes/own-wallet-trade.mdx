@@ -8,47 +8,7 @@ description: "Move USDC from Base to Ethereum from a wallet whose key only you h
 Not live yet: these shapes are the contract being built, and field names can still change. Today a key trades on-chain from organisation wallets that TetraFi signs for ([Move stablecoins across chains](/recipes/cross-chain-stablecoins)).
 </Info>
 
-Move 100 USDC from Base to Ethereum through a bridge, from a wallet only you sign for. The first trade on a token takes two signatures: an approval, then the deposit. You pay the gas; TetraFi never holds the key.
-
-<View title="In the app" icon="browser">
-
-## Link your wallet
-
-<Steps>
-  <Step title="Add it">
-    In **Treasury**, **Accounts**, select **Add account**, then **External wallet**.
-  </Step>
-
-  <Step title="Connect and choose networks">
-    **Connect your wallet**, then **Choose the wallet type and networks**: include Base.
-  </Step>
-
-  <Step title="Prove it is yours">
-    **Review message** (it reads **Moves: No money**), then **Sign in wallet**. Give it a **Wallet name** and select **Link wallet**.
-  </Step>
-</Steps>
-
-## Trade from it
-
-<Steps>
-  <Step title="Request quotes">
-    In **Trade**, set **You pay** to 100 USDC on Base and **You receive** to USDC on Ethereum, then select **Request quotes**.
-  </Step>
-
-  <Step title="Place the order">
-    Select a bridge's market card, then **Place market order**. Your wallet asks you to sign the approval, then the deposit: check each before you sign.
-
-    <Warning>
-    A signed deposit moves real funds out of your wallet and cannot be undone.
-    </Warning>
-  </Step>
-
-  <Step title="Follow it until it ends">
-    **Trade history** shows it **In progress**, then **Completed**; its timeline ends **Delivered**.
-  </Step>
-</Steps>
-
-</View>
+Move 100 USDC from Base to Ethereum through a bridge, from a wallet only you sign for. The first trade on a token takes two signatures: an approval, then the deposit. You sign and pay for each transaction; TetraFi never holds a key or a signing grant for the wallet, and checks each signed transaction against the step it prepared before relaying it.
 
 <View title="With the API" icon="code">
 
@@ -67,22 +27,13 @@ Move 100 USDC from Base to Ethereum through a bridge, from a wallet only you sig
 - **An EVM wallet** you hold the key for, with USDC and ETH for gas on Base. It need not be registered in TetraFi.
 - **A signer:** [Foundry](https://getfoundry.sh)'s `cast` or [viem](https://viem.sh), plus a Base RPC endpoint.
 
-<AccordionGroup>
-  <Accordion title="Why you pay the gas">
-    You sign and pay for each transaction yourself; TetraFi never holds a key or a signing grant for the wallet. It checks each signed transaction against the step it prepared before relaying it.
-  </Accordion>
-  <Accordion title="Keep the private key out of code">
-    The snippets read the key from `SIGNER_PRIVATE_KEY`. Load it from your secret manager, or use a hardware or remote signer that signs the same transaction.
-  </Accordion>
-</AccordionGroup>
-
 <Warning>
-This recipe moves funds out of your wallet once it is live.
+This recipe moves funds out of your wallet once it is live. Keep the private key out of code: the snippets read it from `SIGNER_PRIVATE_KEY`; load it from your secret manager, or use a hardware or remote signer that signs the same transaction.
 </Warning>
 
 <Steps>
   <Step title="Quote with your address">
-    `POST /api/v1/quotes` with your Base address in `source.tradingWallets`. **Check:** pick a quote whose `next.kind` is `order` and `signing.mode` is `you`.
+    `POST /api/v1/quotes` with your Base address in `source.tradingWallets` ([Sign with your own wallet](/trade/sign-with-your-own-wallet#steps)). **Check:** pick a quote whose `next.kind` is `order` and `signing.mode` is `you`. If the bridge already has your USDC allowance, `firstStep` has `purpose` `trade` and the trade takes one step: skip step 4.
 
     ```json Request
     {"kind":"pair","sell":{"asset":"USDC","network":"eip155:8453"},"buy":{"asset":"USDC","network":"eip155:1"},"sellAmount":"100",
@@ -118,10 +69,6 @@ This recipe moves funds out of your wallet once it is live.
       }
     }
     ```
-
-    <Accordion title="When step 1 is the deposit itself">
-      If the bridge already has your USDC allowance, `firstStep` has `purpose` `trade` and the trade takes one step: skip step 4 below.
-    </Accordion>
   </Step>
 
   <Step title="Sign the approval">
@@ -227,14 +174,10 @@ This recipe moves funds out of your wallet once it is live.
 | Code or state | When | What to do |
 | --- | --- | --- |
 | A fresh step 1 | The chain moved; nothing relayed | Sign and submit `next.step`. |
-| `410 SIGNING_STEP_EXPIRED` | Answered after `signBy` | Wait for `unfilled` ([Signing window](/trade/sign-with-your-own-wallet#submit-a-step)), then quote again. |
+| `410 SIGNING_STEP_EXPIRED` | Answered after `signBy` | The order ends `unfilled` once finality shows the nonce did not move, and the wallet stays held until then ([How it ends](/trade/signing-steps#how-it-ends)). Then quote again. |
 | `409 PROTECTION_CHANGED` | Bound is not the quote's `minReceive` | Send the quote's own. |
 | `409 SIGNING_TRANSACTION_NOT_FOUND` | Your broadcast is not on-chain yet | Retry with backoff. |
 | Other refusals | Nothing relayed for that submission | [Refusals](/trade/sign-with-your-own-wallet#errors-you-may-see); earlier steps may be on-chain. |
-
-<Accordion title="How an expired step ends">
-  The order ends `unfilled` once finality shows the nonce did not move, and the wallet stays held until then. Every ending: [How it ends](/trade/signing-steps#how-it-ends).
-</Accordion>
 
 <AccordionGroup>
   <Accordion title="Broadcast it yourself">
@@ -249,11 +192,39 @@ This recipe moves funds out of your wallet once it is live.
   Runs every step above with `cast`; it signs and orders only with `TETRAFI_PLACE_ORDER=1`.
 </Card>
 
+</View>
+
+<View title="In the app" icon="browser">
+
+## Link your wallet
+
+Link it as an **External wallet** with Base among its networks ([how](/trade/sign-with-your-own-wallet#link-your-wallet)).
+
+## Trade from it
+
+<Steps>
+  <Step title="Request quotes">
+    In **Trade**, set **You pay** to 100 USDC on Base and **You receive** to USDC on Ethereum, then select **Request quotes**.
+  </Step>
+
+  <Step title="Place the order">
+    Select a bridge's market card, then **Place market order**. Your wallet asks you to sign the approval, then the deposit: check each before you sign.
+
+    <Warning>
+    A signed deposit moves real funds out of your wallet and cannot be undone.
+    </Warning>
+  </Step>
+
+  <Step title="Follow it until it ends">
+    **Trade history** shows it **In progress**, then **Completed**; its timeline ends **Delivered**.
+  </Step>
+</Steps>
+
+</View>
+
 ## Next
 
 <CardGroup cols={2}>
-  <Card title="Sign with your own wallet" icon="signature" href="/trade/sign-with-your-own-wallet">Every step type, submission kind and outcome.</Card>
+  <Card title="Signing steps" icon="signature" href="/trade/signing-steps">Every step type, submission kind and outcome.</Card>
   <Card title="How a trade runs" icon="route" href="/trade/how-a-trade-runs">The other ways a trade is funded and signed.</Card>
 </CardGroup>
-
-</View>
