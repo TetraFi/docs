@@ -1,11 +1,14 @@
-// Spec text budgets (docs-standards §11): what the API reference shows for each header, body and field.
+// Spec text budgets (docs-standards §11): what the API reference shows for each header, body and field before a
+// reader opens anything.
 //
 //   parameter or header description   25 words
 //   request body description          25 words
 //   schema or field description       30 words
 //
-// A description over its budget says one thing and links to the page that owns the rest: refusals live in the
-// error catalogue, rules in the guide or reference/conventions. Descriptions over budget when this gate began
+// The budget counts the visible lead (director ruling, 2026-12-14): the view folds a long description into its lead
+// and a titled <details> toggle (spec-view.mjs layerDescription), and only the text outside that toggle counts. The
+// whole text may be as long as its meaning needs: nothing is deleted to fit. A description whose visible lead is
+// over budget (one long sentence, or text the fold leaves open) still fails: its first sentence is what to shorten. Descriptions over budget when this gate began
 // are in spec-budget-baseline.json at their word count then; each may only shrink, and leaves the baseline
 // (npm run spec-budget -- --update, which only ever removes or lowers entries) once it fits. A new or grown
 // description over its budget fails the gate.
@@ -15,14 +18,15 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { unfold } from './spec-view.mjs';
+import { layerDescription } from './spec-view.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASELINE = path.join(root, 'scripts', 'spec-budget-baseline.json');
 export const BUDGETS = { parameter: 25, body: 25, schema: 30 };
-// The words of the description as written: the view's toggle (spec-view.mjs rule 6) folds the same words, so its
-// markup is undone before counting and a fold never changes a count.
-const words = (text) => (String(unfold(text)).match(/\S+/g) ?? []).length;
+// The words a reader sees: the description folded as the view folds it (a description already folded stays as it
+// is), with the toggle's body and title left out.
+export const visibleLead = (text) => String(layerDescription(text)).replace(/\s*<details>[\s\S]*?<\/details>/g, '');
+const words = (text) => (visibleLead(text).match(/\S+/g) ?? []).length;
 
 export function overBudget(spec) {
   const found = [];
