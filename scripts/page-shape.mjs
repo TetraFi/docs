@@ -10,9 +10,10 @@
 //        how-to       600  one task: Goal, What you need, Steps, Result, Errors you may see, Next
 //        concept      900  one idea, explained once; every other page links to it
 //        recipe       900  one end-to-end scenario that strings several tasks together
-//      Why total words (2026-12-14): the earlier rule counted only words visible before anything was
-//      opened, which pushed content into accordions (574 of them) instead of off the page. Folding text
-//      away now saves nothing, so an accordion holds only optional depth: at most ACCORDION_LIMIT per page.
+//      Layers (user, 2026-12-14 evening; replaces that morning's total-word rule): a page shows a short
+//      first layer and keeps every detail one click away, so the budget counts what a reader sees before
+//      opening anything. A toggle's title counts, its body does not, and no fact is removed to fit.
+//      ACCORDION_LIMIT only stops a page turning into a list of toggles.
 //      A guide never re-documents the API: no <ParamField> or <ResponseField> (GUIDE_FIELD_TAG); it links
 //      the endpoint page, which owns every field.
 //      BUDGET_EXCEPTIONS: a page allowed over its budget, each with its written reason. Never raise a
@@ -92,7 +93,7 @@ const GUIDE_LEAD_WORDS = 50;
 const SECTION_LIMITS = { quickstart: 6, 'how-to': 5, concept: 6, recipe: 4 };
 const UNCOUNTED_SECTIONS = new Set(['Next', 'Related']);
 const baselineFile = path.join(root, 'scripts', 'shape-baseline.json');
-const ACCORDION_LIMIT = 4;
+const ACCORDION_LIMIT = 10;
 const ENDPOINT_BUDGET = 110;
 const LEAD_LIMIT = 50;
 const INTRO_BUDGET = 150;
@@ -133,15 +134,7 @@ function sharedVisibleWords(text) {
 }
 
 // Every prose word a reader can open on a guide, code excluded: the shared text plus its longest view.
-export function guideWords(text) {
-  const views = [];
-  const shared = body(text).replace(/<View\b[^>]*>([\s\S]*?)<\/View>/g, (_, inner) => {
-    views.push(inner);
-    return ' ';
-  });
-  const prose = (part) => words(part.replace(/```[\s\S]*?```/g, ''));
-  return prose(shared) + Math.max(0, ...views.map(prose));
-}
+export const guideWords = (text) => visibleWords(text);
 
 // What a reader sees on an endpoint page before opening anything: the spec's lead above the method box,
 // then the stub's fits line and the snippet's table and toggle titles.

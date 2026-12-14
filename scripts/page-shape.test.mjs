@@ -124,11 +124,11 @@ test('total words count toggle bodies but not code', () => {
   assert.equal(totalWords(page), 4);
 });
 
-// Catches the old loophole: folding prose into an accordion hid it from the budget.
-test('a guide counts accordion bodies and its longest view, never code', () => {
+// Layers: a toggle's title counts, its body does not; the longest view counts once.
+test('a guide counts what shows before a toggle opens and its longest view, never code', () => {
   const page = ['---', 'title: "T"', '---', 'One two.', '<Accordion title="Three">', 'four five', '</Accordion>', '```bash', 'no code words', '```',
     '<View title="With the API" icon="code">', 'Api six seven.', '</View>', '<View title="In the app" icon="browser">', 'App six.', '</View>'].join('\n');
-  assert.equal(guideWords(page), 4 + 3);
+  assert.equal(guideWords(page), 3 + 3);
 });
 
 test('a how-to over 600 words, with field tags or too many accordions fails', () => {
@@ -137,8 +137,8 @@ test('a how-to over 600 words, with field tags or too many accordions fails', ()
   assert.match(over.output, /PAGE_OVER_BUDGET guide 601 words, how-to budget 600/);
   const fields = site({ lead: '', specFacts: {}, guide: '<ParamField body="a" type="string">A.</ParamField>\n' })();
   assert.match(fields.output, /GUIDE_FIELD_TAG guide 1/);
-  const folded = site({ lead: '', specFacts: {}, guide: '<Accordion title="a">b</Accordion>\n'.repeat(5) })();
-  assert.match(folded.output, /TOO_MANY_ACCORDIONS guide 5, limit 4/);
+  const folded = site({ lead: '', specFacts: {}, guide: '<Accordion title="a">b</Accordion>\n'.repeat(11) })();
+  assert.match(folded.output, /TOO_MANY_ACCORDIONS guide 11, limit 10/);
 });
 
 // Shape (2026-12-14 Guides restructure): each test catches a way the overwhelming two-tree sidebar could come back.
