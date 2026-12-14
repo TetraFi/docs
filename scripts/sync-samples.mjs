@@ -108,24 +108,33 @@ for (const helper of byName.get(HELPER) ?? []) {
   }
 }
 
-// An answer: the JSON the API returns, shortened only with visible `…`. It must still parse once the
-// `…` marks are taken out, so a broken brace never reaches a page.
+// An answer: what the API returns, shortened only with visible `…`. samples/answers/<name>.json is the
+// body; it must still parse once the `…` marks are taken out, so a broken brace never reaches a page.
+// samples/answers/<name>.http is a whole response (status line, headers, blank line, body), for a step
+// whose point is a header. An optional second line `// status: <code>` titles an error answer.
 const answersDir = path.join(root, 'samples', 'answers');
 const WIDE = 80; // scripts/page-shape.mjs fails a snippet line over this
-function answerOf(name) {
-  const file = path.join(answersDir, `${name}.json`);
-  if (!existsSync(file)) return null;
-  const [first, ...rest] = readFileSync(file, 'utf8').replace(/\n+$/, '').split('\n');
-  const source = first.match(/^\/\/ (.+)$/);
-  if (!source) throw new Error(`ANSWER_SOURCE_MISSING samples/answers/${name}.json: first line is // <where it came from>`);
-  const json = rest.join('\n');
-  const stripped = json.replace(/^\s*…,?\s*$/gm, '').replace(/,\s*…/g, '').replace(/…\s*,?/g, '')
+function parses(text) {
+  const stripped = text.replace(/^\s*…,?\s*$/gm, '').replace(/,\s*…/g, '').replace(/…\s*,?/g, '')
     .replace(/,(\s*[}\]])/g, '$1');
-  try { JSON.parse(stripped); } catch (error) { throw new Error(`ANSWER_INVALID samples/answers/${name}.json: ${error.message}`); }
-  for (const [i, line] of rest.entries()) {
-    if (line.length > WIDE) throw new Error(`ANSWER_TOO_WIDE samples/answers/${name}.json:${i + 2} over ${WIDE} columns`);
-  }
-  return { source: source[1], json, shortened: json.includes('…') };
+  JSON.parse(stripped);
+}
+function answerOf(name) {
+  const ext = ['json', 'http'].find((e) => existsSync(path.join(answersDir, `${name}.${e}`)));
+  if (!ext) return null;
+  const where = `samples/answers/${name}.${ext}`;
+  const lines = readFileSync(path.join(answersDir, `${name}.${ext}`), 'utf8').replace(/\n+$/, '').split('\n');
+  const source = lines.shift().match(/^\/\/ (.+)$/);
+  if (!source) throw new Error(`ANSWER_SOURCE_MISSING ${where}: first line is // <where it came from>`);
+  const status = (lines[0].match(/^\/\/ status: (\d{3})$/) ?? [])[1];
+  if (status) lines.shift();
+  const text = lines.join('\n');
+  const body = ext === 'http' ? text.slice(text.indexOf('\n\n') + 2) : text;
+  try { parses(body); } catch (error) { throw new Error(`ANSWER_INVALID ${where}: ${error.message}`); }
+  for (const line of lines) if (line.length > WIDE) throw new Error(`ANSWER_TOO_WIDE ${where}: a line over ${WIDE} columns`);
+  const shortened = text.includes('…');
+  const title = `Answer${status ? `: ${status}` : ''}${shortened ? ' (shortened)' : ''}`;
+  return { source: source[1], text, title, lang: ext };
 }
 
 function render(name, entries) {
@@ -138,11 +147,11 @@ function render(name, entries) {
     const lines = Math.max(...entries.map((e) => e.code.split('\n').length));
     body = `<Accordion title="Set up the request helper (${lines} lines)">\n\n${body}\n\n</Accordion>`;
   }
-  if (answer) body += `\n\n\`\`\`json ${answer.shortened ? 'Answer (shortened)' : 'Answer'}\n${answer.json}\n\`\`\``;
+  if (answer) body += `\n\n\`\`\`${answer.lang} ${answer.title}\n${answer.text}\n\`\`\``;
   return `${header}\n\n${body}\n`;
 }
-const answerFiles = existsSync(answersDir) ? readdirSync(answersDir).filter((f) => f.endsWith('.json')) : [];
-const orphanAnswers = answerFiles.filter((f) => !byName.has(f.replace(/\.json$/, '')));
+const answerFiles = existsSync(answersDir) ? readdirSync(answersDir).filter((f) => /\.(json|http)$/.test(f)) : [];
+const orphanAnswers = answerFiles.filter((f) => !byName.has(f.replace(/\.(json|http)$/, '')));
 if (orphanAnswers.length) throw new Error(`ANSWER_WITHOUT_SAMPLE ${orphanAnswers.join(', ')}`);
 
 const expected = new Map([...byName].map(([name, entries]) => [`${name}.mdx`, render(name, entries)]));

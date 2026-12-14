@@ -44,7 +44,12 @@ first sample (`snippets/samples/request-helper.mdx`):
 | `*/request-helper.*`, `python/request_helper.py` | The helper toggle on every guide with samples |
 | `*/first-calls.*`, `python/first_calls.py` | Quickstart |
 | `*/place-orders.*`, `python/place_orders.py` | Market, request for quote, limit, stop, order lists, TWAP, smart routing |
-| `answers/*.json` | The answer under each snippet of the same name |
+| `*/manage-orders.*`, `python/manage_orders.py` | Read, cancel and adjust orders; Orders (idempotency) |
+| `*/quotes.*`, `python/quotes.py` | Requote |
+| `answers/*.json`, `answers/*.http` | The answer under each snippet of the same name |
+
+An answer file may carry a second line `// status: 409` for a refusal; a `.http` answer shows the status
+line and the headers that matter (for example `idempotent-replayed: true`) above the body.
 
 A topic script sources or imports the helper, runs its regions in page order, and places an order only with
 `TETRAFI_PLACE_ORDER=1`. The remaining `http/*.sh` scripts predate this standard and are converted page by page.
