@@ -1037,7 +1037,13 @@ function endpointMap() {
     return [`**Needs** ${needs(op)}`, '**Signs** [if your key does](/sign-requests)', `**Rate** [${f.rate}](/reference/rate-limits)`,
       ...(guide ? [`[Guide](${guide})`] : []), ...more].join(' · ');
   };
-  const likelyLines = (op, f) => likelyErrorsTable(f.likely, errorCodes.published, { write: op.method !== 'GET', href: errorCodeHref });
+  // A call that answers its own error format (the token exchange answers RFC 6749 bodies, never ApiError) names those
+  // codes in its facts' `ownErrors` { code: { status, meaning, remedy, retryable, href } }; they join the catalogue for
+  // that page only and are checked against its spec below. `places: false` marks a write that places nothing at a
+  // venue (a webhook, a token, a batch of reads): its table has no "Placed anything?" column, as a read's has none.
+  const ownRows = (f) => Object.entries(f.ownErrors ?? {}).map(([c, row]) => [c, { code: c, ...row, status: [row.status], definitelyNotSent: false }]);
+  const likelyLines = (op, f) => likelyErrorsTable(f.likely, new Map([...errorCodes.published, ...ownRows(f)]),
+    { write: op.method !== 'GET' && f.places !== false, href: (c) => f.ownErrors?.[c]?.href ?? errorCodeHref(c) });
   const routeA = (op, f, { title, sidebarTitle, specFile, guide, more, shapes, notes, allErrors }) => ['---', `title: "${title}"`,
     ...(sidebarTitle ? [`sidebarTitle: "${sidebarTitle}"`] : []), `openapi: "${specFile} ${op.method} ${op.route}"`, '---', '',
     ...(notes ? [`import Notes from '/${snippetPath(op)}'`, ''] : []),
@@ -1105,10 +1111,25 @@ function endpointMap() {
   }) : [];
   if (declared) {
     const operationKeys = new Set(ops.map(key));
+    const own = Object.entries(ENDPOINTS).filter(([, f]) => f.ownErrors);
     const problems = checkStructure(specDoc, { ranks: STRUCTURE.ranks, objects: OBJECTS, shapes: STRUCTURE.shapes, endpoints: ENDPOINTS,
-      operations: operationKeys, events: webhookEvents.events ?? new Set(), catalogue: errorCodes.published,
+      operations: operationKeys, events: webhookEvents.events ?? new Set(), catalogue: new Map([...errorCodes.published, ...own.flatMap(([, f]) => ownRows(f))]),
       codesOf: (k) => answered(byKey.get(k)),
       examples: EXAMPLE_CHECKS });
+    // An own error code is a value of the call's own error body's `error`, named in the description of its status, and
+    // listed only on that call's page.
+    for (const [k, f] of Object.entries(ENDPOINTS)) {
+      for (const c of f.likely) if (!errorCodes.published.has(c) && !f.ownErrors?.[c]) problems.push(`ENDPOINT_FACTS_UNKNOWN ${k} likely ${c} (neither catalogued nor in its ownErrors)`);
+      const responses = specPaths[k.split(' ')[1]]?.[k.split(' ')[0].toLowerCase()]?.responses ?? {};
+      for (const [c, row] of Object.entries(f.ownErrors ?? {})) {
+        const response = responses[String(row.status)];
+        const body = response?.content?.['application/json']?.schema;
+        const named = specDoc.components.schemas[body?.$ref?.split('/').pop()]?.properties?.error;
+        const values = specDoc.components.schemas[named?.$ref?.split('/').pop()]?.enum ?? named?.enum ?? [];
+        if (!values.includes(c) || !new RegExp(`\\b${c}\\b`).test(response?.description ?? '')) problems.push(`ENDPOINT_OWN_ERROR_UNKNOWN ${k} ${c} (not an error value its ${row.status} answer names)`);
+        if (!f.likely.includes(c)) problems.push(`ENDPOINT_OWN_ERROR_UNUSED ${k} ${c} (list it in likely or drop it)`);
+      }
+    }
     for (const page of Object.keys(GENERATED_PAGES)) if (!ENDPOINTS[page]) problems.push(`GENERATED_PAGE_WITHOUT_FACTS ${page} (route b needs its endpoints entry)`);
     for (const object of Object.values(OBJECTS)) for (const event of object.webhooks ?? []) if (!(webhookEvents.events ?? new Set()).has(event)) problems.push(`OBJECT_WEBHOOK_UNKNOWN ${event}`);
     if (problems.length) throw new Error(`STRUCTURE_INVALID scripts/structure/ names what the spec does not have:\n${problems.join('\n')}`);
