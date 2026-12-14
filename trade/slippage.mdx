@@ -1,11 +1,11 @@
 ---
-title: "Slippage and protection"
-sidebarTitle: "Slippage"
-description: "What a market order does with no slippage, with your slippage and under your workspace maximum; which price slippage is measured against; venue protections, the price band, fill-or-kill and immediate-or-cancel."
-keywords: ["slippage", "slippageBps", "minReceive", "maxPay", "protection", "workspace maximum", "protectiveLimit", "sentAs", "arrival price", "previously quoted", "reference", "against", "realisedBps", "price band", "spreadWiderThanBand", "bandClamped", "fok", "ioc", "slippageReference", "mid price"]
+title: "Slippage and exact amounts"
+sidebarTitle: "Slippage and amounts"
+description: "Which side of a trade is exact and where slippage lands; what a market order does with no protection, your bound or your workspace maximum; which price it is measured against; and what residual says when an order lands short or over."
+keywords: ["slippage", "slippageBps", "minReceive", "maxPay", "protection", "workspace maximum", "protectiveLimit", "sentAs", "arrival price", "previously quoted", "against", "realisedBps", "price band", "spreadWiderThanBand", "fok", "ioc", "slippageReference", "mid price", "exact amount", "sellAmount", "buyAmount", "exactness", "withinOneLot", "residual", "lotRounding", "priceImprovement", "notFilled", "bandClamped", "venuePrecision", "asked", "done", "payout"]
 ---
 
-**A market order fills at the venue's price when it arrives.** Slippage protection caps how far that price may be from the one you saw; without it, the order takes whatever the book gives.
+**You fix one side of a trade; the price lands on the other.** A market order fills at the venue's price on arrival, and protection caps how far that may be from the price you saw.
 
 | You send | TetraFi sends the venue | The order |
 | --- | --- | --- |
@@ -13,8 +13,18 @@ keywords: ["slippage", "slippageBps", "minReceive", "maxPay", "protection", "wor
 | No protection, a workspace maximum is set | TetraFi's limit at that maximum | Fills within the maximum (`slippage.appliedFrom` `workspaceMaximum`) |
 | `slippageBps`, `minReceive` or `maxPay` | TetraFi's limit at your bound (`children[].sentAs` `protectiveLimit`), `fok` unless you send `ioc` | Fills within your bound, or not at all |
 
-- **One protection:** send at most one. `slippageBps` is 1 to 9999; `0` answers `400 INVALID_REQUEST` (omit it for none).
-- **Workspace maximum:** unset by default, in **Settings › Trading settings › Slippage**.
+- **One protection at most:** `slippageBps` is 1 to 9999; `0` answers `400 INVALID_REQUEST` (omit it for none).
+- **Workspace default and maximum** (**Settings › Trading settings › Slippage**): the default is 0.5% unless an Owner changed it; the maximum is unset by default.
+
+## Which side is exact
+
+- **Spend an exact amount:** `sellAmount`, protected by `minReceive` or `slippageBps`; slippage lands on what you receive.
+- **Receive an exact amount (a payout):** `buyAmount`, with `maxPay` or `slippageBps` (required); slippage lands on what you pay (fees on top), and an order book may deliver up to one lot more.
+- **A limit order** (`kind: "limit"`) by base `quantity` or by `quoteAmount`: your `limitPrice` holds ([by quote amount](/trade/limit-orders#fix-it-by-a-quote-amount)).
+
+A quote's `exactness.kind` says how an order on it lands on your amount: `exact` (to the unit), `withinOneLot` (less than one lot, `exactness.lot`, away) or `notExact` (further, or by a cause no rule names); `filters.exactness: "exactOnly"` keeps only exact ones.
+
+**Decimals:** an amount or bound with more places than its asset takes is refused or rounded in your favour ([Values](/reference/conventions#values)).
 
 ## Which price slippage is measured against
 
@@ -23,26 +33,32 @@ keywords: ["slippage", "slippageBps", "minReceive", "maxPay", "protection", "wor
 | Observed at most 5 seconds before TetraFi admits the order | That price | `quoted` |
 | Older, or the order names none | The venue's price on arrival | `arrival` |
 
-**From the mid.** Send `slippageReference: "mid"` with `slippageBps` where the route's `orderTypes.market.slippageFromMid` is `true` (`GET /api/v1/pairs`); elsewhere it answers `400 PROTECTION_NOT_ACCEPTED`. The limit is fixed once, at placement, and is not all-in (the mid carries no fees). An unreadable mid answers `409 REFERENCE_PRICE_UNAVAILABLE` (send again shortly); a pair with no mid, `409 REFERENCE_PRICE_UNSUPPORTED`.
+Industry terms: [previously quoted](https://rigtorp.se/fix44) (FIX OrdType D) and [arrival price](https://bybit-exchange.github.io/docs/v5/order/create-order).
+
+**From the mid.** Send `slippageReference: "mid"` with `slippageBps` where the route's `orderTypes.market.slippageFromMid` is `true` (`GET /api/v1/pairs`); elsewhere it answers `400 PROTECTION_NOT_ACCEPTED`. The limit is fixed at placement and is not all-in (the mid carries no fees). An unreadable mid answers `409 REFERENCE_PRICE_UNAVAILABLE` (retry shortly); a pair with no mid, `409 REFERENCE_PRICE_UNSUPPORTED`.
 
 ## How your bound becomes the price sent
 
 - **Quote or order:** `slippageBps` on the quote request sets each market quote's `minReceive` or `maxPay` (else your workspace's default); on the order, it is measured from the estimate. TetraFi rounds the bound in your favour.
 - **The price sent** never lets a whole fill pass your bound. Buying an exact `buyAmount`, it is your `maxPay` over the quantity bought; selling for one, that amount over the quantity sold, with `maxPay` capping the quantity.
-- **Whole lots:** at an order book, an exact `sellAmount` buys whole lots, so the quote can pay less than you asked (its `sell.amount`). Each unit then costs at most `sell.amount ÷ minReceive`, all in. Example: asking 6 USDT of BTC, a quote of 5.659721 USDT for 0.00012 BTC at 0.5% (`minReceive` 0.0001194 BTC) is sent at about 47,354 USDT per BTC, not 50,000.
-- **`fok` or `ioc`:** `fok` fills all within your bound or nothing, at one venue (a sweep is `ioc` only). `ioc` fills what it can now; the rest is cancelled (`residual.reason` `notFilled`). Unprotected, `ioc` is the default; `fok` where the venue's market order is not fill-or-kill answers `422 TIME_IN_FORCE_UNSUPPORTED`.
-- **Lot rounding:** a protected order is sized in the base asset, so it lands within one lot of your amount ([Exact amounts](/trade/exact-amounts)).
-- **Your own wallet:** a swap or bridge your wallet signs fixes its `minReceive` at the quote. Any other bound on the order answers `409 PROTECTION_CHANGED`; requote with another `slippageBps` instead.
+- **Whole lots:** a protected order is sized in the base asset, so it lands within one lot of your amount. At a book, an exact `sellAmount` buys whole lots, so the quote can pay less (its `sell.amount`) at most `sell.amount ÷ minReceive` a unit, all in: asking 6 USDT of BTC, a quote of 5.659721 USDT for 0.00012 BTC at 0.5% (`minReceive` 0.0001194 BTC) is sent at about 47,354 USDT per BTC, not 50,000.
+- **`fok` or `ioc`:** `fok` fills all within your bound or nothing, at one venue (a sweep is `ioc` only); `ioc` fills what it can now and cancels the rest (`residual.reason` `notFilled`). Unprotected, `ioc` is the default; `fok` where the venue's market order is not fill-or-kill answers `422 TIME_IN_FORCE_UNSUPPORTED`.
+- **Your own wallet** fixes its `minReceive` at the quote ([Sign with your own wallet](/trade/sign-with-your-own-wallet#steps)).
+- **At a desk,** re-asks and their limits: [Market orders](/trade/market-orders#at-a-desk).
 
-## At a desk
+## What the order says: residual
 
-A desk's market quote (`risk` includes `venueReask`) asks the desk for a firm price for your exact size when the order runs, and accepts it only within your bound. `attempts` lists each ask and why it ended.
+The order read says what you asked (`asked`), what happened (`done`) and the difference (`residual`, absent when it landed exactly): `direction` `short` or `over`, and `amount`. `reason` says why, only when TetraFi can prove it:
 
-- **Re-asks:** up to 3 asks in all, only after an answer that proves nothing traded (the firm price expired, the desk said the quote is unknown, or the price was beyond your bound). With a protection, every ask is held to the same bound.
-- **No re-ask:** a last-look decline, a credit limit or a refused key ends the order with the desk's cause.
-- **Unproven outcome:** after a timeout or an unreadable answer it never asks again; the order reads `outcomeUnknown` until the desk's history resolves it.
-- **Firm-quote cap:** when it stops the next ask, the order ends `429 VENUE_FIRM_QUOTE_LIMITED` with when to try again.
-- **No quote id:** at a desk that prices only when asked (`orderTypes.market.kind` `dealerAskThenExecute`), TetraFi asks for your size, asks again on Execute and sends only within your bound. Nothing is sent when the first answer is beyond it (`409 QUOTE_PRICE_MOVED`) or the second is (`409 VENUE_QUOTE_OUTSIDE_BOUNDS`).
+| `reason` | Why |
+| --- | --- |
+| `lotRounding` | The venue trades whole lots (`lot` is the step) |
+| `priceImprovement` | The fills beat your bound |
+| `notFilled` | The venue filled less than asked |
+| `bandClamped` | The book's price band (`routes[].constraints.priceBand`), inside which TetraFi keeps your protective price, cut levels the order needed |
+| `venuePrecision` | The venue takes a quote amount only to its precision (`lot` is that step) |
+
+A spread wider than the band sends nothing ([`422 PRICE_OUTSIDE_VENUE_BAND`](/trade/market-orders#errors-you-may-see)). If the venue refused an order for what was left, `residual.refusalCode` names that refusal. A remainder below every venue's minimum is not sent; `residual.venueMinimum` names the lowest ([minimums](/search/quote-sources#size-limits-and-minimums)).
 
 <AccordionGroup>
   <Accordion title="How each venue protects a market order">
@@ -51,14 +67,10 @@ A desk's market quote (`risk` includes `venueReask`) asks the desk for a firm pr
 | --- | --- | --- |
 | Binance (order book) | Only its percent-price filter | Sends its limit at your bound |
 | Bybit (order book) | `slippageTolerance`, which moves with the book; your bound does not | Sends its limit at your bound |
-| Kraken (order book) | Market price protection, fixed by Kraken | Sends its limit at your bound |
-| A pool (Uniswap, Curve) | The swap's minimum out | Your `minReceive` is that minimum |
+| Kraken (order book) | [Market price protection](https://www.kraken.com/legal/exchangetradingrules), fixed by Kraken | Sends its limit at your bound |
+| A pool (Uniswap, Curve) | The swap's [minimum out](https://docs.uniswap.org/concepts/protocol/swaps) | Your `minReceive` is that minimum |
 | A desk | Its firm price when the order runs | Accepts it only within your bound |
 
-With no protection, only the venue's own guards apply.
-  </Accordion>
-  <Accordion title="The venue's price band">
-    An order book takes orders only within a band around its price (`GET /api/v1/pairs` `routes[].constraints.priceBand`), and TetraFi keeps your protective price inside it. If that cuts levels your order needed, it fills less (`residual.reason` `bandClamped`). If the spread is wider than the band, nothing is sent: `422 PRICE_OUTSIDE_VENUE_BAND` with `details.cause` `spreadWiderThanBand`. Retry when the book is tighter, or place a limit order inside the band.
   </Accordion>
   <Accordion title="Example: order the price you just saw">
     Subscribe ([Stream live quotes](/trade/quote-subscriptions)), then order the latest pushed `marketQuoteId` with your slippage:
@@ -105,15 +117,45 @@ const placed = await client.order({
 
     `realisedBps` is signed (negative is better than the reference), and absent when measured against `arrival`.
   </Accordion>
+  <Accordion title="Example: pay out exactly 1,000 USDC">
+    Fix what the recipient gets; your slippage is on what you pay.
+
+```bash cURL
+curl -X POST "$TETRAFI_BASE_URL/api/v1/orders" \
+  -H "X-API-Key: $TETRAFI_API_KEY" \
+  -H "Idempotency-Key: $(uuidgen)" -H "Content-Type: application/json" \
+  -d '{"kind":"market","marketQuoteId":"mq_…",
+       "maxPay":{"asset":"USDT","amount":"1003.5"}}'
+```
+
+```typescript TypeScript SDK
+const set = await client.quote({
+  sell: { asset: 'USDT' }, buy: { asset: 'USDC' }, buyAmount: '1000',
+});
+const exact = set.marketQuotes.find((q) => q.exactness?.kind === 'exact');
+const placed = await client.order({
+  kind: 'market', marketQuoteId: exact!.marketQuoteId, slippageBps: 30,
+});
+```
+
+    The order read (`GET /api/v1/orders/{orderId}`), shortened:
+
+```json Response
+{ "asked": { "side": "receive",
+             "amount": { "amount": "1000", "asset": "USDC" } },
+  "done": { "spent": { "amount": "1001.87", "asset": "USDT" },
+            "received": { "amount": "1000", "asset": "USDC" } } }
+```
+</Accordion>
 </AccordionGroup>
 
 ## Related
 
 <CardGroup cols={2}>
-  <Card title="Exact amounts" icon="scale-balanced" href="/trade/exact-amounts">
-    Which side is exact, and what `residual` says.
+  <Card title="Place a market order" icon="bolt" href="/trade/market-orders">
+    Order inside your bound.
   </Card>
-  <Card title="Market orders" icon="bolt" href="/trade/market-orders">
-    Order a market quote, or a venue directly.
+  <Card title="Order lifecycle" icon="list-check" href="/trade/order-status">
+    When an order is final.
   </Card>
 </CardGroup>
