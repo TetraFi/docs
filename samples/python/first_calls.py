@@ -1,0 +1,126 @@
+"""The Quickstart's four calls: check the API key, request quotes, order the first orderable quote,
+and read the order until it is final. Standard library only, Python 3.8 or later.
+
+Reads TETRAFI_API_KEY and TETRAFI_SIGNING_SECRET; TETRAFI_BASE_URL is optional (https://api.tetrafi.io
+when unset). TETRAFI_PLACE_ORDER=1 places the order; without it the script stops after quoting.
+`python3 first_calls.py --self-test` checks the signing against the published test values offline.
+"""
+import sys
+
+SELF_TEST = "--self-test" in sys.argv
+SENT = []
+
+
+def install_test_doubles():
+    # Offline: a fixed clock and nonce, the example secret, and no network.
+    import os, secrets, time, urllib.request
+
+    class Answer:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return b"{}"
+
+    def fake_urlopen(req, timeout):
+        SENT.append(req)
+        return Answer()
+
+    os.environ["TETRAFI_API_KEY"] = "example"
+    os.environ["TETRAFI_SIGNING_SECRET"] = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    time.time = lambda: 1795000000
+    secrets.token_urlsafe = lambda n: "Ex4mpleNonce_0123456789"
+    urllib.request.urlopen = fake_urlopen
+
+
+if SELF_TEST:
+    install_test_doubles()
+
+# region first-call-me
+import hashlib, hmac, json, os, secrets, time, urllib.error, urllib.request
+
+BASE = os.environ.get("TETRAFI_BASE_URL", "https://api.tetrafi.io")
+WRITES = ("POST", "PUT", "PATCH", "DELETE")
+
+
+def call(method, path, body=None, headers=None):
+    data = b""
+    if body is not None:
+        data = json.dumps(body, separators=(",", ":")).encode()
+    ts = str(int(time.time()))
+    h = {"X-API-Key": os.environ["TETRAFI_API_KEY"], "X-Timestamp": ts}
+    h.update(headers or {})
+    lines = [ts]
+    if method in WRITES:
+        h["X-Nonce"] = secrets.token_urlsafe(18)
+        lines.append(h["X-Nonce"])
+    lines += [method, path, hashlib.sha256(data).hexdigest()]
+    secret = bytes.fromhex(os.environ["TETRAFI_SIGNING_SECRET"])
+    signed = "\n".join(lines).encode()
+    h["X-Signature"] = hmac.new(secret, signed, hashlib.sha256).hexdigest()
+    if data:
+        h["Content-Type"] = "application/json"
+    req = urllib.request.Request(BASE + path, data or None, h, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return json.load(resp)
+    except urllib.error.HTTPError as error:
+        raise SystemExit(f"{error.code} {error.read().decode()}")
+
+
+print(json.dumps(call("GET", "/api/v1/me"), indent=2))
+# endregion
+
+if SELF_TEST:
+    # The published test values (sign-requests.mdx, Test values): a signed read and a signed write.
+    SENT.clear()
+    call("GET", "/api/v1/orders?limit=5")
+    example = {"kind": "market", "marketQuoteId": "mq_example",
+               "minReceive": {"asset": "USDT", "amount": "9.95"}}
+    call("POST", "/api/v1/orders", example)
+    read, write = (dict(req.header_items()) for req in SENT)
+    assert read["X-signature"] == "29c51b5c2e63a4c97526add948df624234cc531952995ebb761bd1c50be47e54", read
+    assert "X-nonce" not in read
+    assert write["X-signature"] == "e4312b6ec4b1f791423d2d528ae37364e252d8afd9873401cfddeaace7ed72c0", write
+    assert SENT[1].data == b'{"kind":"market","marketQuoteId":"mq_example","minReceive":{"asset":"USDT","amount":"9.95"}}'
+    print("Python first calls: signing vectors pass")
+    sys.exit(0)
+
+# region first-call-quotes
+request = {"kind": "pair", "sell": {"asset": "USDC"},
+           "buy": {"asset": "USDT"}, "sellAmount": "10"}
+quotes = call("POST", "/api/v1/quotes", request)
+print(json.dumps(quotes, indent=2))
+# endregion
+
+if os.environ.get("TETRAFI_PLACE_ORDER") != "1":
+    print("Stopped before ordering: set TETRAFI_PLACE_ORDER=1 to place the order.", file=sys.stderr)
+    sys.exit(0)
+
+# region first-call-order
+# The first quote you can order now, firm before market. A market order
+# sends the quote's own minReceive as its protection.
+quote = next(q for q in quotes["quotes"] + quotes["marketQuotes"]
+             if q["next"]["kind"] == "order")
+if "quoteId" in quote:
+    body = {"kind": "quote", "quoteId": quote["quoteId"]}
+else:
+    body = {"kind": "market", "marketQuoteId": quote["marketQuoteId"],
+            "minReceive": quote["minReceive"]}
+key = secrets.token_hex(16)
+# Save the key and body before you send: a retry sends exactly these.
+with open(f"order-{key}.json", "w") as record:
+    json.dump({"idempotencyKey": key, "body": body}, record)
+order = call("POST", "/api/v1/orders", body, {"Idempotency-Key": key})
+print(json.dumps(order, indent=2))
+# endregion
+
+# region first-call-status
+while not order["terminal"]:
+    time.sleep(2)
+    order = call("GET", order["statusUrl"])
+print(json.dumps(order, indent=2))
+# endregion

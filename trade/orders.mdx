@@ -1,51 +1,96 @@
 ---
 title: "Retry and recover an order"
 sidebarTitle: "Retry and recover"
-description: "Send every order with one saved Idempotency-Key and a clientOrderId, retry it safely after a timeout or a 5xx, and recover the order by its quote when the key cannot tell."
-keywords: ["idempotency", "Idempotency-Key", "retry", "replay", "Idempotent-Replayed", "timeout", "outcome unknown", "ORDER_IN_PROGRESS", "IDEMPOTENCY_CONFLICT", "IDEMPOTENCY_OUTCOME_UNKNOWN", "recover order", "by-quote", "clientOrderId", "CLIENT_ORDER_ID_IN_USE", "placementEffect"]
+description: "Send each order with one saved idempotency key, so a retry after a timeout never places it twice."
+keywords: ["idempotency", "Idempotency-Key", "retry", "replay", "Idempotent-Replayed", "timeout", "outcome unknown", "REQUEST_TIMEOUT", "ORDER_IN_PROGRESS", "IDEMPOTENCY_CONFLICT", "IDEMPOTENCY_OUTCOME_UNKNOWN", "recover order", "by-quote", "clientOrderId", "CLIENT_ORDER_ID_IN_USE", "placementEffect"]
 ---
 
 import OrderIdempotentReplay from '/snippets/samples/order-idempotent-replay.mdx';
 import OrderIdempotencyConflict from '/snippets/samples/order-idempotency-conflict.mdx';
 import OrderRecoverByQuote from '/snippets/samples/order-recover-by-quote.mdx';
 
-After a timeout, a `5xx` or `status: "outcomeUnknown"`, the order may exist: resend the same key and body, or read it back.
+By the end, every order you send can be retried safely and found again, whatever answer you got.
+
+**In short**
+
+- Save a new `Idempotency-Key`, the body and your `clientOrderId` before you send.
+- No answer, a timeout or a `5xx` does not mean no order. Send the same key and body again.
+- The same key and body within 24 hours return the first answer, never a second order.
 
 <Warning>
-**A new key can trade twice.** After a `408` or `409`, send the same key; use a new one only after a recovery read shows `notOrdered`.
+**A new key can place a second order.** After a `408`, a `409` or no answer, send the same key. Use a new one only after a recovery read shows `notOrdered`.
 </Warning>
 
-**Needs:** Submit orders, and Read orders to read one back ([permissions](/authentication#permissions)); the key, body and `clientOrderId` stored before you send.
+**Needs:** Submit orders, and Read orders to read an order back ([permissions](/authentication#permissions)).
 
 ## Retries and recovery
 
 <Steps>
   <Step title="Choose a key and a reference">
-    One new random `Idempotency-Key` per order (say 32 hexadecimal characters) and your own `clientOrderId`.
+    Make one new random `Idempotency-Key` per order, such as 32 hexadecimal characters, and your own `clientOrderId`. Store both with the body.
   </Step>
   <Step title="Send the order">
-    [`POST /api/v1/orders`](/api-reference/orders/place-order) with the key. A `2xx` means recorded: follow its `statusUrl`.
+    Send [`POST /api/v1/orders`](/api-reference/orders/place-order) with the key. A `2xx` means TetraFi recorded the order: follow its `statusUrl`.
   </Step>
-  <Step title="No answer? Send the same again">
-    The first answer returns with `Idempotent-Replayed: true`; nothing else is placed.
+  <Step title="Act on the answer">
+    Find the answer in [If it fails](#if-it-fails). A retry signs again with a new `X-Timestamp` and `X-Nonce`, and keeps its key and body.
   </Step>
 </Steps>
 
-**The key's rules**, on every endpoint that takes one:
+## Check it worked
 
-- **Shape:** 1 to 255 bytes, unpadded. None or empty: `400 IDEMPOTENCY_KEY_REQUIRED` (where optional, empty counts as none). Repeated, non-text, too long, padded, or a reserved `cred:` or `sess:` prefix: `400 IDEMPOTENCY_KEY_INVALID`.
-- **Scope:** workspace, endpoint and sending credential; a cancel takes its own key.
-- **One key, one body:** compared by content, not whitespace or key order; another body is `409 IDEMPOTENCY_CONFLICT`.
-- **Read after your credential's gates** (key, IP allowlist, scopes, signing, rate limits), whose refusals bind nothing (`details.idempotencyKeyUse: notRead`).
-- **Binding:** a definite refusal binds the key for 24 hours; after [`details.placementEffect`](/trade/errors#did-the-order-place) `noOrder` the same body is tried afresh. Temporary refusals bind nothing.
-- **Replay:** the order as `GET /api/v1/orders/{orderId}` reads it, even after its quote expired, for the placing credential only (others: `404 ORDER_NOT_FOUND`). A signed key signs afresh, with a new `X-Timestamp` and `X-Nonce`.
+Send the same request again with the same key. You get the same order back, with `Idempotent-Replayed: true`, and nothing else is placed.
+
+<OrderIdempotentReplay />
+
+```json Output
+{"replayedSameOrder":true}
+```
+
+In the app, a trade showing **Unknown** has not failed: wait for its final state before ordering again.
+
+## If it fails
+
+| Answer | Placed? | Do this |
+| --- | --- | --- |
+| No answer, a timeout or a `5xx` | Maybe | Send the same key and body again. |
+| `status: "outcomeUnknown"` on the order | Maybe traded | Keep reading the order. Never place it again. |
+| `408 REQUEST_TIMEOUT` | No | Its time ran out first. Send the same request and key. |
+| `409 ORDER_IN_PROGRESS`, `409 IDEMPOTENCY_IN_FLIGHT` | Being placed | No answer within 15 seconds, or sent twice. After `Retry-After` (5 seconds), send the same request and key. Once recorded, `details.orderId` and `readTarget` name it. |
+| `409 IDEMPOTENCY_OUTCOME_UNKNOWN` | Maybe | Say it stopped at 120 seconds. The key can never tell, so [recover by quote](#recover-an-order-by-its-quote) (`details.readTarget`). |
+| `409 IDEMPOTENCY_CONFLICT` | Not by this request | Another body used this key. Recover by quote before a new key. |
+| `409 CLIENT_ORDER_ID_IN_USE` | Not by this request | That reference is taken; `details.orderId` names its order. |
+| `503 IDEMPOTENCY_UNAVAILABLE`, `QUOTE_STORE_UNAVAILABLE` | Not known | Nothing could be read just now. Resend the same body and key after a second. |
+| `403 IDEMPOTENCY_AUTHORITY_REQUIRED` | Yes, earlier | A replay, but the key lost a permission the order needed. Restore it, then replay. |
+| `details.idempotencyKeyUse: notRead` (`401`, `403 IP_NOT_ALLOWED`, `INSUFFICIENT_SCOPE`, signing, `429`) | No | Says nothing of an earlier attempt. Fix it, then resend the same body and key. |
+
+Whether any refusal placed anything: [`details.placementEffect`](/trade/errors#did-the-order-place). Every other code: [Order error codes](/reference/errors/orders).
+
+## Recover an order by its quote
+
+[`GET /api/v1/orders/by-quote/{quoteId}`](/api-reference/orders/get-order-by-quote) takes the `quoteId` or `marketQuoteId` and places nothing.
+
+| `status` | What it means, and what to do |
+| --- | --- |
+| `ordered` | An order exists: follow its `statusUrl` until `terminal`. Do not order again. |
+| `notOrdered` | Nothing was placed. If `quote` is `orderable`, order it with the saved body and key (a new key if its outcome was unknown); if `expired`, requote. |
+| `unknown` | Not known yet. Wait and read again; do not order. |
+
+If TetraFi does not know the quote, you get `404 QUOTE_NOT_FOUND`. If it cannot read the order now, you get `503 QUOTE_ORDER_UNAVAILABLE`: retry the read, never the order. You can also read `GET /api/v1/orders?clientOrderId=<ref>`, or [cancel by reference](/trade/cancel-order#cancel-several-at-once).
+
+<OrderRecoverByQuote />
 
 <AccordionGroup>
-  <Accordion title="Example: a replay">
-    <OrderIdempotentReplay />
-    ```json Output
-    {"replayedSameOrder":true}
-    ```
+  <Accordion title="How TetraFi reads an idempotency key">
+    - **Shape:** 1 to 255 bytes, unpadded. None or empty: `400 IDEMPOTENCY_KEY_REQUIRED` (where optional, empty counts as none). Repeated, non-text, too long, padded, or a reserved `cred:` or `sess:` prefix: `400 IDEMPOTENCY_KEY_INVALID`.
+    - **Scope:** workspace, endpoint and sending credential; a cancel takes its own key.
+    - **One key, one body:** compared by content, not whitespace or key order.
+    - **After your credential's gates:** key, IP allowlist, scopes, signing and rate limits refuse first and bind nothing.
+    - **Binding:** a definite refusal binds the key for 24 hours; after `placementEffect` `noOrder` the same body is tried afresh. Temporary refusals bind nothing.
+    - **Replay:** the order as `GET /api/v1/orders/{orderId}` reads it, even after its quote expired, for the placing credential only (others: `404 ORDER_NOT_FOUND`).
+  </Accordion>
+  <Accordion title="What a clientOrderId may be">
+    1 to 64 ASCII letters, digits, `_` or `-`, unique in your workspace forever. Reusing one places nothing.
   </Accordion>
   <Accordion title="Example: same key, different body">
     The same quote plus a `clientOrderId` is a different body; nothing is placed:
@@ -55,42 +100,6 @@ After a timeout, a `5xx` or `status: "outcomeUnknown"`, the order may exist: res
     ```
   </Accordion>
 </AccordionGroup>
-
-## Recover an order by its quote
-
-[`GET /api/v1/orders/by-quote/{quoteId}`](/api-reference/orders/get-order-by-quote), with the `quoteId` or `marketQuoteId`, places nothing.
-
-| `status` | What it means, and what to do |
-| --- | --- |
-| `ordered` | An order exists: follow its `statusUrl` until `terminal`. Do not order again. |
-| `notOrdered` | Nothing was placed. If `quote` is `orderable`, order it with the saved body and key (a new key if its outcome was unknown); if `expired`, requote. |
-| `unknown` | Not known yet. Wait and read again; do not order. |
-
-An unknown id answers `404 QUOTE_NOT_FOUND`; a failed read `503 QUOTE_ORDER_UNAVAILABLE`: retry the read, never the order. Or read `GET /api/v1/orders?clientOrderId=<ref>`, or [cancel by reference](/trade/cancel-order#cancel-several-at-once).
-
-<OrderRecoverByQuote />
-
-## Your clientOrderId
-
-1 to 64 ASCII letters, digits, `_` or `-`, unique in your workspace forever. Reusing one answers `409 CLIENT_ORDER_ID_IN_USE` (`details.orderId`); nothing is placed.
-
-## Result
-
-Every retry answers the one order. In the app, a trade showing **Unknown** has not failed: wait for its final state before ordering again.
-
-## Errors you may see
-
-| Code | What it means and what to do |
-| --- | --- |
-| `details.idempotencyKeyUse: notRead` (`401`, `403 IP_NOT_ALLOWED`, `INSUFFICIENT_SCOPE`, signing, `429`) | Says nothing of an earlier attempt. Fix it and resend the same body and key. |
-| `409 ORDER_IN_PROGRESS`, `409 IDEMPOTENCY_IN_FLIGHT` | Still being placed (no answer within 15 s, or sent twice); `details.orderId` and `readTarget` name it once recorded. After `Retry-After` (5 s), send the same request and key. |
-| `408 REQUEST_TIMEOUT` | Placed nothing before its time ran out. Send the same request and key. |
-| `409 IDEMPOTENCY_OUTCOME_UNKNOWN` | It may have placed (say, stopped at 120 s); the key can never tell. [Recover by quote](#recover-an-order-by-its-quote) (`details.readTarget`). |
-| `409 IDEMPOTENCY_CONFLICT` | A different body under the key. Recover by quote before a new key. |
-| `503 IDEMPOTENCY_UNAVAILABLE`, `QUOTE_STORE_UNAVAILABLE` | Could not be read just now. Resend the same body and key after a second. |
-| `403 IDEMPOTENCY_AUTHORITY_REQUIRED` | A replay, but the key lost the permission the order needed. Restore it, then replay. |
-
-Whether a refusal placed anything: [`details.placementEffect`](/trade/errors#did-the-order-place). Every other code: [Order error codes](/reference/errors/orders).
 
 ## Next
 

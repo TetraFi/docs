@@ -17,10 +17,12 @@ const root = path.resolve(import.meta.dirname, '..');
 const outDir = path.join(root, 'snippets', 'samples');
 const check = process.argv.includes('--check');
 
+// The order of this list is the order of the tabs on every page: cURL, Python, Node.js (writing guide,
+// docs-readability v1 part 1, section 7).
 const SOURCES = [
   { dir: path.join(root, 'samples', 'http'), ext: '.sh', lang: 'bash', title: 'cURL', open: /^\s*# region (\S+)\s*$/, close: /^\s*# endregion(?:\s+(\S+))?\s*$/ },
-  { dir: path.join(root, 'samples', 'node'), ext: '.mjs', lang: 'javascript', title: 'Node.js', open: /^\s*\/\/ #region (\S+)\s*$/, close: /^\s*\/\/ #endregion(?:\s+(\S+))?\s*$/ },
   { dir: path.join(root, 'samples', 'python'), ext: '.py', lang: 'python', title: 'Python', open: /^\s*# region (\S+)\s*$/, close: /^\s*# endregion(?:\s+(\S+))?\s*$/ },
+  { dir: path.join(root, 'samples', 'node'), ext: '.mjs', lang: 'javascript', title: 'Node.js', open: /^\s*\/\/ #region (\S+)\s*$/, close: /^\s*\/\/ #endregion(?:\s+(\S+))?\s*$/ },
   {
     dir: process.env.TETRAFI_SDK_EXAMPLES ?? path.join(root, '..', 'tetrafi-ui', 'packages', 'sdk', 'examples'),
     // The banner names SDK sources by their package path, never the checkout they are read from.
