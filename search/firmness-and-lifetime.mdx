@@ -1,15 +1,24 @@
 ---
 title: "How prices and quotes work"
 sidebarTitle: "How quotes work"
-description: "A price asks no venue; a quote is a venue's offer for your size, firm or market. Which to use (RFQ, RFS or ESP), what each covers, whether the venue can still decline, and how long it lives."
+description: "What a price and a quote are, the two kinds of quote, and how long each one lasts."
 keywords: ["firm quote", "market quote", "price", "RFQ", "RFS", "ESP", "request for quote", "request for stream", "executable streaming prices", "quoteId", "marketQuoteId", "expiresAt", "orderableUntil", "lastLook", "executionStyle", "marketKind", "firmAsk", "risk", "types", "requote"]
 ---
 
-A **price** asks no venue and is never firm; a **quote** is one venue's offer for your size, **firm** (an exact amount held until `expiresAt`) or **market** (an estimate, filled within any protection you send). **Order a quote by its expiry, never your timer**, only when its `next.kind` is `order`.
+A price is a reference figure from public books, and no venue is asked for it. A quote is one venue's offer for your exact amount, and only a quote can be ordered.
+
+**In short**
+
+- A **firm quote** holds an exact amount until `expiresAt`. You order it with no protection.
+- A **market quote** is an estimate. It can be ordered until `orderableUntil`, and it fills within any protection you send.
+- Order a quote before its own expiry, never by your own timer. Order it only when its `next.kind` is `order` ([every value](/trade/errors#what-next-tells-you)).
+- When a quote lapses, you can requote it for a short time ([Quote times](#quote-times)).
 
 <Warning>
-Firmness does not waive funding, wallet, permission or pre-trade checks, and it does not mean the order will be accepted or settle immediately. A [price](/search/prices) is never firm: only a quote can be.
+A firm quote still goes through funding, wallet, permission and pre-trade checks. Firmness does not mean the order will be accepted or settle immediately. A [price](/search/prices) is never firm, only a quote.
 </Warning>
+
+Each question about prices and quotes has its own page:
 
 | You want | Page and call |
 | --- | --- |
@@ -22,9 +31,23 @@ Firmness does not waive funding, wallet, permission or pre-trade checks, and it 
 | New terms from the same venue, or an expired quote back | [Requote](/search/requote): `kind: "requote"` |
 | Why a venue did or did not quote | [Quote sources](/search/quote-sources): the `sources` rows |
 
-**The industry's words** ([MarketFactory](https://confluence.marketfactory.com/pages/viewpage.action?pageId=27329923)): **RFQ**, request for quote, is one price for your size held until it expires, a firm quote here; **RFS**, request for stream, is a short subscription of prices for your size; **ESP**, executable streaming prices, are long-lived size tiers shared by every taker, the book depth and dealer tiers of the prices stream. Your orders as they change are not a quote: follow an [`order.updated` webhook](/trade/webhooks).
+<Accordion title="The industry's words: RFQ, RFS and ESP">
+
+These terms follow [MarketFactory](https://confluence.marketfactory.com/pages/viewpage.action?pageId=27329923).
+
+| Term | What it is | In TetraFi |
+| --- | --- | --- |
+| **RFQ**, request for quote | One price for your size, held until it expires. | A firm quote. |
+| **RFS**, request for stream | A short subscription of prices for your size. | A [quote subscription](/trade/quote-subscriptions). |
+| **ESP**, executable streaming prices | Long-lived size tiers that every taker shares. | The book depth and dealer tiers of the prices stream. |
+
+Your orders as they change are not a quote. To follow them, use an [`order.updated` webhook](/trade/webhooks).
+
+</Accordion>
 
 ## Firm and market quotes
+
+A firm quote is exact and held for you. A market quote is an estimate that fills within limits you set.
 
 | | Firm quote (`q_`, in `quotes`) | Market quote (`mq_`, in `marketQuotes`) |
 | --- | --- | --- |
@@ -33,54 +56,97 @@ Firmness does not waive funding, wallet, permission or pre-trade checks, and it 
 | Until | `expiresAt` | `orderableUntil` |
 | Also states | `lastLook`, `executionStyle` | `risk`, `observedAt`, `marketKind`, `executionStyle` |
 
-- **A firm quote** trades at its exact price inside its window or is refused unsent, and is never asked again for you. One whose `next.kind` is `fund` is refused `409 FUNDING_SHORTFALL`.
-- **An `indicative` row** in `sources` is a reference price and cannot be ordered.
-- **In the app**, **Trade** shows one card per venue: **Firm** with a countdown, **Market** reading **Live**, or **Price on request** (**Get firm price** asks that desk).
+- A firm quote trades at its exact price inside its window, or TetraFi refuses it unsent. TetraFi never asks the venue again for you.
+- A quote whose `next.kind` is `fund` is short of funds, and ordering it returns `409 FUNDING_SHORTFALL` ([what to do](/trade/errors#what-next-tells-you)).
+- An `indicative` row in `sources` is a reference price. You cannot order it.
+
+<Accordion title="How quotes look in the app">
+
+**Trade** shows one card per venue:
+
+| Card | What it is |
+| --- | --- |
+| **Firm**, with a countdown | A firm quote. |
+| **Market**, reading **Live** | A market quote. |
+| **Price on request** | A venue that prices only when asked. **Get firm price** asks that venue. |
+
+</Accordion>
 
 ## What can move a market fill
 
+A market quote is an estimate, and its `risk` list says what can move your fill away from it. An empty list means nothing can. Treat a value you do not know as a risk.
+
+<Accordion title="What each risk value means">
+
+| `risk` value | What can move the fill |
+| --- | --- |
+| `bookMoves` | An order book changes before your order reaches it. |
+| `venueReask` | The OTC venue prices again when your order runs. |
+| `onChainSlippage` | A pool's price changes. |
+| `bridge` | A bridge leg. |
+| `multiLeg` | A route of more than one leg. |
+
+</Accordion>
+
+<Accordion title="Other fields on a market quote: marketKind, firmAsk, observedAt and fees">
+
 | Field | What it says |
 | --- | --- |
-| `risk` | What can move the fill from the estimate: `bookMoves` (an order book), `venueReask` (the desk prices again at execution), `onChainSlippage` (a pool), `bridge`, `multiLeg`. Empty means nothing can; treat an unknown value as a risk. |
-| `marketKind` | How the venue executes it: the values of a book's [`execution`](/search/price-books#how-a-part-executes), plus `bridge` and `issuerPar` (an issuer at par). Absent when the venue's declaration cannot be read. |
-| `firmAsk` | `onRequest` (ask with `types: ["firm"]`) or `atExecution` (the order asks when it runs). |
-| `observedAt`, `block` | When the estimate was read; for a pool, the block it was read at and that block's time. |
-| `fees` | A pool's network fee is a line of `kind` `network`, paid apart from what you receive. |
+| `marketKind` | How the venue executes the quote. It takes the values of a book's [`execution`](/search/price-books#how-a-part-executes), plus `bridge` and `issuerPar` (an issuer at par). It is absent when TetraFi cannot read the venue's declaration. |
+| `firmAsk` | `onRequest` means you ask for a firm quote with `types: ["firm"]`. `atExecution` means the order asks when it runs. |
+| `observedAt`, `block` | When TetraFi read the estimate. For a pool, `block` is the block it was read at, with that block's time. |
+| `fees` | A pool's network fee is a line whose `kind` is `network`. You pay it apart from what you receive. |
+
+</Accordion>
 
 ## Last look and execution style
 
+Last look is a venue's right to decline your order after you accept its quote. The quote's `lastLook` field says whether the venue keeps that right.
+
 | On | `lastLook` | Meaning |
 | --- | --- | --- |
-| A firm quote | `declared` | The venue may still decline it after you accept; nothing then trades. |
+| A firm quote | `declared` | The venue may still decline it after you accept. Nothing then trades. |
 | A firm quote | `none` | The venue must fill it. |
-| A market quote from a desk's stream | `declared` | The desk may decline the fill or price past your bound; nothing then trades. |
-| Any other market quote | absent | Not declared, and not a promise of a fill: a book or pool fills within your bound or not at all. |
+| A market quote from an OTC venue's price stream | `declared` | The venue may decline the fill, or price past your protection. Nothing then trades. |
+| Any other market quote | absent | Nothing is declared, and no fill is promised. A book or pool fills within your protection or not at all. |
+
+<Accordion title="How each executionStyle runs your order">
 
 | `executionStyle` | How the order runs |
 | --- | --- |
 | `acceptById` | TetraFi accepts the venue's held firm quote by its id. |
 | `fokAtQuotedPrice` | Fill-or-kill at the quoted price or better, or not at all. |
-| `fillWithinLimit` | Within your bound (`minReceive` or `maxPay`), not at the estimate. Every market quote says this. |
-| `approveThenRequote` | Start before `expiresAt`. Your wallet may first approve the exact amount; the venue is then asked again on the same wallet and network, never spending more or delivering less than quoted. |
+| `fillWithinLimit` | The order fills within your protection (`minReceive` or `maxPay`), not at the estimate. Every market quote says this. |
+| `approveThenRequote` | Start before `expiresAt`. Your wallet may first approve the exact amount. The venue is then asked again on the same wallet and network. It never spends more or delivers less than quoted. |
+
+</Accordion>
 
 ## Quote times
 
-- **`expiresAt`**, on a firm quote: the last instant an order still reaches the venue in time (its expiry less a send margin). It is not a settlement deadline.
-- **`orderableUntil`**, on a market quote: the last time it can be ordered.
+Each quote states the last moment you can order it:
 
-Each venue type sets its own window; network time or an older observation can leave less:
+- **`expiresAt`**, on a firm quote, is the last instant an order still reaches the venue in time. It is the venue's expiry less a send margin, not a settlement deadline.
+- **`orderableUntil`**, on a market quote, is the last time you can order it.
+
+Each venue type sets its own window, and network time can leave you less.
+
+<Accordion title="How long each venue type holds a quote">
+
+Network time or an older observation can leave you less than the window below.
 
 | Venue type | Window |
 | --- | --- |
-| Exchange or OTC desk (firm quote) | The venue's own terms: Keyrock declares 3 seconds, Binance RFQ 30 seconds. |
-| Order book or desk stream (market quote) | 60 seconds from `observedAt`; one priced from a desk's firm answer keeps that answer's expiry. |
+| Exchange or OTC venue (firm quote) | The venue's own terms. Keyrock declares 3 seconds, Binance RFQ 30 seconds. |
+| Order book or OTC price stream (market quote) | 60 seconds from `observedAt`. A quote priced from a firm answer keeps that answer's expiry. |
 | AMM or DEX (market quote) | At most 60 seconds from `observedAt`. |
-| Solver | The solver's returned validity. |
-| Bridge (market quote) | 60 seconds, or the provider's expiry if earlier (Across, Relay; native CCTP has a 60-second window). |
+| Solver | The validity the solver returns. |
+| Bridge (market quote) | 60 seconds, or the provider's expiry if earlier. This covers Across and Relay. Native CCTP has a 60-second window. |
 
-**After it lapses,** requote the same id for one new quote from the same venue, up to 10 minutes later; after that, search again ([Requote a quote](/search/requote)).
+</Accordion>
 
-## Related
+After a quote lapses, requote the same id for one new quote from the same venue. You can do this up to 10 minutes later. After that, request quotes again ([Requote a quote](/search/requote)).
+
+## Next
 
 <CardGroup cols={2}>
   <Card title="Requote a quote" icon="rotate" href="/search/requote">New terms from the same venue.</Card>
