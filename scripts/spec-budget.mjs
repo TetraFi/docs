@@ -15,11 +15,14 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { unfold } from './spec-view.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BASELINE = path.join(root, 'scripts', 'spec-budget-baseline.json');
 export const BUDGETS = { parameter: 25, body: 25, schema: 30 };
-const words = (text) => (String(text).match(/\S+/g) ?? []).length;
+// The words of the description as written: the view's toggle (spec-view.mjs rule 6) folds the same words, so its
+// markup is undone before counting and a fold never changes a count.
+const words = (text) => (String(unfold(text)).match(/\S+/g) ?? []).length;
 
 export function overBudget(spec) {
   const found = [];
