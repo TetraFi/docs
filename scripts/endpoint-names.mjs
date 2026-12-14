@@ -73,10 +73,10 @@ export const REFERENCE = [
     ] },
     { resource: 'Orders', intro: 'api-reference/intros/orders', guide: '/trade/orders', ops: [
       ['POST /api/v1/orders', 'Place order'],
-      ['GET /api/v1/orders/{orderId}', 'Get order', { guide: '/trade/order-status' }],
+      ['GET /api/v1/orders/{orderId}', 'Get order', { guide: '/trade/read-orders' }],
       ['GET /api/v1/orders/by-quote/{quoteId}', 'Get order by quote'],
-      ['GET /api/v1/orders', 'List orders', { guide: '/trade/order-status' }],
-      ['GET /api/v1/orders:aggregate', 'Count orders', { guide: '/trade/order-status' }],
+      ['GET /api/v1/orders', 'List orders', { guide: '/trade/read-orders' }],
+      ['GET /api/v1/orders:aggregate', 'Count orders', { guide: '/trade/read-orders' }],
       ['POST /api/v1/orders/{orderId}/adjust', 'Adjust order', { guide: '/trade/limit-orders#change-cancel-read-fills' }],
       ['POST /api/v1/orders/{orderId}/cancel', 'Cancel order'],
       ['POST /api/v1/orders:cancel', 'Cancel orders', { guide: '/trade/limit-orders#change-cancel-read-fills' }],
@@ -85,7 +85,7 @@ export const REFERENCE = [
       ['GET /api/v1/orders/{orderId}/fills', 'List order fills', SUB],
       ['GET /api/v1/ws', 'Stream order changes', { guide: '/trade/order-status' }],
     ] },
-    { resource: 'Events', guide: '/trade/order-status', ops: [[`GET ${W}/events`, 'List events']] },
+    { resource: 'Events', guide: '/trade/read-orders', ops: [[`GET ${W}/events`, 'List events']] },
   ] },
   { section: 'Trades and settlement', overview: 'api-reference/intros/trades-and-settlement', purpose: 'Your trades, what each one owes, and when and how each venue account settles.', items: [
     { resource: 'Trades', guide: '/trade/trade-history', ops: [

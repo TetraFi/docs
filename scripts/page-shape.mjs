@@ -71,7 +71,6 @@ const PENDING_TRIM = {
   'trade/how-a-trade-runs': 1042,
   'search/firmness-and-lifetime': 1779,
   'trade/slippage': 1200, // grew 2026-12-14: took the bound and desk-ask rules from trade/market-orders
-  'trade/order-status': 3210,
   'trade/settlement-and-credit': 2092,
   'trade/wallets-and-accounts': 1330,
   'trade/errors': 1487,

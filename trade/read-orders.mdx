@@ -1,0 +1,115 @@
+---
+title: "Read and list orders"
+description: "Read an order until it is final, list and filter your orders, find the order a quote request became, and catch up after a gap."
+keywords: ["read order", "polling", "statusUrl", "list orders", "GET /orders", "clientOrderId", "quoteRequestId", "owner=me", "fills", "catch up", "sort=-updatedAt", "version", "websocket", "orders:*", "resumeFrom", "resync"]
+---
+
+import OrderStatus from '/snippets/samples/order-status.mdx';
+import OrdersList from '/snippets/samples/orders-list.mdx';
+
+Read one order until it is final, or list your workspace's orders. What each status means: [Order lifecycle](/trade/order-status).
+
+## What you need
+
+- **Permission:** Read orders ([permissions](/authentication#permissions)).
+
+<View title="With the API" icon="code">
+
+## Read one order
+
+Read the order at its `statusUrl` (or [`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order)) until `terminal` is `true`. Between reads, wait for `next.retryAfter`, a [webhook](/trade/webhooks), or a [live update](#follow-orders-live).
+
+<OrderStatus />
+
+```json Example output
+{"kind": "market", "mode": "basic", "status": "filled", "terminal": true,
+ "settlementStatus": "settled", "filledQuantity": "5.923099",
+ "averagePrice": {"amount": "59230.99", "base": "BTC", "quote": "USDT"},
+ "next": null}
+```
+
+An unknown order and another workspace's order both answer `404 ORDER_NOT_FOUND`. Lost the order id after a timeout? [Recover it by its quote](/trade/orders#recover-an-order-by-its-quote).
+
+Each cancel you ask for is an event: `GET /api/v1/workspaces/{workspaceId}/events?source=activity&subjectType=order&subjectId={orderId}` lists `order_cancel_requested` with `occurredAt` and who asked. Until the venue confirms, the order reads `pendingAction: "cancel"`; once it does, `status` is `cancelled` and `endedAt` says when.
+
+An order lists its latest 50 fills. Read every fill with [`GET /api/v1/orders/{orderId}/fills`](/api-reference/orders/list-order-fills): `limit` 1-100 (50 by default), `cursor`, `childId` for one venue order's fills, and `sort=executedAt` for oldest first.
+
+## List your orders
+
+[`GET /api/v1/orders`](/api-reference/orders/list-orders) lists your workspace's orders, newest first, up to 20 a page. Filter with:
+
+| Filter | Keeps |
+| --- | --- |
+| `status`, `kind`, `mode`, `routing` | Those values; a comma list matches any (`status=working,partiallyFilled,pending` lists what you can still cancel or adjust) |
+| `accountId` | Orders placed through that `acct_…` venue account; with `origin=external`, also those placed there outside TetraFi |
+| `owner=me` | Orders placed by the person behind your credential, from any of their keys and app sessions. To tell one bot's orders apart, read `placedBy.keyId` or give its orders their own `clientOrderId` prefix. |
+| `clientOrderId` | The one order placed with that reference |
+| `quoteRequestId` | Orders placed from those quote requests (`rq_…`, up to 100) |
+| `sell`, `buy`, `from`, `to` | By asset, and by creation time (RFC 3339) |
+
+- Keep following `nextCursor` until it is `null`: a filtered page can hold fewer than `limit` orders, even none, while more remain.
+- An order the page reached but could not read is named in `unreachable`; the rest of the page is listed normally.
+- An unknown filter value answers `400 INVALID_REQUEST` naming the parameter. A cursor belongs to the key and its filters; any other answers `400 CURSOR_INVALID`.
+
+<OrdersList />
+
+**Was an order placed from this quote request?** Ask with `quoteRequestId`. One page answers it: the order is in `items`, or `items` is empty with a `null` `nextCursor`.
+
+```bash
+curl -s -G "$TETRAFI_BASE_URL/api/v1/orders" \
+  --data-urlencode "quoteRequestId=$QUOTE_REQUEST_ID" \
+  --data-urlencode "fields=orderId,status,quoteRequestId" \
+  -H "X-API-Key: $TETRAFI_API_KEY"
+```
+
+## Catch up after a gap
+
+After a restart, a dropped connection or missed webhooks, list `GET /api/v1/orders?sort=-updatedAt` and follow `nextCursor` until an order's `updatedAt` is older than the newest `updatedAt` you hold. It lists every kind of order changed while you were away, from any of your keys or the app.
+
+- Replace your copy of an order when the answer's `version` is higher, and add the `fills` you lack, by `fillId`.
+- An order that changes while you page moves above your cursor: the next catch-up finds its newer change.
+- Keep the newest `updatedAt` you have seen as your next checkpoint.
+
+Webhook deliveries come at least once and in any order, and the delivery log is not a full history, so run this read after any gap.
+
+## Follow orders live
+
+Open the order WebSocket (`GET /api/v1/ws`) and subscribe to `orders:*`: each change arrives as the whole order, numbered so you can resume after a drop (`"resumeFrom": {"stream": "os_8d1f…", "seq": 41}`), and the SDK's `streamOrders()` resumes for you. When it answers `resync` (`reason: "resumeUnavailable"` or `missed`), run the [catch-up read](#catch-up-after-a-gap). Protocol, resume and close codes: [Stream order changes](/trade/streaming).
+
+## Errors you may see
+
+| Code | What it means and what to do |
+| --- | --- |
+| `404 ORDER_NOT_FOUND` | No such order in this workspace. Check the id, or recover it by its quote. |
+| `400 INVALID_REQUEST` | A filter value is unknown; `details.field` names it. |
+| `400 CURSOR_INVALID` | The cursor came from another key or other filters. Start the list again. |
+
+Every other code: [Error codes](/reference/error-codes).
+
+</View>
+
+<View title="In the app" icon="browser">
+
+## Steps
+
+<Steps>
+  <Step title="Open Trade history">
+    It lists your trades, newest first. Choose **Mine** or **Workspace**, and filter by status.
+  </Step>
+  <Step title="Open a trade">
+    Its timeline shows each step, from **Quote requested** to **Delivered**. What each status means: [Order lifecycle](/trade/order-status#in-the-app).
+  </Step>
+</Steps>
+
+</View>
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Receive webhooks" icon="bell" href="/trade/webhooks">
+    Get told when an order changes, then read it.
+  </Card>
+  <Card title="Trade history" icon="clock-rotate-left" href="/trade/trade-history">
+    Read one trade's settlement and failure reason.
+  </Card>
+</CardGroup>
