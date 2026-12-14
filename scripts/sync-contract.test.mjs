@@ -234,16 +234,17 @@ test('error codes get one page per product area, linked from the overview in the
   // The longest prefix wins: API_KEY_ORGANISATION_WALLET is a wallet code, not an API-key code.
   assert.ok(area('wallets-and-custody').includes('<span id="API_KEY_ORGANISATION_WALLET_SCOPE_REQUIRED"'));
   assert.ok(!area('requests-keys-and-access').includes('API_KEY_ORGANISATION_WALLET_SCOPE_REQUIRED'));
-  // The docUrl anchor stays on the entry, clear of the sticky header, and the status keeps every value.
-  // Each code is one entry line, not a table row, so the page fits a phone: name (breakable after an
-  // underscore), status, retry and Nothing sent, then meaning and Do. No toggle, no table, no heading.
+  // The docUrl anchor stays on the row, clear of the sticky header, and the status keeps every value. Each
+  // area page is a lookup page: one table per HTTP status with the same columns, no prose between tables.
   const orders = area('orders');
-  assert.ok(orders.includes(`\n<span id="ORDER_NOT_FOUND" style={{ scrollMarginTop: '10rem' }}></span><code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>ORDER_<wbr />NOT_<wbr />FOUND</code> · 404, 410 · Retry: no<br />ORDER_NOT_FOUND meaning.<br />**Do:** Do this.\n`));
-  assert.ok(area('quotes-prices-and-assets').includes('QUOTE_<wbr />EXPIRED</code> · 410 · Retry: no · Nothing sent<br />'));
-  assert.ok(!/^\|/m.test(orders) && !orders.includes('<Accordion') && !/^#/m.test(orders));
+  assert.ok(orders.includes(`\n| <span id="ORDER_NOT_FOUND" style={{ scrollMarginTop: '10rem' }}></span><code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>ORDER_<wbr />NOT_<wbr />FOUND</code><br />404, 410 | ORDER_NOT_FOUND meaning. **Do:** Do this. | Check | No |\n`));
+  assert.ok(orders.includes('## 404 Not found\n\n| Code | What happened, what to do | Placed anything? | Retry? |\n'));
+  assert.ok(area('quotes-prices-and-assets').includes('QUOTE_<wbr />EXPIRED</code><br />410 | QUOTE_EXPIRED meaning. **Do:** Do this. | No | No |'));
+  // A row that shows its whole text has no toggle.
+  assert.ok(!orders.includes('<Accordion'));
   assert.match(orders, /^title: "Orders error codes"$/m);
   assert.match(orders, /^sidebarTitle: "Orders"$/m);
-  assert.match(orders, /\n\nPlacing, following and cancelling an order[^\n]* 1 code, A to Z\. /);
+  assert.match(orders, /\n\nThis page lists the 1 refusal code for orders by HTTP status, most used first\. /);
   assert.equal(run('--check').status, 0);
   // An area page no area produces any more (renamed or merged) fails the check until it is archived.
   writeFileSync(path.join(site, 'reference/errors/retired-area.mdx'), 'old\n');
@@ -289,11 +290,14 @@ test('the first-codes table names its codes with their contract status and links
   assert.ok(text.indexOf('## Refusal codes') < text.indexOf('## Codes you will meet first'));
   const first = text.slice(text.indexOf('## Codes you will meet first'));
   assert.ok(text.indexOf('## Codes you will meet first') > 0);
-  // In the listed order, with the contract's status, linking to the entry's anchor; unlisted codes stay out.
-  // A list, not a table, so it fits a phone.
-  assert.ok(first.indexOf('- [`RATE_LIMITED`](/reference/errors/requests-keys-and-access#RATE_LIMITED) · 429<br />Wait `Retry-After` seconds') < first.indexOf('- [`AUTH_REQUIRED`](/reference/errors/requests-keys-and-access#AUTH_REQUIRED) · 401<br />'));
-  assert.ok(first.indexOf('- [`RATE_LIMITED`]') > 0 && !/^\|/m.test(first));
-  assert.ok(!first.includes('ORDER_NOT_FOUND') && !first.includes('<span'));
+  // In the listed order, with the contract's status, linking to the row's anchor; unlisted codes stay out. The table
+  // has the area pages' columns.
+  const name = (code) => `<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>${code.replace(/_/g, '_<wbr />')}</code>`;
+  assert.ok(first.includes('| Code | What happened, what to do | Placed anything? | Retry? |'));
+  assert.ok(first.indexOf(`| [${name('RATE_LIMITED')}](/reference/errors/requests-keys-and-access#RATE_LIMITED)<br />429 | Wait \`Retry-After\` seconds`) > 0);
+  assert.ok(first.indexOf(`| [${name('RATE_LIMITED')}]`) < first.indexOf(`| [${name('AUTH_REQUIRED')}](/reference/errors/requests-keys-and-access#AUTH_REQUIRED)<br />401 | `));
+  const firstTable = first.slice(0, first.indexOf('\n## ', 5));
+  assert.ok(!firstTable.includes('ORDER_NOT_FOUND') && !firstTable.includes('<span'));
   // A listed code the contract does not publish refuses the page instead of dropping out of the table.
   const missing = fixture(scopedSpec(), NAMES, codes, { env: { TETRAFI_FIRST_CODES: 'AUTH_REQUIRED,QUOTE_EXPIRED' } }).run();
   assert.notEqual(missing.status, 0);
@@ -366,7 +370,7 @@ test('a lower-case read value in codes refuses the page; in readValues it gets i
   const { run, site } = fixture(scopedSpec(), NAMES, AUTH_CODES, { readValues: [stale] });
   assert.equal(run().status, 0);
   // Read values get their own page, linked from the overview after the source reasons.
-  assert.match(readFileSync(path.join(site, 'reference/read-values.mdx'), 'utf8'), /^<span id="stale"[^\n]* · Retry: yes<br \/>/m);
+  assert.match(readFileSync(path.join(site, 'reference/read-values.mdx'), 'utf8'), /^\| <span id="stale"[^\n]* \| The balance answer was out of date\. \*\*Do:\*\* Read again\. \| Yes, same key \|$/m);
   const overview = readFileSync(path.join(site, 'reference/error-codes.mdx'), 'utf8');
   assert.ok(overview.indexOf('| [Read values](/reference/read-values) | 1 |') > overview.indexOf('| [Source reasons](/reference/source-reasons) |'));
   // Without read values there is no page and no row.
@@ -672,7 +676,7 @@ test('the error body table renders each ApiError field and details key from the 
   const text = readFileSync(errorCodes, 'utf8');
   assert.ok(text.includes('| `requestId` | The X-Request-Id value. Optional. |'), text.slice(0, 1500));
   assert.ok(text.includes('| `next` | The way forward. Optional. |'));
-  assert.ok(text.includes('- **`details.legId`:** The legId.') && !text.includes('Tokens: a, b.'));
+  assert.ok(text.includes('| `details.legId` | The legId. |') && !text.includes('Tokens: a, b.'));
   delete spec.components.schemas.ApiError.properties.timestamp.description;
   const refused = fixture(spec).run();
   assert.notEqual(refused.status, 0);

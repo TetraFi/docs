@@ -13,7 +13,7 @@ const page = ['## Errors you may see', '', '| Code | What it means and what to d
     .map((code, i) => `| \`${[403, 401, 429, 403, 409][i]} ${code}\` | Why, and what to do. |`), ''].join('\n');
 const rows = [...documentedCodes(page)];
 // One entry per code, as scripts/sync-contract.mjs writes it on an area page (reference/errors/<area>.mdx).
-const entry = (code, shown = code, sent = '') => `<span id="${code}" style={{ scrollMarginTop: '10rem' }}></span><code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>${shown.replace(/_/g, '_<wbr />')}</code> · 400 · Retry: no${sent}<br />Meaning.<br />**Do:** Fix it.`;
+const entry = (code, shown = code, placed = 'Check') => `| <span id="${code}" style={{ scrollMarginTop: '10rem' }}></span><code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>${shown.replace(/_/g, '_<wbr />')}</code><br />400 | Meaning. **Do:** Fix it. | ${placed} | No |`;
 const generatedPage = (codes) => ['Area lead.', '', ...codes.flatMap((code) => [entry(code), ''])].join('\n');
 // The codes split over two area pages; a source reason on its own page is never read.
 function writeReference(fixture, codes) {
@@ -103,8 +103,8 @@ test('source reasons and prose never count as generated refusal codes', () => {
   assert.match(result.stdout, /^REFUSAL_UNDOCUMENTED NOT_A_REFUSAL$/m);
 });
 
-test('an entry marked Nothing sent still counts', () => {
-  assert.deepEqual([...generatedCodes(entry('NOT_SENT_CODE', 'NOT_SENT_CODE', ' · Nothing sent'))], ['NOT_SENT_CODE']);
+test('a row marked as placing nothing still counts', () => {
+  assert.deepEqual([...generatedCodes(entry('NOT_SENT_CODE', 'NOT_SENT_CODE', 'No'))], ['NOT_SENT_CODE']);
 });
 
 // Catches a code counted from an entry's text, from an old table row, or from a head that shows another name.
@@ -119,7 +119,7 @@ test('only an entry head whose shown name is its anchor counts as a generated co
   let parsed = 0;
   for (const file of readdirSync(dir).filter((f) => f.endsWith('.mdx'))) {
     const real = readFileSync(path.join(dir, file), 'utf8');
-    heads += (real.match(/^<span id="[A-Z0-9]+_[A-Z0-9_]+"/gm) ?? []).length;
+    heads += (real.match(/^\| <span id="[A-Z0-9]+_[A-Z0-9_]+"/gm) ?? []).length;
     parsed += generatedCodes(real).size;
   }
   assert.ok(heads > 100 && parsed === heads, `${heads} heads, ${parsed} parsed`);

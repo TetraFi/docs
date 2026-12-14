@@ -112,11 +112,11 @@ export function documentedSiteCodes(siteRoot) {
   return codes;
 }
 
-// Each area page gives each code one entry line (scripts/sync-contract.mjs): its anchor, then its
-// name, which may break after an underscore, then its status, retry and whether nothing was sent. Only
-// an entry's head counts, never a code named in an entry's text; a head whose shown name is not its
-// anchor is refused. A page with no entry is refused, never read as an empty area.
-const ENTRY_HEAD = /^<span id="([^"]+)" style=\{\{ scrollMarginTop: '10rem' \}\}><\/span><code style=\{\{ overflowWrap: 'anywhere', whiteSpace: 'normal' \}\}>([^<]*(?:<wbr \/>[^<]*)*)<\/code> · [^<]+ · Retry: (?:yes|no)(?: · Nothing sent)?(?:<br \/>|$)/;
+// Each area page gives each code one table row (scripts/sync-contract.mjs): its first cell is its anchor,
+// then its name, which may break after an underscore, then its status. Only a row's first cell counts,
+// never a code named in a row's text or a toggle; a row whose shown name is not its anchor is refused.
+// A page with no row is refused, never read as an empty area.
+const ENTRY_HEAD = /^\| <span id="([^"]+)" style=\{\{ scrollMarginTop: '10rem' \}\}><\/span><code style=\{\{ overflowWrap: 'anywhere', whiteSpace: 'normal' \}\}>([^<]*(?:<wbr \/>[^<]*)*)<\/code><br \/>[^|<]+ \| /;
 export function generatedCodes(page) {
   const codes = new Set();
   let entries = 0;
