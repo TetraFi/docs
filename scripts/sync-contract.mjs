@@ -3,7 +3,8 @@
 //   - tetrafi-rfq/docs/api/COMPATIBILITY.md         → compatibility.mdx
 //   - tetrafi-rfq/docs/api/integrator/openapi.json  → api-reference/openapi.json (when it exists), reference/permissions.mdx,
 //     reference/endpoints.mdx and the API reference tab's endpoint groups in docs.json
-//   - tetrafi-rfq/docs/api/integrator/error-codes.json → reference/error-codes.mdx
+//   - tetrafi-rfq/docs/api/integrator/error-codes.json → reference/error-codes.mdx (overview), reference/errors/<area>.mdx,
+//     reference/source-reasons.mdx, reference/read-values.mdx and error-anchor.js (old #<CODE> links)
 //   - tetrafi-rfq/docs/api/openapi.json, its x-tetrafi-webhook-event-catalogue → reference/webhook-events.mdx
 //   - tetrafi-contracts/deployments/mainnet.json  → snippets/generated/networks.mdx (supported-chains.mdx)
 // TETRAFI_RFQ_API_DOCS overrides the source directory; TETRAFI_REGISTRY_FILE the registry file.
@@ -47,6 +48,12 @@ function sourceText(relative) {
 export function frontmatter({ title, sidebarTitle, description, keywords }) {
   if (!title || !description || !keywords?.length) throw new Error(`GENERATED_FRONTMATTER_INCOMPLETE ${title ?? '(untitled)'}`);
   return ['---', `title: "${title}"`, ...(sidebarTitle ? [`sidebarTitle: "${sidebarTitle}"`] : []), `description: "${description}"`, `keywords: ${JSON.stringify(keywords).replace(/","/g, '", "')}`, '---'];
+}
+
+// A page path from a title: lower case, words joined by hyphens, apostrophes dropped. Declared here so
+// every generator (the error pages run first) can name its pages the same way.
+function pageSlug(text) {
+  return text.toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 }
 
 function compatibilityPage() {
@@ -172,10 +179,15 @@ const FIRST_CODES = [
 ];
 const FIRST_CODE_TODO = new Map(FIRST_CODES);
 
+// Escapes contract text for a Markdown table cell or an MDX line; never alters its wording.
+const cell = (value) => String(value).replace(/&/g, '&amp;').replace(/\|/g, '&#124;')
+  .replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\{/g, '&#123;').replace(/\}/g, '&#125;').replace(/\r?\n/g, '<br />');
+
 function errorCodesPage() {
   const from = path.join(source, 'integrator', 'error-codes.json');
   const raw = sourceText('integrator/error-codes.json');
-  if (raw === null) return { page: null, withheld: 'not published yet', hits: [] };
+  // No catalogue publishes no error page, so endpoint pages have no codes to link either.
+  if (raw === null) return { page: null, withheld: 'not published yet', hits: [], published: new Map() };
   const contract = JSON.parse(raw);
   if (typeof contract.version !== 'string' || !contract.version || !Array.isArray(contract.codes) || !contract.codes.length || !Array.isArray(contract.readValues) || !Array.isArray(contract.sourceReasons) || !contract.sourceReasons.length) {
     throw new Error(`${from}: expected version, nonempty codes, readValues and nonempty sourceReasons`);
@@ -208,9 +220,6 @@ function errorCodesPage() {
   const allowed = existsSync(allowFile) ? JSON.parse(readFileSync(allowFile, 'utf8')).rows ?? {} : {};
   const unexplained = withheldRows.filter((row) => typeof allowed[row] !== 'string' || !allowed[row].trim());
   const keep = (key) => (row) => !withheldRows.includes(row[key]);
-  // Escape table/MDX syntax; never alter the contract's wording. Rows are omitted only when withheld above.
-  const cell = (value) => String(value).replace(/&/g, '&amp;').replace(/\|/g, '&#124;')
-    .replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\{/g, '&#123;').replace(/\}/g, '&#125;').replace(/\r?\n/g, '<br />');
   // Each row carries its own name as an anchor: an error body's docUrl ends in #<CODE>. A name that is
   // not a plain identifier would make a broken anchor, so it refuses the page instead.
   const anchor = (name) => {
@@ -308,76 +317,187 @@ function errorCodesPage() {
       if (!row) throw new Error(`ERROR_CODE_FIRST_UNKNOWN ${code}: the contract does not publish it; replace it in sync-contract.mjs FIRST_CODES`);
       return [row, todo];
     });
-  // Each area's codes sit in a closed accordion titled with the area. A docUrl (#<CODE>) still lands
-  // on its entry: the browser opens the <details> that holds a fragment target, and the entry's anchor
-  // keeps clear of the sticky header. The accordion's own id is its title's slug, so #<area> opens it.
-  // Each code is one paragraph, not a table row, so the page fits a 375 px phone without a sideways
-  // scroll: its name, status and retry, then what it means and what to do. A name runs to 52
-  // characters, so it may break after an underscore, or anywhere as a last resort, even where the
-  // theme keeps code on one line. The whole entry is one source line: a line break in the contract's
-  // text stays a <br />, never a new Markdown block.
+  // One page holds every code of one area (reference/errors/<area>), the source reasons and the read
+  // values have a page each, and reference/error-codes is the short overview that links them. No code
+  // sits in a toggle: a page is one area's codes, open, A to Z. Each code is one paragraph, not a table
+  // row, so a page fits a 375 px phone without a sideways scroll: its name, status, retry and whether
+  // nothing was sent, then what it means and what to do. A name runs to 52 characters, so it may break
+  // after an underscore, or anywhere as a last resort, even where the theme keeps code on one line. The
+  // whole entry is one source line: a line break in the contract's text stays a <br />, never a new
+  // Markdown block. Its anchor is its name (an error body's docUrl ends in #<CODE>) and keeps clear of
+  // the sticky header. The docUrl names the overview: error-anchor.js (generated below) moves
+  // /reference/error-codes#<CODE> to the code's own page, since a redirect cannot carry a fragment.
   const rowAnchor = (name) => anchor(name).replace('></span>', ' style={{ scrollMarginTop: \'10rem\' }}></span>');
   const entry = (name, row, status) => [
-    `${rowAnchor(name)}<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>${name.replace(/_/g, '_<wbr />')}</code>${status ? ` · ${status}` : ''} · Retry: ${row.retryable ? 'yes' : 'no'}`,
+    `${rowAnchor(name)}<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>${name.replace(/_/g, '_<wbr />')}</code>${status ? ` · ${status}` : ''} · Retry: ${row.retryable ? 'yes' : 'no'}${row.definitelyNotSent === true ? ' · Nothing sent' : ''}`,
     cell(row.meaning), row.remedy ? `**Do:** ${cell(row.remedy)}` : '',
   ].filter(Boolean).join('<br />');
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-  return { page: [
+  const generatedNote = '{/* Generated by scripts/sync-contract.mjs from tetrafi-rfq docs/api/integrator/error-codes.json. Edit the source, then run npm run sync. */}';
+  const backTo = 'How to retry, and every area: [Error codes](/reference/error-codes).';
+  const readValues = sorted(contract.readValues.filter(keep('code')), 'code');
+  const sourceReasons = sorted(contract.sourceReasons.filter(keep('reason')), 'reason');
+  // Every page this run writes, in sidebar order: the areas in journey order, then the source reasons and read values.
+  const pages = [
+    ...order.map((area) => {
+      const [name, covers] = AREAS[area];
+      const rows = groups.get(area);
+      return { page: `reference/errors/${pageSlug(name)}`, slug: pageSlug(name), name, covers, names: rows.map((row) => row.code), lines: [
+        ...frontmatter({
+          title: `${name} error codes`,
+          sidebarTitle: name,
+          description: `The ${plural(rows.length, 'API refusal code')} for ${name.charAt(0).toLowerCase()}${name.slice(1)}, each with its HTTP status, meaning, what to do and whether to retry.`,
+          keywords: [`${name.toLowerCase()} errors`, 'error codes', 'refusal', 'HTTP status', 'retryable'],
+        }),
+        '',
+        generatedNote,
+        '',
+        `${covers} ${plural(rows.length, 'code')}, A to Z. ${backTo}`,
+        '',
+        ...rows.flatMap((row) => [entry(row.code, row, statusCell(row)), '']),
+      ] };
+    }),
+    { page: 'reference/source-reasons', slug: 'source-reasons', name: 'Source reasons', covers: 'Why one venue did not quote; the request as a whole still succeeded.', names: sourceReasons.map((row) => row.reason), lines: [
+      ...frontmatter({
+        title: 'Source reasons',
+        description: 'Why a venue did not quote: every source reason a quote request can list, with what it means and what to do.',
+        keywords: ['source reasons', 'sources', 'venue did not quote', 'no quote', 'fix'],
+      }),
+      '',
+      generatedNote,
+      '',
+      `A source reason says why one venue did not quote; the request as a whole still succeeded. Read the remedy before retrying. ${plural(sourceReasons.length, 'reason')}, A to Z. ${backTo}`,
+      '',
+      ...sourceReasons.flatMap((row) => [entry(row.reason, row, null), '']),
+    ] },
+    ...(readValues.length ? [{ page: 'reference/read-values', slug: 'read-values', name: 'Read values', covers: 'Why part of a successful read could not be read.', names: readValues.map((row) => row.code), lines: [
+      ...frontmatter({
+        title: 'Read values',
+        description: 'Values a successful read carries in a field to say why that part could not be read, with what each means and what to do.',
+        keywords: ['read values', 'lastAttempt', 'partial read', 'error codes'],
+      }),
+      '',
+      generatedNote,
+      '',
+      `A read value is not a refusal: a successful read carries it in one of its fields (for example a copy's \`lastAttempt.code\`) to say why that part could not be read. Each entry names the field that carries it. ${backTo}`,
+      '',
+      ...readValues.flatMap((row) => [entry(row.code, row, null), '']),
+    ] }] : []),
+  ];
+  // Where each name's entry lives. A name on two pages would make its docUrl ambiguous: refuse it.
+  const hrefs = new Map();
+  for (const { page, names } of pages) for (const name of names) {
+    if (hrefs.has(name)) throw new Error(`ERROR_CODE_NAME_TWICE ${name}: a code, read value or source reason must have one entry`);
+    hrefs.set(name, `/${page}#${name}`);
+  }
+  const overview = [
     ...frontmatter({
       title: 'Error codes',
-      description: 'Every API refusal and source reason, grouped by product area, with its HTTP status, meaning, what to do and whether to retry.',
-      keywords: ['error codes', 'errors', 'refusal', 'HTTP status', 'retryable', 'source reasons', 'troubleshooting'],
+      sidebarTitle: 'Overview',
+      description: 'How to read an API refusal and retry it safely, the codes a first integration meets, and every code by product area.',
+      keywords: ['error codes', 'errors', 'refusal', 'HTTP status', 'retryable', 'definitelyNotSent', 'source reasons', 'troubleshooting'],
     }),
     '',
-    '{/* Generated by scripts/sync-contract.mjs from tetrafi-rfq docs/api/integrator/error-codes.json. Edit the source, then run npm run sync. */}',
+    generatedNote,
     ...(withheldRows.length ? [`{/* Withheld by the leak rules until the API changes its text: ${withheldRows.join(', ')} */}`] : []),
     '',
-    'Find the code from the `error` field of the response: its `docUrl` links straight to its entry and opens its area below. To parse the error body and retry safely, read [Errors and refusals](/trade/errors).',
+    'Every refusal answers with one error body. Match on its `error` code; its `docUrl` opens that code\'s entry. [Errors and refusals](/trade/errors) shows each field and how to handle each class.',
     '',
-    '<Note>New codes and reasons can appear at any time. Handle one you do not recognise by its HTTP status ([Codes you do not know](/trade/errors#codes-you-do-not-know)).</Note>',
+    '| Field | What to do with it |',
+    '| :--- | :--- |',
+    '| `error` | The stable code. Match on it and look it up by area below. |',
+    '| `message` | For people. Show or log it; never match on it. |',
+    '| `retryable` | `true`: the same request, unchanged, may succeed later. `false`: change something first. |',
+    '| `details` | Per-code detail, such as `details.field` or `details.retryAfter`. Ignore keys you do not know. |',
+    '| `docUrl` | The code\'s entry in this reference. |',
+    '',
+    '## Retry safely',
+    '',
+    '- **Retry: yes** on an entry is the code\'s `retryable`: wait (`Retry-After` when sent) and send the same request again. **Retry: no** means fix what the **Do** line says first.',
+    '- **Nothing sent** marks a code catalogued `definitelyNotSent`: when it answers, nothing reached a venue and no order exists, so you can fix and resend without recovering first.',
+    '- Without that mark there is no such promise. On an order, a timeout or `5xx` leaves the outcome unknown until you [recover the order by its quote](/trade/orders#retries-and-recovery).',
+    '- Act on each code\'s own **Do** line, not on its status alone: codes with one status can need different steps. New codes can appear at any time; handle one you do not know by its HTTP status ([Codes you do not know](/trade/errors#codes-you-do-not-know)).',
+    '',
+    // The areas come before the first codes: a reader holding a code finds its page without scrolling past them.
+    '## Refusal codes',
+    '',
+    'Every code, on one page per product area.',
+    '',
+    '| Area | Codes | What it covers |',
+    '| :--- | ---: | :--- |',
+    ...pages.map(({ page, name, covers, names }) => `| [${name}](/${page}) | ${names.length} | ${covers} |`),
     '',
     ...(firstCodes.length ? [
       '## Codes you will meet first',
       '',
-      ...firstCodes.map(([row, todo]) => `- [\`${cell(row.code)}\`](#${row.code}) · ${statusCell(row)}<br />${todo}`),
+      ...firstCodes.map(([row, todo]) => `- [\`${cell(row.code)}\`](${hrefs.get(row.code)}) · ${statusCell(row)}<br />${todo}`),
       '',
     ] : []),
-    '## Refusal codes',
-    '',
-    'Act on each code\'s own **Do** line and **Retry** answer, not on its status alone: codes with one status can need different steps. On an order, a timeout or `5xx` leaves the outcome unknown until you [recover the order by its quote](/trade/orders#retries-and-recovery).',
-    '',
-    ...order.flatMap((area) => [
-      `<Accordion title="${AREAS[area][0]}">`,
-      '',
-      `${AREAS[area][1]} ${plural(groups.get(area).length, 'code')}.`,
-      '',
-      ...groups.get(area).flatMap((row) => [entry(row.code, row, statusCell(row)), '']),
-      '</Accordion>',
-      '',
-    ]),
-    ...(contract.readValues.length ? [
-      '## Read values',
-      '',
-      'A read value is not a refusal: a successful read carries it in one of its fields (for example a copy\'s `lastAttempt.code`) to say why that part could not be read. Each entry names the field that carries it.',
-      '',
-      '<Accordion title="Every read value">',
-      '',
-      ...sorted(contract.readValues.filter(keep('code')), 'code').flatMap((row) => [entry(row.code, row, null), '']),
-      '</Accordion>',
-      '',
-    ] : []),
-    '## Source reasons',
-    '',
-    'A source reason says why one venue did not quote; the request as a whole still succeeded. Read the remedy before retrying.',
-    '',
-    '<Accordion title="Every source reason">',
-    '',
-    ...sorted(contract.sourceReasons.filter(keep('reason')), 'reason').flatMap((row) => [entry(row.reason, row, null), '']),
-    '</Accordion>',
-    '',
-  ].join('\n'), withheld: null, hits, unexplained };
+  ];
+  return { page: overview.join('\n'), pages: pages.map(({ page, lines }) => [`${page}.mdx`, lines.join('\n')]),
+    hrefs, sections: pages.map(({ page, slug }) => [slug, `/${page}`]),
+    withheld: null, hits, unexplained, published: new Map(codes.map((row) => [row.code, row])) };
 }
 const errorCodes = errorCodesPage();
+
+// The page that holds a code's entry (a refusal code, source reason or read value). Every generated link
+// to a code goes here, never to the overview's #<CODE>; a name the catalogue does not publish refuses.
+function errorCodeHref(code) {
+  const href = errorCodes.hrefs?.get(code);
+  if (!href) throw new Error(`ERROR_CODE_HREF_UNKNOWN ${code}: the catalogue publishes no entry for it`);
+  return href;
+}
+
+// An error body's docUrl names /reference/error-codes#<CODE>, and a site redirect cannot carry a
+// fragment. This root script (Mintlify loads every root .js on every page) moves such a link to the
+// code's own page; #<area> and the old section anchors (#source-reasons, #read-values) open their page.
+function errorAnchorScript() {
+  if (!errorCodes.hrefs) return null;
+  const byPage = new Map();
+  for (const [name, href] of errorCodes.hrefs) {
+    const page = href.slice(0, href.indexOf('#'));
+    if (!byPage.has(page)) byPage.set(page, []);
+    byPage.get(page).push(name);
+  }
+  return [
+    '// Generated by scripts/sync-contract.mjs from tetrafi-rfq docs/api/integrator/error-codes.json. Edit the source, then run npm run sync.',
+    '// Every error body links /reference/error-codes#<CODE>. Each code\'s entry now lives on its area\'s page, and',
+    '// a redirect cannot carry a fragment, so this moves the reader to /reference/errors/<area>#<CODE>.',
+    '(function () {',
+    '  var OVERVIEW = \'/reference/error-codes\';',
+    `  var SECTIONS = ${JSON.stringify(Object.fromEntries(errorCodes.sections))};`,
+    `  var PAGES = ${JSON.stringify([...byPage.keys()])};`,
+    `  var NAMES = ${JSON.stringify([...byPage.values()].map((names) => names.join(' ')))};`,
+    '  var index = null;',
+    '  function target(name) {',
+    '    if (Object.prototype.hasOwnProperty.call(SECTIONS, name)) return SECTIONS[name];',
+    '    if (!index) {',
+    '      index = {};',
+    '      for (var i = 0; i < PAGES.length; i++) NAMES[i].split(\' \').forEach(function (n) { index[n] = PAGES[i]; });',
+    '    }',
+    '    return Object.prototype.hasOwnProperty.call(index, name) ? index[name] + \'#\' + name : null;',
+    '  }',
+    '  function route() {',
+    '    var path = window.location.pathname.replace(/\\/$/, \'\');',
+    '    if (path.slice(-OVERVIEW.length) !== OVERVIEW || window.location.hash.length < 2) return;',
+    '    var name;',
+    '    try { name = decodeURIComponent(window.location.hash.slice(1)); } catch (e) { return; }',
+    '    var to = target(name);',
+    '    if (to) window.location.replace(path.slice(0, path.length - OVERVIEW.length) + to);',
+    '  }',
+    '  route();',
+    '  window.addEventListener(\'hashchange\', route);',
+    '  window.addEventListener(\'popstate\', route);',
+    '  var push = window.history.pushState;',
+    '  window.history.pushState = function () {',
+    '    var result = push.apply(this, arguments);',
+    '    setTimeout(route, 0);',
+    '    return result;',
+    '  };',
+    '})();',
+    '',
+  ].join('\n');
+}
 
 // The webhook event catalogue lives only in the full spec, as one extension; nothing else of that spec
 // is read. Only subscribable events are listed, in the catalogue's own group order. A row whose text
@@ -408,8 +528,6 @@ function webhookEventsPage() {
   const allowFile = path.join(root, 'samples', 'withheld-rows.json');
   const allowed = existsSync(allowFile) ? JSON.parse(readFileSync(allowFile, 'utf8')).rows ?? {} : {};
   const unexplained = withheldRows.filter((row) => typeof allowed[row] !== 'string' || !allowed[row].trim());
-  const cell = (value) => String(value).replace(/&/g, '&amp;').replace(/\|/g, '&#124;')
-    .replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\{/g, '&#123;').replace(/\}/g, '&#125;').replace(/\r?\n/g, '<br />');
   // The events a trading integration subscribes to stay open, first; every other area (treasury
   // automation, workspace administration) folds into one accordion per area below them.
   const table = (rows) => ['| Event | What it means |', '| :--- | :--- |',
@@ -576,12 +694,18 @@ const permissions = permissionsPage();
 // The API reference tab is declared in scripts/endpoint-names.mjs (sections, resources, names, order).
 // Generator tests name a bare fixture spec instead: their tab is one group per spec tag.
 const WORKSPACE_PREFIX = '/api/v1/workspaces/{workspaceId}';
-const pageSlug = (text) => text.toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+// A refusal code as the spec's response descriptions name it: SCREAMING_SNAKE with at least one
+// underscore, optionally right after its own HTTP status ("answers 410 QUOTE_EXPIRED").
+const ERROR_CODE_TOKEN = /(?:\b([45]\d\d) )?\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b/g;
 const tagTitle = (tag) => tag.charAt(0).toUpperCase() + tag.slice(1).replace(/-/g, ' ');
+// A page this run generates is read as generated, not as it stands on disk (it may not be written yet).
+const generatedErrorPages = new Map(errorCodes.page ? [['reference/error-codes', errorCodes.page],
+  ...errorCodes.pages.map(([file, text]) => [file.replace(/\.mdx$/, ''), text])] : []);
 const frontmatterOf = (page) => {
   const file = path.join(root, `${page}.mdx`);
-  if (!existsSync(file)) throw new Error(`REFERENCE_PAGE_MISSING ${page}`);
-  return (readFileSync(file, 'utf8').match(/^---\n([\s\S]*?)\n---/) ?? [])[1] ?? '';
+  const text = generatedErrorPages.get(page) ?? (existsSync(file) ? readFileSync(file, 'utf8') : null);
+  if (text === null) throw new Error(`REFERENCE_PAGE_MISSING ${page}`);
+  return (text.match(/^---\n([\s\S]*?)\n---/) ?? [])[1] ?? '';
 };
 function endpointMap() {
   if (!permissions.operations) return { page: null, nav: null };
@@ -629,11 +753,46 @@ function endpointMap() {
       ...(guideFor(op) ? [`**Guide** [${guideTitle(guideFor(op))}](${guideFor(op)})`] : []),
     ].join(' · ');
   };
+  // The errors an operation answers with: every catalogued code its 4xx/5xx responses name, in their
+  // description or as their example's `error`, under that response's status; a code written with its
+  // own status ("answers 409 VENUE_QUOTE_SEND_WINDOW_CLOSED instead") goes under that status. A code
+  // under a status the catalogue does not give it is a cross-reference, not this response's code, so it
+  // is left out; a code the catalogue does not publish (or withholds) has no entry to link, so it is
+  // left out too. Closed by default: the title counts toward the page budget, the table does not.
+  const errors = (op) => {
+    const responses = specPaths[op.route]?.[op.method.toLowerCase()]?.responses ?? {};
+    const rows = new Map();
+    const add = (status, code) => {
+      const row = errorCodes.published.get(code);
+      if (!row || (row.status.length && !row.status.includes(Number(status)))) return;
+      rows.set(`${status} ${code}`, { status: Number(status), row });
+    };
+    for (const [status, response] of Object.entries(responses)) {
+      if (!/^[45]\d\d$/.test(status)) continue;
+      for (const [, stated, code] of String(response.description ?? '').matchAll(ERROR_CODE_TOKEN)) add(stated ?? status, code);
+      for (const media of Object.values(response.content ?? {})) {
+        for (const example of [media.example, ...Object.values(media.examples ?? {}).map((e) => e?.value)]) {
+          if (typeof example?.error === 'string') add(status, example.error);
+        }
+      }
+    }
+    if (!rows.size) return [];
+    // One entry per code under its status, not a table: a three-column table scrolls sideways at 375 px
+    // and splits a 50-character code mid-word. The name may break after an underscore, as on its own page.
+    const sorted = [...rows.values()].sort((a, b) => a.status - b.status || (a.row.code < b.row.code ? -1 : 1));
+    const statuses = [...new Set(sorted.map(({ status }) => status))];
+    const name = (code) => `<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>${code.replace(/_/g, '_<wbr />')}</code>`;
+    return ['', `<Accordion title="Errors (${sorted.length})">`, '',
+      ...statuses.flatMap((status) => [`**${status}**`, '',
+        ...sorted.filter((entry) => entry.status === status).map(({ row }) => `- [${name(row.code)}](${errorCodeHref(row.code)})<br />${cell(row.remedy)}`),
+        '']),
+      '</Accordion>'];
+  };
   const stubs = ops.map((op) => {
     const notes = existsSync(path.join(root, snippetPath(op)));
     return [`${stubPath(op)}.mdx`, ['---', `title: "${endpointName(op.method, op.route)}"`, `openapi: "api-reference/openapi.json ${op.method} ${op.route}"`, '---', '',
       ...(notes ? [`import Notes from '/${snippetPath(op)}'`, ''] : []),
-      facts(op), ...(notes ? ['', '<Notes />'] : []), ''].join('\n')];
+      facts(op), ...(notes ? ['', '<Notes />'] : []), ...errors(op), ''].join('\n')];
   });
   const seen = new Set();
   for (const [file] of stubs) {
@@ -648,8 +807,16 @@ function endpointMap() {
   for (const page of sections.flatMap((s) => [s.overview, ...s.items.map((item) => item.intro)]).filter(Boolean)) {
     if (!/^sidebarTitle:\s*"Overview"\s*$/m.test(frontmatterOf(page))) throw new Error(`REFERENCE_INTRO_TITLE ${page} (set sidebarTitle: "Overview")`);
   }
+  // The error pages' group lists exactly the pages this run generates, in their order, so an area
+  // added, renamed or merged in AREAS is never missing from the sidebar or left there as a dead page.
+  const errorGroup = sections.flatMap((s) => s.items).find((item) => item.intro === 'reference/error-codes');
+  if (errorGroup && errorCodes.pages) {
+    const want = errorCodes.pages.map(([file]) => file.replace(/\.mdx$/, ''));
+    if (JSON.stringify(errorGroup.pages ?? []) !== JSON.stringify(want)) throw new Error(`REFERENCE_ERROR_PAGES_MISMATCH list these in endpoint-names.mjs, in order: ${want.join(', ')}`);
+  }
   const resourcePages = (r) => [...(r.intro ? [r.intro] : []), ...r.ops.map(([k]) => stubPath(byKey.get(k))), ...(r.pages ?? [])];
-  const nav = sections.map((s) => ({
+  // Under a fixture spec each tag is one flat group of its stubs.
+  const nav = !declared ? sections.map((s) => ({ group: s.section, pages: s.items[0].ops.map(([k]) => stubPath(byKey.get(k))) })) : sections.map((s) => ({
     group: s.section,
     pages: [...(s.overview ? [s.overview] : []), ...s.items.flatMap((item) => {
       if (typeof item === 'string') { frontmatterOf(item); return [item]; }
@@ -792,7 +959,7 @@ if (assetKinds) outputs.push([path.join('snippets', 'generated', 'asset-kinds.md
 const networks = networksSnippet();
 if (networks) outputs.push([path.join('snippets', 'generated', 'networks.mdx'), networks]);
 if (reference.spec) outputs.push([path.join('api-reference', 'openapi.json'), reference.spec]);
-if (errorCodes.page) outputs.push([path.join('reference', 'error-codes.mdx'), errorCodes.page]);
+if (errorCodes.page) outputs.push([path.join('reference', 'error-codes.mdx'), errorCodes.page], ...errorCodes.pages, ['error-anchor.js', errorAnchorScript()]);
 if (webhookEvents.page) outputs.push([path.join('reference', 'webhook-events.mdx'), webhookEvents.page]);
 if (permissions.page) outputs.push([path.join('reference', 'permissions.mdx'), permissions.page]);
 if (endpoints.page) outputs.push([path.join('reference', 'endpoints.mdx'), endpoints.page], ['docs.json', docsJson()], ...endpoints.stubs);
@@ -801,6 +968,10 @@ const apiPages = () => (existsSync(path.join(root, 'api-reference')) ? readdirSy
   .filter((entry) => entry.isDirectory() && entry.name !== 'intros')
   .flatMap((dir) => readdirSync(path.join(root, 'api-reference', dir.name)).filter((f) => f.endsWith('.mdx')).map((f) => `api-reference/${dir.name}/${f}`));
 const staleEndpointPages = endpoints.stubs ? apiPages().filter((f) => !endpoints.stubs.some(([stub]) => stub === f)) : [];
+// An area page AREAS no longer names (renamed or merged) is stale too.
+const staleErrorPages = errorCodes.pages && existsSync(path.join(root, 'reference', 'errors'))
+  ? readdirSync(path.join(root, 'reference', 'errors')).filter((f) => f.endsWith('.mdx')).map((f) => `reference/errors/${f}`)
+    .filter((f) => !errorCodes.pages.some(([page]) => page === f)) : [];
 
 const staleReference = !reference.spec && existsSync(path.join(root, 'api-reference', 'openapi.json'));
 const staleErrorCodes = !errorCodes.page && existsSync(path.join(root, 'reference', 'error-codes.mdx'));
@@ -860,9 +1031,10 @@ if (check) {
   if (staleWebhookEvents) console.log('CONTRACT_DRIFT reference/webhook-events.mdx (present while the webhook events are withheld)');
   if (stalePermissions) console.log('CONTRACT_DRIFT reference/permissions.mdx (present while the permissions are withheld)');
   for (const file of staleEndpointPages) console.log(`CONTRACT_DRIFT ${file} (no current operation has this page: renamed or removed; archive it)`);
+  for (const file of staleErrorPages) console.log(`CONTRACT_DRIFT ${file} (no error-code area has this page: renamed or merged; archive it)`);
   reportWithheld();
   console.log(`sync-contract --check: ${outputs.length} files, ${drift.length} drifted`);
-  process.exit(drift.length || staleEndpointPages.length || staleReference || errorCodes.withheld || staleErrorCodes || errorCodes.unexplained?.length || staleWebhookEvents || webhookEvents.unexplained?.length || stalePermissions || permissions.missingLabels.length ? 1 : 0);
+  process.exit(drift.length || staleEndpointPages.length || staleErrorPages.length || staleReference || errorCodes.withheld || staleErrorCodes || errorCodes.unexplained?.length || staleWebhookEvents || webhookEvents.unexplained?.length || stalePermissions || permissions.missingLabels.length ? 1 : 0);
 }
 for (const [file, content] of outputs) {
   mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
@@ -881,6 +1053,10 @@ if (stalePermissions) {
 }
 for (const file of staleEndpointPages) {
   console.log(`${file} is not a current operation page (renamed or removed); archive it.`);
+  process.exitCode = 1;
+}
+for (const file of staleErrorPages) {
+  console.log(`${file} is not a current error-code area page (renamed or merged); archive it.`);
   process.exitCode = 1;
 }
 console.log(`sync-contract: wrote ${outputs.length} files`);

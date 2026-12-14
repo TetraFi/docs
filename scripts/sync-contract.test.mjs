@@ -2,9 +2,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { checkReference } from './endpoint-names.mjs';
 
 // Short names for every route the fixtures use; a fixture's names file holds only its own routes.
 const NAMES = {
@@ -18,7 +19,9 @@ const NAMES = {
 
 const AUTH_CODES = [{ code: 'AUTH_REQUIRED', status: [401], meaning: 'Authentication is required.', remedy: 'Send credentials.', retryable: false }];
 
-function fixture(spec, names = NAMES, codes = AUTH_CODES, { journeys = null, files = {}, env = {}, readValues = [] } = {}) {
+// A throwaway site and contract source. In fixture mode (TETRAFI_ENDPOINT_NAMES) the generator names
+// operations from the fixture's names file, groups the reference tab by spec tag and links no guide.
+function fixture(spec, names = NAMES, codes = AUTH_CODES, { files = {}, env = {}, readValues = [] } = {}) {
   const workspace = mkdtempSync(path.join(tmpdir(), 'contract-permissions-'));
   const site = path.join(workspace, 'docs');
   const source = path.join(workspace, 'contract');
@@ -31,12 +34,7 @@ function fixture(spec, names = NAMES, codes = AUTH_CODES, { journeys = null, fil
   const terms = path.join(workspace, 'tetrafi-docs/public-site/leak-terms.json');
   writeFileSync(terms, JSON.stringify({ terms: ['private.example'] }));
   writeFileSync(path.join(source, 'COMPATIBILITY.md'), '# Compatibility\n\nAdditions stay compatible.\n');
-  // Endpoint pages link their guide by its title, so the guides the fixture's routes use exist.
-  for (const [page, title] of [['search/how-it-works', 'Request quotes'], ['trade/order-status', 'Order status'], ['trade/orders', 'Place an order'], ['authentication', 'Authentication']]) {
-    mkdirSync(path.dirname(path.join(site, `${page}.mdx`)), { recursive: true });
-    writeFileSync(path.join(site, `${page}.mdx`), `---\ntitle: "${title}"\n---\n`);
-  }
-  // The endpoint map groups operations by tag; an untagged fixture operation joins the Quotes group.
+  // The fixture reference tab groups operations by tag; an untagged fixture operation joins the Quotes group.
   const keys = [];
   for (const [route, item] of Object.entries(spec.paths ?? {})) {
     for (const [method, operation] of Object.entries(item)) {
@@ -44,11 +42,6 @@ function fixture(spec, names = NAMES, codes = AUTH_CODES, { journeys = null, fil
       keys.push(`${method.toUpperCase()} ${route}`);
     }
   }
-  // Every fixture operation is placed: by default request quotes is the one journey step, the rest standalone.
-  const journeyData = journeys ?? { journeys: keys.includes('POST /api/v1/quotes') ? [{ id: 'trade', title: 'Trade', guide: '/search/how-it-works', steps: [{ label: 'Quote', ops: ['POST /api/v1/quotes'] }] }] : [] };
-  const placed = new Set(journeyData.journeys.flatMap((j) => j.steps.flatMap((s) => s.ops)));
-  const journeysFile = path.join(workspace, 'journeys.json');
-  writeFileSync(journeysFile, JSON.stringify({ standalone: keys.filter((key) => !placed.has(key)), ...journeyData }));
   for (const [file, text] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(site, file)), { recursive: true });
     writeFileSync(path.join(site, file), text);
@@ -67,7 +60,7 @@ function fixture(spec, names = NAMES, codes = AUTH_CODES, { journeys = null, fil
     const result = spawnSync(process.execPath, [path.join(site, 'scripts/sync-contract.mjs'), ...args], {
       encoding: 'utf8',
       // A fixture publishes few codes, so the first-codes table names only AUTH_REQUIRED unless a test says otherwise.
-      env: { ...process.env, TETRAFI_RFQ_API_DOCS: source, TETRAFI_LEAK_TERMS: terms, TETRAFI_ENDPOINT_NAMES: namesFile, TETRAFI_JOURNEYS: journeysFile, TETRAFI_FIRST_CODES: 'AUTH_REQUIRED', ...env },
+      env: { ...process.env, TETRAFI_RFQ_API_DOCS: source, TETRAFI_LEAK_TERMS: terms, TETRAFI_ENDPOINT_NAMES: namesFile, TETRAFI_FIRST_CODES: 'AUTH_REQUIRED', ...env },
       cwd: site,
     });
     assert.ifError(result.error);
@@ -212,34 +205,68 @@ test('a description with a bare brace or angle bracket fails the sync; backticke
 
 // Catches codes leaving their product area, a lost docUrl anchor, a dropped status, and a code
 // silently filed under a catch-all.
-test('error codes group by product area in journey order, each area folded under its name', () => {
-  const row = (code, status) => ({ code, status, meaning: `${code} meaning.`, remedy: 'Do this.', retryable: false });
-  const { run, errorCodes } = fixture(scopedSpec(), NAMES, [
-    row('WEBHOOK_NOT_FOUND', [404]), row('QUOTE_EXPIRED', [410]), row('AUTH_REQUIRED', [401]),
+test('error codes get one page per product area, linked from the overview in the order an integration meets them', () => {
+  const row = (code, status, extra = {}) => ({ code, status, meaning: `${code} meaning.`, remedy: 'Do this.', retryable: false, ...extra });
+  const { run, site, errorCodes } = fixture(scopedSpec(), NAMES, [
+    row('WEBHOOK_NOT_FOUND', [404]), row('QUOTE_EXPIRED', [410], { definitelyNotSent: true }), row('AUTH_REQUIRED', [401]),
     row('API_KEY_ORGANISATION_WALLET_SCOPE_REQUIRED', [403]), row('ORDER_NOT_FOUND', [404, 410]),
   ]);
   const synced = run();
   assert.equal(synced.status, 0, synced.output);
   const text = readFileSync(errorCodes, 'utf8');
-  const at = (area) => text.indexOf(`<Accordion title="${area}">`);
-  assert.ok(at('Requests, keys and access') > 0 && at('Requests, keys and access') < at('Quotes, prices and assets'));
-  assert.ok(at('Quotes, prices and assets') < at('Orders') && at('Orders') < at('Wallets and custody') && at('Wallets and custody') < at('Webhooks'));
+  const area = (slug) => readFileSync(path.join(site, `reference/errors/${slug}.mdx`), 'utf8');
+  // The overview is the group's Overview and lists every area page, in journey order, with its count; it holds no entry.
+  assert.match(text, /^sidebarTitle: "Overview"$/m);
+  const at = (name, slug) => text.indexOf(`| [${name}](/reference/errors/${slug}) | 1 |`);
+  assert.ok(at('Requests, keys and access', 'requests-keys-and-access') > 0 && at('Requests, keys and access', 'requests-keys-and-access') < at('Quotes, prices and assets', 'quotes-prices-and-assets'));
+  assert.ok(at('Quotes, prices and assets', 'quotes-prices-and-assets') < at('Orders', 'orders') && at('Orders', 'orders') < at('Wallets and custody', 'wallets-and-custody') && at('Wallets and custody', 'wallets-and-custody') < at('Webhooks', 'webhooks'));
+  assert.ok(text.indexOf('| [Source reasons](/reference/source-reasons) |') > at('Webhooks', 'webhooks'));
+  assert.ok(!text.includes('<span id=') && !text.includes('<Accordion'));
   // The longest prefix wins: API_KEY_ORGANISATION_WALLET is a wallet code, not an API-key code.
-  assert.ok(text.indexOf('API_KEY_ORGANISATION_WALLET_SCOPE_REQUIRED') > at('Wallets and custody'));
+  assert.ok(area('wallets-and-custody').includes('<span id="API_KEY_ORGANISATION_WALLET_SCOPE_REQUIRED"'));
+  assert.ok(!area('requests-keys-and-access').includes('API_KEY_ORGANISATION_WALLET_SCOPE_REQUIRED'));
   // The docUrl anchor stays on the entry, clear of the sticky header, and the status keeps every value.
   // Each code is one entry line, not a table row, so the page fits a phone: name (breakable after an
-  // underscore), status and retry, then meaning and Do. No table is left in the refusal areas or the
-  // source reasons.
-  assert.ok(text.includes(`\n<span id="ORDER_NOT_FOUND" style={{ scrollMarginTop: '10rem' }}></span><code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>ORDER_<wbr />NOT_<wbr />FOUND</code> · 404, 410 · Retry: no<br />ORDER_NOT_FOUND meaning.<br />**Do:** Do this.\n`));
-  assert.ok(!/^\|/m.test(text.slice(text.indexOf('## Refusal codes'))), 'a table row is left below the first codes');
-  // Every area is closed (no defaultOpen), no area heading is left, and each says what it covers and how many codes it holds.
-  assert.ok(!text.includes('defaultOpen') && !/^### /m.test(text));
-  assert.ok(text.slice(at('Orders')).startsWith('<Accordion title="Orders">\n\nPlacing, following and cancelling an order'));
-  assert.match(text.slice(at('Orders')), /^<Accordion title="Orders">\n\n[^\n]* 1 code\.\n/);
-  // Each accordion closes before the next opens.
-  const tags = [...text.matchAll(/<\/?Accordion\b/g)].map((m) => m[0]);
-  assert.ok(tags.every((tag, i) => tag === (i % 2 ? '</Accordion' : '<Accordion')));
+  // underscore), status, retry and Nothing sent, then meaning and Do. No toggle, no table, no heading.
+  const orders = area('orders');
+  assert.ok(orders.includes(`\n<span id="ORDER_NOT_FOUND" style={{ scrollMarginTop: '10rem' }}></span><code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>ORDER_<wbr />NOT_<wbr />FOUND</code> · 404, 410 · Retry: no<br />ORDER_NOT_FOUND meaning.<br />**Do:** Do this.\n`));
+  assert.ok(area('quotes-prices-and-assets').includes('QUOTE_<wbr />EXPIRED</code> · 410 · Retry: no · Nothing sent<br />'));
+  assert.ok(!/^\|/m.test(orders) && !orders.includes('<Accordion') && !/^#/m.test(orders));
+  assert.match(orders, /^title: "Orders error codes"$/m);
+  assert.match(orders, /^sidebarTitle: "Orders"$/m);
+  assert.match(orders, /\n\nPlacing, following and cancelling an order[^\n]* 1 code, A to Z\. /);
   assert.equal(run('--check').status, 0);
+  // An area page no area produces any more (renamed or merged) fails the check until it is archived.
+  writeFileSync(path.join(site, 'reference/errors/retired-area.mdx'), 'old\n');
+  const stale = run('--check');
+  assert.equal(stale.status, 1);
+  assert.match(stale.output, /CONTRACT_DRIFT reference\/errors\/retired-area\.mdx/);
+});
+
+// Catches an old docUrl (/reference/error-codes#<CODE>) that no longer lands on its code.
+test('error-anchor.js moves an old #<CODE> link to the code on its area page, and nothing else', () => {
+  const row = (code, status) => ({ code, status, meaning: `${code} meaning.`, remedy: 'Do this.', retryable: false });
+  const { run, site } = fixture(scopedSpec(), NAMES, [row('AUTH_REQUIRED', [401]), row('ORDER_NOT_FOUND', [404])]);
+  assert.equal(run().status, 0);
+  const script = readFileSync(path.join(site, 'error-anchor.js'), 'utf8');
+  const visit = (pathname, hash) => {
+    const moved = [];
+    const listeners = [];
+    const window = { location: { pathname, hash, replace: (to) => moved.push(to) }, history: { pushState: () => {} },
+      addEventListener: (type) => listeners.push(type) };
+    new Function('window', 'setTimeout', script)(window, (fn) => fn());
+    return moved;
+  };
+  assert.deepEqual(visit('/reference/error-codes', '#ORDER_NOT_FOUND'), ['/reference/errors/orders#ORDER_NOT_FOUND']);
+  assert.deepEqual(visit('/reference/error-codes/', '#AUTH_REQUIRED'), ['/reference/errors/requests-keys-and-access#AUTH_REQUIRED']);
+  // An old section anchor opens its page; a site under a base path keeps it.
+  assert.deepEqual(visit('/reference/error-codes', '#source-reasons'), ['/reference/source-reasons']);
+  assert.deepEqual(visit('/docs/reference/error-codes', '#orders'), ['/docs/reference/errors/orders']);
+  // Negative controls: another page, no hash, an overview heading and an unknown name stay where they are.
+  assert.deepEqual(visit('/trade/orders', '#ORDER_NOT_FOUND'), []);
+  assert.deepEqual(visit('/reference/error-codes', ''), []);
+  assert.deepEqual(visit('/reference/error-codes', '#retry-safely'), []);
+  assert.deepEqual(visit('/reference/error-codes', '#NOT_A_CODE'), []);
 });
 
 test('the first-codes table names its codes with their contract status and links each to its row', () => {
@@ -249,11 +276,13 @@ test('the first-codes table names its codes with their contract status and links
   const synced = run();
   assert.equal(synced.status, 0, synced.output);
   const text = readFileSync(errorCodes, 'utf8');
-  const first = text.slice(text.indexOf('## Codes you will meet first'), text.indexOf('## Refusal codes'));
+  // The area table comes first; the first codes run to the end of the overview.
+  assert.ok(text.indexOf('## Refusal codes') < text.indexOf('## Codes you will meet first'));
+  const first = text.slice(text.indexOf('## Codes you will meet first'));
   assert.ok(text.indexOf('## Codes you will meet first') > 0);
   // In the listed order, with the contract's status, linking to the entry's anchor; unlisted codes stay out.
   // A list, not a table, so it fits a phone.
-  assert.ok(first.indexOf('- [`RATE_LIMITED`](#RATE_LIMITED) · 429<br />Wait `Retry-After` seconds') < first.indexOf('- [`AUTH_REQUIRED`](#AUTH_REQUIRED) · 401<br />'));
+  assert.ok(first.indexOf('- [`RATE_LIMITED`](/reference/errors/requests-keys-and-access#RATE_LIMITED) · 429<br />Wait `Retry-After` seconds') < first.indexOf('- [`AUTH_REQUIRED`](/reference/errors/requests-keys-and-access#AUTH_REQUIRED) · 401<br />'));
   assert.ok(first.indexOf('- [`RATE_LIMITED`]') > 0 && !/^\|/m.test(first));
   assert.ok(!first.includes('ORDER_NOT_FOUND') && !first.includes('<span'));
   // A listed code the contract does not publish refuses the page instead of dropping out of the table.
@@ -327,42 +356,114 @@ test('a lower-case read value in codes refuses the page; in readValues it gets i
   assert.match(misfiled.output, /ERROR_CODE_READ_VALUE_IN_CODES stale/);
   const { run, site } = fixture(scopedSpec(), NAMES, AUTH_CODES, { readValues: [stale] });
   assert.equal(run().status, 0);
-  const page = readFileSync(path.join(site, 'reference/error-codes.mdx'), 'utf8');
-  assert.match(page, /## Read values[\s\S]*<span id="stale"[\s\S]*## Source reasons/);
+  // Read values get their own page, linked from the overview after the source reasons.
+  assert.match(readFileSync(path.join(site, 'reference/read-values.mdx'), 'utf8'), /^<span id="stale"[^\n]* · Retry: yes<br \/>/m);
+  const overview = readFileSync(path.join(site, 'reference/error-codes.mdx'), 'utf8');
+  assert.ok(overview.indexOf('| [Read values](/reference/read-values) | 1 |') > overview.indexOf('| [Source reasons](/reference/source-reasons) |'));
+  // Without read values there is no page and no row.
+  const none = fixture(scopedSpec());
+  assert.equal(none.run().status, 0);
+  assert.ok(!existsSync(path.join(none.site, 'reference/read-values.mdx')));
 });
 
-test('each endpoint page links the guide that walks through it, by the guide title', () => {
-  const { run, page } = fixture(scopedSpec());
-  assert.equal(run().status, 0);
-  const site = path.dirname(path.dirname(page));
-  assert.match(readFileSync(path.join(site, 'api-reference/quotes/request-quotes.mdx'), 'utf8'), /Walkthrough: \[Request quotes\]\(\/search\/how-it-works\)$/m);
-});
-
-// Catches a page that does not say where its call sits, or a new operation placed nowhere.
-test('a journey operation gets a step line, a standalone one only its permission', () => {
-  const journeys = { journeys: [{ id: 'trade', title: 'Trade', guide: '/search/how-it-works', steps: [
-    { label: 'Quote', ops: ['POST /api/v1/quotes'] }, { label: 'Credential', ops: ['GET /api/v1/me'] }] }] };
-  const { run, page } = fixture(scopedSpec(), NAMES, AUTH_CODES, { journeys });
+// Catches an endpoint page that loses what the call needs, whether a retry is safe or whether it pages.
+// Fixture mode links no guide (endpointGuide is null), so the row ends at the last spec fact.
+test('each endpoint page opens with one fact row read from the spec', () => {
+  const spec = scopedSpec();
+  spec.paths['/api/v1/quotes'].post.parameters = [{ in: 'header', name: 'Idempotency-Key', schema: { type: 'string' } }];
+  spec.paths['/api/v1/assets'].get.parameters = [{ in: 'query', name: 'cursor', schema: { type: 'string' } }];
+  const { run, site } = fixture(spec);
   const synced = run();
   assert.equal(synced.status, 0, synced.output);
-  const site = path.dirname(path.dirname(page));
+  const stub = (slug) => readFileSync(path.join(site, `api-reference/quotes/${slug}.mdx`), 'utf8');
+  assert.match(stub('request-quotes'), /^\*\*Needs\*\* Read quotes and Submit orders · \*\*Retry-safe\*\* with `Idempotency-Key`$/m);
+  assert.match(stub('list-assets'), /^\*\*Needs\*\* Read quotes · \*\*Paged\*\* by `cursor`$/m);
+  assert.match(stub('get-current-credential'), /^\*\*Needs\*\* any valid API key or token$/m);
+  assert.match(stub('create-access-token'), /^\*\*Needs\*\* your service account's client id and secret$/m);
+  assert.match(stub('get-session'), /^\*\*Needs\*\* a signed-in member$/m);
+  for (const slug of ['request-quotes', 'list-assets']) {
+    assert.ok(!/Guide|Step \d|Walkthrough/.test(stub(slug)), `${slug} carries a guide link or breadcrumb in fixture mode`);
+  }
+});
+
+// Catches a fixture tab that nests a group in a group, or that a second run cannot find to replace.
+test('the reference tab is one flat group per spec tag, replaced in place on every run', () => {
+  const spec = scopedSpec();
+  spec.paths['/api/v1/orders/{orderId}'] = { get: { summary: 'Read an order', tags: ['orders'], security: [{ api_key: ['quotes:read'] }] } };
+  const { run, site } = fixture(spec);
+  assert.equal(run().status, 0);
+  const groups = () => JSON.parse(readFileSync(path.join(site, 'docs.json'), 'utf8')).navigation.tabs[0].groups;
+  assert.deepEqual(groups(), [
+    { group: 'Quotes', pages: ['api-reference/quotes/request-quotes', 'api-reference/quotes/list-assets', 'api-reference/quotes/get-current-credential', 'api-reference/quotes/get-session', 'api-reference/quotes/create-access-token'] },
+    { group: 'Orders', pages: ['api-reference/orders/get-order'] },
+  ]);
+  const again = run();
+  assert.equal(again.status, 0, again.output);
+  assert.equal(groups().length, 2);
+  assert.equal(run('--check').status, 0);
+});
+
+// Catches the declaration's own rules (placement, verb order) going unchecked once fixtures bypass them.
+test('the declaration places every operation once and orders each resource by verb', () => {
+  const ops = [{ method: 'GET', route: '/a' }, { method: 'POST', route: '/a' }, { method: 'GET', route: '/a/{id}/items' }];
+  const declare = (resourceOps) => [{ section: 'S', items: [{ resource: 'A', ops: resourceOps }] }];
+  const good = [['POST /a', 'Create thing'], ['GET /a', 'List things'], ['GET /a/{id}/items', 'List thing items', { sub: true }]];
+  assert.doesNotThrow(() => checkReference(declare(good), ops));
+  assert.throws(() => checkReference(declare([good[1], good[0], good[2]]), ops), /ENDPOINT_ORDER A: put "Create thing" before "List things"/);
+  // A sub-collection read goes after the resource's own operations, even after its actions.
+  assert.throws(() => checkReference(declare([good[0], good[2], good[1]]), ops), /ENDPOINT_ORDER A: put "List things" before "List thing items"/);
+  assert.throws(() => checkReference(declare(good.slice(0, 2)), ops), /ENDPOINT_NAME_MISSING GET \/a\/\{id\}\/items/);
+  assert.throws(() => checkReference(declare([...good, ['DELETE /a', 'Delete thing']]), ops), /ENDPOINT_NAME_STALE DELETE \/a/);
+  assert.throws(() => checkReference(declare([good[0], ['GET /a', 'the things']]), ops.slice(0, 2)), /ENDPOINT_NAME_FORM the things/);
+  assert.throws(() => checkReference([...declare(good), { section: 'T', items: [{ resource: 'B', ops: [['GET /a', 'List other things']] }] }], ops), /ENDPOINT_PLACED_TWICE GET \/a/);
+});
+
+// Catches an endpoint page whose errors drift from the spec and the catalogue: a code the operation never
+// names, a cross-reference to another status, an uncatalogued token, or an unescaped remedy.
+test('an endpoint page lists the catalogued codes its error responses name, by status then code', () => {
+  const row = (code, status, remedy = `Fix ${code}.`) => ({ code, status, meaning: `${code} meaning.`, remedy, retryable: false });
+  const codes = [...AUTH_CODES, row('QUOTE_EXPIRED', [410]), row('QUOTE_NOT_FOUND', [404]), row('INVALID_REQUEST', [400]),
+    row('ASSET_UNKNOWN', [400], 'Use a | listed {asset}.'), row('RATE_LIMITED', [429])];
+  const spec = scopedSpec();
+  spec.paths['/api/v1/quotes'].post.responses = {
+    200: { description: 'QUOTE_NOT_FOUND in a 2xx is never an error.' },
+    410: { description: 'QUOTE_EXPIRED: the quote lapsed.' },
+    400: { description: 'INVALID_REQUEST, or ASSET_UNKNOWN; NOT_A_CATALOGUED_CODE stays out. INVALID_REQUEST again. An unknown id answers 404 QUOTE_NOT_FOUND.' },
+    404: { description: 'Not found. An expired quote answers 410 QUOTE_EXPIRED instead; QUOTE_EXPIRED is never a 404.' },
+    // A response's example error counts under that response's status.
+    429: { description: 'Too many requests.', content: { 'application/json': { example: { error: 'RATE_LIMITED' } } } },
+  };
+  spec.paths['/api/v1/assets'].get.responses = { 400: { description: 'The request could not be read.' }, 500: { description: 'Internal error' } };
+  const { run, site } = fixture(spec, NAMES, codes);
+  const synced = run();
+  assert.equal(synced.status, 0, synced.output);
   const quotes = readFileSync(path.join(site, 'api-reference/quotes/request-quotes.mdx'), 'utf8');
-  assert.match(quotes, /^\*\*Step 1 of 2:\*\* \*\*Quote\*\* → Credential<br \/>\nNeeds Read quotes and Submit orders · Walkthrough: /m);
-  assert.match(readFileSync(path.join(site, 'api-reference/quotes/list-assets.mdx'), 'utf8'), /^Needs Read quotes · Walkthrough: /m);
-});
-
-test('an operation in no journey and not standalone fails the sync', () => {
-  const { run } = fixture(scopedSpec(), NAMES, AUTH_CODES, { journeys: { journeys: [], standalone: [] } });
-  const failed = run();
-  assert.notEqual(failed.status, 0);
-  assert.match(failed.output, /JOURNEY_OPERATION_UNPLACED/);
-});
-
-test('a journey step naming an operation the spec lacks fails the sync', () => {
-  const journeys = { journeys: [{ id: 'x', title: 'X', guide: '/search/how-it-works', steps: [{ label: 'Gone', ops: ['GET /api/v1/gone'] }] }] };
-  const failed = fixture(scopedSpec(), NAMES, AUTH_CODES, { journeys }).run();
-  assert.notEqual(failed.status, 0);
-  assert.match(failed.output, /JOURNEY_OPERATION_UNKNOWN GET \/api\/v1\/gone/);
+  // Each code links its entry on its area's page, which carries the code as an anchor.
+  const hrefOf = (code) => {
+    const href = (quotes.match(new RegExp(`\\]\\((/reference/errors/[a-z-]+)#${code}\\)`)) ?? [])[1];
+    assert.ok(href && readFileSync(path.join(site, `${href.slice(1)}.mdx`), 'utf8').includes(`<span id="${code}"`), `${code} links no entry`);
+    return `${href}#${code}`;
+  };
+  const entry = (code, remedy) => `- [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>${code.replace(/_/g, '_<wbr />')}</code>](${hrefOf(code)})<br />${remedy}`;
+  assert.ok(quotes.endsWith([
+    '**Needs** Read quotes and Submit orders', '',
+    '<Accordion title="Errors (5)">', '',
+    '**400**', '',
+    entry('ASSET_UNKNOWN', 'Use a &#124; listed &#123;asset&#125;.'),
+    entry('INVALID_REQUEST', 'Fix INVALID_REQUEST.'), '',
+    '**404**', '', entry('QUOTE_NOT_FOUND', 'Fix QUOTE_NOT_FOUND.'), '',
+    '**410**', '', entry('QUOTE_EXPIRED', 'Fix QUOTE_EXPIRED.'), '',
+    '**429**', '', entry('RATE_LIMITED', 'Fix RATE_LIMITED.'), '',
+    '</Accordion>', '',
+  ].join('\n')), quotes);
+  // An operation that names no catalogued code gets no accordion.
+  assert.ok(!readFileSync(path.join(site, 'api-reference/quotes/list-assets.mdx'), 'utf8').includes('<Accordion'));
+  // With notes, the errors follow them.
+  const withNotes = fixture(spec, NAMES, codes, { files: { 'snippets/endpoints/quotes/request-quotes.mdx': 'A rule.\n' } });
+  assert.equal(withNotes.run().status, 0);
+  const noted = readFileSync(path.join(withNotes.site, 'api-reference/quotes/request-quotes.mdx'), 'utf8');
+  assert.ok(noted.indexOf('<Notes />') > 0 && noted.indexOf('<Notes />') < noted.indexOf('<Accordion title="Errors (5)">'));
+  assert.equal(run('--check').status, 0);
 });
 
 test('a snippet is imported into its stub; a stub without one still renders', () => {
@@ -375,16 +476,4 @@ test('a snippet is imported into its stub; a stub without one still renders', ()
   assert.match(quotes, /^<Notes \/>$/m);
   const assets = readFileSync(path.join(site, 'api-reference/quotes/list-assets.mdx'), 'utf8');
   assert.ok(!assets.includes('import Notes') && !assets.includes('<Notes'));
-});
-
-test('an intro page leads its group and survives the sync', () => {
-  const intro = '---\ntitle: "Quotes"\n---\n\n1. Ask.\n';
-  const { run, page } = fixture(scopedSpec(), NAMES, AUTH_CODES, { files: { 'api-reference/intros/quotes.mdx': intro } });
-  assert.equal(run().status, 0);
-  const site = path.dirname(path.dirname(page));
-  const nav = JSON.parse(readFileSync(path.join(site, 'docs.json'), 'utf8')).navigation.tabs[0].groups.find((g) => g.group === 'Quotes');
-  assert.equal(nav.pages[0], 'api-reference/intros/quotes');
-  const checked = run('--check');
-  assert.ok(!/CONTRACT_DRIFT api-reference\/intros/.test(checked.output), checked.output);
-  assert.equal(readFileSync(path.join(site, 'api-reference/intros/quotes.mdx'), 'utf8'), intro);
 });

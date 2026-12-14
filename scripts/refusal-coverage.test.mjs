@@ -1,16 +1,25 @@
 // node scripts/refusal-coverage.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { declaredCodes, documentedCodes, documentedSiteCodes, generatedCodes, main } from './refusal-coverage.mjs';
+import { declaredCodes, documentedCodes, documentedSiteCodes, generatedCodes, main, withheldCodes } from './refusal-coverage.mjs';
 
 const page = readFileSync(path.join(import.meta.dirname, '..', 'trade', 'errors.mdx'), 'utf8');
 const rows = [...documentedCodes(page)];
-// One entry per code, as scripts/sync-contract.mjs writes it; a source reason after the refusals never counts.
-const entry = (code, shown = code) => `<span id="${code}" style={{ scrollMarginTop: '10rem' }}></span><code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>${shown.replace(/_/g, '_<wbr />')}</code> · 400 · Retry: no<br />Meaning.<br />**Do:** Fix it.`;
-const generatedPage = (codes) => ['## Refusal codes', '', ...codes.flatMap((code) => [entry(code), '']), '## Source reasons', '', entry('NOT_A_REFUSAL')].join('\n');
+// One entry per code, as scripts/sync-contract.mjs writes it on an area page (reference/errors/<area>.mdx).
+const entry = (code, shown = code, sent = '') => `<span id="${code}" style={{ scrollMarginTop: '10rem' }}></span><code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>${shown.replace(/_/g, '_<wbr />')}</code> · 400 · Retry: no${sent}<br />Meaning.<br />**Do:** Fix it.`;
+const generatedPage = (codes) => ['Area lead.', '', ...codes.flatMap((code) => [entry(code), ''])].join('\n');
+// The codes split over two area pages; a source reason on its own page is never read.
+function writeReference(fixture, codes) {
+  mkdirSync(path.join(fixture, 'reference', 'errors'), { recursive: true });
+  const half = Math.ceil(codes.length / 2);
+  writeFileSync(path.join(fixture, 'reference', 'errors', 'first.mdx'), generatedPage(codes.slice(0, half)));
+  writeFileSync(path.join(fixture, 'reference', 'errors', 'second.mdx'), generatedPage(codes.slice(half)));
+  writeFileSync(path.join(fixture, 'reference', 'error-codes.mdx'), '## Refusal codes\n\n| Area | Codes |\n');
+  writeFileSync(path.join(fixture, 'reference', 'source-reasons.mdx'), generatedPage(['NOT_A_REFUSAL']));
+}
 
 // Isolated sources and pages prove that the reference, not the hand-written subset, covers codes.
 function run(codes, { generated = rows, documented = page } = {}) {
@@ -21,7 +30,7 @@ function run(codes, { generated = rows, documented = page } = {}) {
   mkdirSync(path.join(fixture, 'reference'));
   if (codes !== null) writeFileSync(path.join(docs, 'integrator', 'error-codes.json'), JSON.stringify(codes));
   writeFileSync(path.join(fixture, 'trade', 'errors.mdx'), documented);
-  if (generated !== null) writeFileSync(path.join(fixture, 'reference', 'error-codes.mdx'), generatedPage(generated));
+  if (generated !== null) writeReference(fixture, generated);
   const output = [];
   const status = main({ env: { TETRAFI_RFQ_API_DOCS: docs }, siteRoot: fixture, log: (line) => output.push(line) });
   return { status, stdout: output.join('\n') };
@@ -77,13 +86,21 @@ test('a generated row is required even when the hand-written page covers the cod
 test('a missing or withheld reference fails closed and still reports unknown hand-written codes', () => {
   const result = run({ codes: rows.filter((code) => code !== 'IP_NOT_ALLOWED') }, { generated: null });
   assert.equal(result.status, 1, result.stdout);
-  assert.match(result.stdout, /^REFUSAL_COVERAGE_UNREADABLE reference\/error-codes.mdx$/m);
+  assert.match(result.stdout, /^REFUSAL_COVERAGE_UNREADABLE reference\/errors and reference\/error-codes.mdx$/m);
   assert.match(result.stdout, /^REFUSAL_UNKNOWN IP_NOT_ALLOWED$/m);
 });
 
 test('source reasons and prose never count as generated refusal codes', () => {
   assert.deepEqual([...generatedCodes(`${generatedPage(['ASSET_UNKNOWN'])}\nMention \`PROSE_ONLY_CODE\`.`)], ['ASSET_UNKNOWN']);
   assert.throws(() => generatedCodes('no table'), /REFUSAL_TABLES_MISSING/);
+  // A source reason's page is not an area page: a refusal only it names stays undocumented.
+  const result = run({ codes: [...rows, 'NOT_A_REFUSAL'].map((code) => ({ code })) });
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stdout, /^REFUSAL_UNDOCUMENTED NOT_A_REFUSAL$/m);
+});
+
+test('an entry marked Nothing sent still counts', () => {
+  assert.deepEqual([...generatedCodes(entry('NOT_SENT_CODE', 'NOT_SENT_CODE', ' · Nothing sent'))], ['NOT_SENT_CODE']);
 });
 
 // Catches a code counted from an entry's text, from an old table row, or from a head that shows another name.
@@ -92,10 +109,16 @@ test('only an entry head whose shown name is its anchor counts as a generated co
     '| <span id="TABLE_ROW_CODE"></span>`TABLE_ROW_CODE` | 400 | x | No |', '', `x ${entry('INLINE_CODE')}`, ''].join('\n');
   assert.deepEqual([...generatedCodes(page)], ['SHOWN_CODE']);
   assert.throws(() => generatedCodes(['## Refusal codes', '', entry('ANCHOR_CODE', 'OTHER_CODE')].join('\n')), /REFUSAL_ENTRY_MISMATCH ANCHOR_CODE/);
-  // The page as generated today parses to every code it shows (a code needs an underscore, as declared codes do).
-  const real = readFileSync(path.join(import.meta.dirname, '..', 'reference', 'error-codes.mdx'), 'utf8');
-  const heads = real.slice(real.indexOf('## Refusal codes'), real.indexOf('## Source reasons')).match(/^<span id="[A-Z0-9]+_[A-Z0-9_]+"/gm) ?? [];
-  assert.ok(heads.length > 100 && generatedCodes(real).size === heads.length, `${heads.length} heads`);
+  // The area pages as generated today parse to every code they show (a code needs an underscore, as declared codes do).
+  const dir = path.join(import.meta.dirname, '..', 'reference', 'errors');
+  let heads = 0;
+  let parsed = 0;
+  for (const file of readdirSync(dir).filter((f) => f.endsWith('.mdx'))) {
+    const real = readFileSync(path.join(dir, file), 'utf8');
+    heads += (real.match(/^<span id="[A-Z0-9]+_[A-Z0-9_]+"/gm) ?? []).length;
+    parsed += generatedCodes(real).size;
+  }
+  assert.ok(heads > 100 && parsed === heads, `${heads} heads, ${parsed} parsed`);
 });
 
 test('hand-written refusal tables are checked, but source reasons and prose are not', () => {
@@ -127,9 +150,21 @@ test('accepted shapes', () => {
 });
 
 test('a code the generator withheld under the leak rules counts as generated; others still need a row', () => {
-  const page = ['{/* Withheld by the leak rules until the API changes its text: HIDDEN_CODE, OTHER_HIDDEN */}', generatedPage(['SHOWN_CODE'])].join('\n');
-  assert.deepEqual([...generatedCodes(page)].sort(), ['HIDDEN_CODE', 'OTHER_HIDDEN', 'SHOWN_CODE']);
-  assert.deepEqual([...generatedCodes(generatedPage(['SHOWN_CODE']))], ['SHOWN_CODE']);
+  const overview = '{/* Withheld by the leak rules until the API changes its text: HIDDEN_CODE, OTHER_HIDDEN */}\n## Refusal codes\n';
+  assert.deepEqual([...withheldCodes(overview)].sort(), ['HIDDEN_CODE', 'OTHER_HIDDEN']);
+  assert.deepEqual([...withheldCodes('## Refusal codes\n')], []);
+  const fixture = mkdtempSync(path.join(tmpdir(), 'refusal-withheld-'));
+  const docs = path.join(fixture, 'api');
+  mkdirSync(path.join(docs, 'integrator'), { recursive: true });
+  mkdirSync(path.join(fixture, 'trade'));
+  writeFileSync(path.join(docs, 'integrator', 'error-codes.json'), JSON.stringify([...rows, 'HIDDEN_CODE', 'UNLISTED_CODE']));
+  writeFileSync(path.join(fixture, 'trade', 'errors.mdx'), page);
+  writeReference(fixture, rows);
+  writeFileSync(path.join(fixture, 'reference', 'error-codes.mdx'), overview);
+  const output = [];
+  assert.equal(main({ env: { TETRAFI_RFQ_API_DOCS: docs }, siteRoot: fixture, log: (line) => output.push(line) }), 1);
+  assert.match(output.join('\n'), /^REFUSAL_UNDOCUMENTED UNLISTED_CODE$/m);
+  assert.doesNotMatch(output.join('\n'), /HIDDEN_CODE/);
 });
 
 // Catches an endpoint page's Refusals toggle naming a code the API does not have.
@@ -140,7 +175,7 @@ test('a code in an endpoint snippet Refusals toggle is checked against the decla
   for (const dir of ['trade', 'reference', 'snippets/endpoints/orders', 'snippets/samples']) mkdirSync(path.join(fixture, dir), { recursive: true });
   writeFileSync(path.join(docs, 'integrator', 'error-codes.json'), JSON.stringify(rows));
   writeFileSync(path.join(fixture, 'trade', 'errors.mdx'), page);
-  writeFileSync(path.join(fixture, 'reference', 'error-codes.mdx'), generatedPage(rows));
+  writeReference(fixture, rows);
   writeFileSync(path.join(fixture, 'snippets', 'samples', 'x.mdx'), '## Refusals\n| `IGNORED_SAMPLE_CODE` | 400 |\n');
   writeFileSync(path.join(fixture, 'snippets', 'endpoints', 'orders', 'place-order.mdx'),
     '<Accordion title="Refusals">\n  | Code | Status |\n  | --- | --- |\n  | `NOT_A_REAL_CODE` | 400 |\n</Accordion>\n');

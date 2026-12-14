@@ -32,7 +32,23 @@ export const REFERENCE = [
       ['GET /api/v1/me', 'Get current credential'],
     ] },
     'reference/conventions',
-    'reference/error-codes',
+    // Generated from the error-code catalogue: the overview, one page per product area in the
+    // generator's area order, then the source reasons. sync-contract refuses a list that differs.
+    { resource: 'Errors', intro: 'reference/error-codes', ops: [], pages: [
+      'reference/errors/requests-keys-and-access',
+      'reference/errors/quotes-prices-and-assets',
+      'reference/errors/orders',
+      'reference/errors/signing-and-grants',
+      'reference/errors/venues-and-accounts',
+      'reference/errors/wallets-and-custody',
+      'reference/errors/funding-balances-and-treasury',
+      'reference/errors/settlement-credit-and-trades',
+      'reference/errors/webhooks',
+      'reference/errors/compliance',
+      'reference/errors/availability',
+      'reference/errors/other-execution',
+      'reference/source-reasons',
+    ] },
     'reference/rate-limits',
     'reference/permissions',
     'reference/endpoints',
@@ -140,7 +156,7 @@ export const REFERENCE = [
   { section: 'Tools', purpose: 'Several reads in one request.', items: [
     { resource: 'Batch', intro: 'api-reference/intros/batch', guide: '/reference/conventions#read-several-resources-at-once', ops: [['POST /api/v1/batch', 'Batch reads']] },
   ] },
-  { section: 'Changes', purpose: 'What changed, and how the API changes.', items: ['changelog', 'compatibility'] },
+  { section: 'Changes', purpose: 'What changed, and how the API changes.', items: ['release-notes', 'changelog', 'compatibility'] },
 ];
 
 // Where a name's first word puts its operation inside a resource.
@@ -157,8 +173,8 @@ function testNames() {
   return file ? JSON.parse(readFileSync(file, 'utf8')) : null;
 }
 
-const resources = () => REFERENCE.flatMap((s) => s.items.filter((item) => typeof item === 'object').map((r) => ({ ...r, section: s.section })));
-const placed = () => resources().flatMap((r) => r.ops.map(([key, name, extra = {}]) => ({ key, name, resource: r, ...extra })));
+const resources = (reference = REFERENCE) => reference.flatMap((s) => s.items.filter((item) => typeof item === 'object').map((r) => ({ ...r, section: s.section })));
+const placed = (reference = REFERENCE) => resources(reference).flatMap((r) => r.ops.map(([key, name, extra = {}]) => ({ key, name, resource: r, ...extra })));
 
 function names() {
   return testNames() ?? Object.fromEntries(placed().map(({ key, name }) => [key, name]));
@@ -184,7 +200,12 @@ export function endpointName(method, route) {
 // Every operation is placed once, every placed operation exists, each name fits the form and none
 // repeats, and each resource lists its operations in the canonical order.
 export function checkEndpointNames(operations) {
-  const ENDPOINT_NAMES = names();
+  const fixture = testNames();
+  if (fixture) checkNames(fixture, operations);
+  else checkReference(REFERENCE, operations);
+}
+
+function checkNames(ENDPOINT_NAMES, operations) {
   const keys = new Set(operations.map(({ method, route }) => `${method.toUpperCase()} ${route}`));
   for (const key of keys) if (!ENDPOINT_NAMES[key]) throw new Error(`ENDPOINT_NAME_MISSING ${key} (place it in scripts/endpoint-names.mjs)`);
   for (const key of Object.keys(ENDPOINT_NAMES)) if (!keys.has(key)) throw new Error(`ENDPOINT_NAME_STALE ${key} (the spec no longer has it)`);
@@ -194,10 +215,14 @@ export function checkEndpointNames(operations) {
     if (seen.has(name)) throw new Error(`ENDPOINT_NAME_DUPLICATE ${name}`);
     seen.add(name);
   }
-  if (testNames()) return;
-  const twice = placed().map(({ key }) => key).filter((key, i, all) => all.indexOf(key) !== i);
+}
+
+// The declaration's own checks, on any declaration shaped like REFERENCE (the tests pass a small one).
+export function checkReference(reference, operations) {
+  checkNames(Object.fromEntries(placed(reference).map(({ key, name }) => [key, name])), operations);
+  const twice = placed(reference).map(({ key }) => key).filter((key, i, all) => all.indexOf(key) !== i);
   if (twice.length) throw new Error(`ENDPOINT_PLACED_TWICE ${twice.join(', ')}`);
-  for (const r of resources()) {
+  for (const r of resources(reference)) {
     const ranks = r.ops.map(([, name, extra = {}]) => {
       const verb = RANK[name.split(' ')[0]];
       return verb === RANK.Stream ? verb : extra.sub ? SUB_RANK + verb / 10 : verb;
