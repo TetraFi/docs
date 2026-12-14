@@ -65,4 +65,9 @@ test('pending pairs pass, new ones fail, passages may only fall, and --update-ba
   assert.deepEqual(shrunk.pending, ['requote-window a']);
   assert.equal(shrunk.passages.baseline, 8);
   assert.match(run().output, /FACT_OFF_HOME requote-window b/);
+  // A page being merged away shares its text with its new home until it is archived: not counted.
+  writeFileSync(file, JSON.stringify({ facts: [], retiring: ['a', 'b'], pending: [], passages: { baseline: 0 } }));
+  assert.match(run().output, /0 shared passages, 0 problems/);
+  writeFileSync(file, JSON.stringify({ facts: [], pending: [], passages: { baseline: 0 } }));
+  assert.match(run().output, /DUPLICATE_PASSAGES 8 eight-word passages/);
 });

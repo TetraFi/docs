@@ -7,7 +7,8 @@
 //   1. FACT_OFF_HOME: a paragraph, list item or table row off the owner that matches a fact's patterns fails unless it
 //      links the owner, so a restatement becomes one line and a link.
 //   2. DUPLICATE_PASSAGES: eight-word passages shared by two or more guides (headings, table rules and Needs lines
-//      excluded) may only fall below passages.baseline.
+//      excluded) may only fall below passages.baseline. A page listed under retiring (merged into another, about to
+//      be archived) is left out, since its text is meant to sit in its new home too until it goes.
 //   pending lists the fact/page pairs found when the rule began. Each passes as FACT_PENDING until it is fixed;
 //   --update-baseline drops fixed entries and lowers the passage baseline, and never adds.
 //
@@ -86,7 +87,8 @@ function main() {
   const problems = [];
   for (const fact of registry.facts) if (!pageNames.has(fact.owner) && !existsSync(path.join(root, `${fact.owner}.mdx`))) problems.push(`FACT_OWNER_MISSING ${fact.fact}: ${fact.owner}.mdx does not exist`);
   const found = offHome(registry.facts, pages);
-  const shared = sharedPassages(pages);
+  // A page being merged away shares its text with its new home until the merge archives it.
+  const shared = sharedPassages(pages.filter(([page]) => !(registry.retiring ?? []).includes(page)));
   const first = registry.passages?.baseline == null;
 
   if (process.argv.includes('--update-baseline')) {
