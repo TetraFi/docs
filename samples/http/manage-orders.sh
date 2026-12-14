@@ -81,6 +81,8 @@ tetrafi POST "/api/v1/orders/$TETRAFI_ORDER_ID/adjust" \
 # endregion
 
 # region order-idempotent-replay
+# A timeout, a 5xx, 409 IDEMPOTENCY_* or an unreadable answer does not
+# prove the order failed: send the same key and body again.
 key=$(openssl rand -hex 16)
 body='{"kind":"quote","quoteId":"'$TETRAFI_QUOTE_ID'"}'
 tetrafi POST /api/v1/orders "$body" -H "Idempotency-Key: $key"

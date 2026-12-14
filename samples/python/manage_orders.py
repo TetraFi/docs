@@ -95,6 +95,8 @@ print(json.dumps(adjusted, indent=2))
 # endregion
 
 # region order-idempotent-replay
+# A timeout, a 5xx, 409 IDEMPOTENCY_* or an unreadable answer does not
+# prove the order failed: send the same key and body again.
 key = secrets.token_hex(16)
 body = {"kind": "quote", "quoteId": os.environ["TETRAFI_QUOTE_ID"]}
 first = call("POST", "/api/v1/orders", body, {"Idempotency-Key": key})

@@ -42,6 +42,37 @@ def call(method, path, body=None, headers=None):
         raise SystemExit(f"{error.code} {error.read().decode()}")
 # endregion
 
+# region stream-helper
+# stream(): signs like call(), asks for text/event-stream, and yields each
+# event as (name, data) while the connection stays open.
+def stream(method, path, body=None):
+    data = b""
+    if body is not None:
+        data = json.dumps(body, separators=(",", ":")).encode()
+    ts = str(int(time.time()))
+    h = {"X-API-Key": os.environ["TETRAFI_API_KEY"], "X-Timestamp": ts,
+         "Accept": "text/event-stream"}
+    lines = [ts]
+    if method in WRITES:
+        h["X-Nonce"] = secrets.token_urlsafe(18)
+        lines.append(h["X-Nonce"])
+    lines += [method, path, hashlib.sha256(data).hexdigest()]
+    secret = bytes.fromhex(os.environ["TETRAFI_SIGNING_SECRET"])
+    signed = "\n".join(lines).encode()
+    h["X-Signature"] = hmac.new(secret, signed, hashlib.sha256).hexdigest()
+    if data:
+        h["Content-Type"] = "application/json"
+    req = urllib.request.Request(BASE + path, data or None, h, method=method)
+    event = None
+    with urllib.request.urlopen(req, timeout=300) as resp:
+        for raw in resp:
+            line = raw.decode().rstrip("\r\n")
+            if line.startswith("event: "):
+                event = line[7:]
+            elif line.startswith("data: "):
+                yield event, json.loads(line[6:])
+# endregion
+
 if __name__ == "__main__" and "--self-test" in sys.argv:
     # Offline: a fixed clock and nonce, the example secret, and no network.
     SENT = []
@@ -75,4 +106,16 @@ if __name__ == "__main__" and "--self-test" in sys.argv:
     assert "X-nonce" not in read
     assert write["X-signature"] == "e4312b6ec4b1f791423d2d528ae37364e252d8afd9873401cfddeaace7ed72c0", write
     assert SENT[1].data == b'{"kind":"market","marketQuoteId":"mq_example","minReceive":{"asset":"USDT","amount":"9.95"}}'
+    # The stream helper signs the same read the same way, and reads its events.
+    class Events(Answer):
+        def __iter__(self):
+            return iter([b"event: snapshot\r\n", b'data: {"seq":1}\r\n', b"\r\n", b": keep-alive\n",
+                         b"event: delta\n", b'data: {"seq":2}\n', b"\n"])
+
+    urllib.request.urlopen = lambda req, timeout: SENT.append(req) or Events()
+    events = list(stream("GET", "/api/v1/orders?limit=5"))
+    streamed = dict(SENT[2].header_items())
+    assert streamed["X-signature"] == read["X-signature"], streamed
+    assert streamed["Accept"] == "text/event-stream"
+    assert events == [("snapshot", {"seq": 1}), ("delta", {"seq": 2})], events
     print("Python request helper: signing vectors pass")

@@ -41,7 +41,45 @@ async function call(method, path, body, extra = {}) {
 }
 // #endregion
 
-export { call };
+// #region stream-helper
+// stream(): signs like call(), asks for text/event-stream, and yields each
+// event as { event, data } while the connection stays open.
+async function* stream(method, path, body) {
+  const data = body === undefined ? '' : JSON.stringify(body);
+  const ts = String(Math.floor(Date.now() / 1000));
+  const headers = {
+    'X-API-Key': process.env.TETRAFI_API_KEY, 'X-Timestamp': ts,
+    Accept: 'text/event-stream',
+  };
+  const lines = [ts];
+  if (WRITES.includes(method)) {
+    headers['X-Nonce'] = randomBytes(18).toString('base64url');
+    lines.push(headers['X-Nonce']);
+  }
+  lines.push(method, path, createHash('sha256').update(data).digest('hex'));
+  const secret = Buffer.from(process.env.TETRAFI_SIGNING_SECRET, 'hex');
+  headers['X-Signature'] = createHmac('sha256', secret)
+    .update(lines.join('\n')).digest('hex');
+  if (data) headers['Content-Type'] = 'application/json';
+  const res = await fetch(BASE + path, {
+    method, headers, body: data || undefined,
+  });
+  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  let event;
+  let rest = '';
+  for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
+    const got = (rest + chunk).split('\n');
+    rest = got.pop();
+    for (const line of got.map((l) => l.replace(/\r$/, ''))) {
+      if (line.startsWith('event: ')) event = line.slice(7);
+      if (!line.startsWith('data: ')) continue;
+      yield { event, data: JSON.parse(line.slice(6)) };
+    }
+  }
+}
+// #endregion
+
+export { call, stream };
 
 if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv.includes('--self-test')) {
   // Offline: a fixed clock, the example secret, and no network.
@@ -73,5 +111,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv.includes(
     .update(['1795000000', 'Ex4mpleNonce_0123456789', 'POST', '/api/v1/orders', digest].join('\n')).digest('hex');
   assert.equal(published, 'e4312b6ec4b1f791423d2d528ae37364e252d8afd9873401cfddeaace7ed72c0');
   assert.match(write.headers['X-Nonce'], /^[A-Za-z0-9_-]{16,128}$/);
+  // The stream helper signs the same read the same way, and reads its events.
+  globalThis.fetch = async (url, init) => {
+    sent.push({ url, ...init });
+    return new Response('event: snapshot\r\ndata: {"seq":1}\r\n\r\n: keep-alive\n\nevent: delta\ndata: {"seq":2}\n\n');
+  };
+  const events = [];
+  for await (const e of stream('GET', '/api/v1/orders?limit=5')) events.push(e);
+  assert.equal(sent[2].headers['X-Signature'], read.headers['X-Signature']);
+  assert.equal(sent[2].headers.Accept, 'text/event-stream');
+  assert.deepEqual(events, [{ event: 'snapshot', data: { seq: 1 } }, { event: 'delta', data: { seq: 2 } }]);
   console.log('Node.js request helper: signing vectors pass');
 }

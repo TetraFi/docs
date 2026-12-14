@@ -7,7 +7,7 @@ places an order runs only with TETRAFI_PLACE_ORDER=1; without it the script read
 for quotes, then stops. TETRAFI_ACCOUNT_ID names your exchange account (acct_…).
 """
 import json, os, secrets, sys
-from request_helper import call
+from request_helper import call, stream
 
 os.environ.setdefault("TETRAFI_ACCOUNT_ID", "acct_0123456789abcdef0123456789abcdef")
 
@@ -141,4 +141,44 @@ print(json.dumps(sweep, indent=2))
 # region sweep-read
 sweep = call("GET", sweep["statusUrl"])
 print(json.dumps(sweep, indent=2))
+# endregion
+
+# region quote-subscribe-best
+# Subscribe for 20 seconds; order the first quote a summary names as
+# executableNow.
+body = {"kind": "pair", "sell": {"asset": "USDC"}, "buy": {"asset": "USDT"},
+        "sellAmount": "10", "subscribe": "PT20S", "throttle": "PT0.25S"}
+for event, data in stream("POST", "/api/v1/quotes", body):
+    best = (data.get("best") or [{}])[0].get("executableNow")
+    if event == "summary" and best:
+        break
+order = call("POST", "/api/v1/orders",
+             {"kind": "market", "marketQuoteId": best, "slippageBps": 30},
+             {"Idempotency-Key": secrets.token_hex(16)})
+print(json.dumps(order, indent=2))
+# endregion
+os.environ.setdefault("TETRAFI_MARKET_QUOTE_ID", best)
+
+# region slippage-order-latest
+# The latest marketQuoteId your subscription pushed, at 30 basis points.
+latest = os.environ["TETRAFI_MARKET_QUOTE_ID"]
+order = call("POST", "/api/v1/orders",
+             {"kind": "market", "marketQuoteId": latest, "slippageBps": 30},
+             {"Idempotency-Key": secrets.token_hex(16)})
+print(json.dumps(order, indent=2))
+# endregion
+
+# region slippage-pay-exact
+# Quote 1,000 USDC to receive, keep a quote that delivers exactly that, and
+# order it at 30 basis points: the slippage moves what you pay.
+quotes = call("POST", "/api/v1/quotes", {
+    "kind": "pair", "sell": {"asset": "USDT"}, "buy": {"asset": "USDC"},
+    "buyAmount": "1000",
+})
+exact = next(q["marketQuoteId"] for q in quotes["marketQuotes"]
+             if q.get("exactness", {}).get("kind") == "exact")
+order = call("POST", "/api/v1/orders",
+             {"kind": "market", "marketQuoteId": exact, "slippageBps": 30},
+             {"Idempotency-Key": secrets.token_hex(16)})
+print(json.dumps(order, indent=2))
 # endregion

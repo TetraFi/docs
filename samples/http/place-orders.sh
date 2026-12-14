@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The Place orders guides' calls: market, request for quote, limit, end at a set time, stop and
-# trailing stop, order lists, TWAP and a sweep across venues. Each region is one step a guide shows;
+# trailing stop, order lists, TWAP, a sweep across venues, the best quote a subscription names, and
+# two slippage examples. Each region is one step a guide shows;
 # `tetrafi` is the request helper (request-helper.sh), shown once per page in "Set up the request
 # helper".
 #
@@ -126,4 +127,42 @@ echo "$sweep"
 
 # region sweep-read
 tetrafi GET "$(jq -r .statusUrl <<<"$sweep")"
+# endregion
+
+# region quote-subscribe-best
+# Subscribe for 20 seconds; order the first quote a summary names as
+# executableNow.
+body='{"kind":"pair","sell":{"asset":"USDC"},"buy":{"asset":"USDT"},
+  "sellAmount":"10","subscribe":"PT20S","throttle":"PT0.25S"}'
+best=
+while IFS= read -r line; do
+  [[ $line == 'data: '* ]] || continue
+  best=$(jq -r '.best[0].executableNow // empty' <<<"${line#data: }")
+  if [[ -n $best ]]; then break; fi
+done < <(tetrafi POST /api/v1/quotes "$body" -N -H 'Accept: text/event-stream')
+key=$(openssl rand -hex 16)
+tetrafi POST /api/v1/orders \
+  '{"kind":"market","marketQuoteId":"'$best'","slippageBps":30}' \
+  -H "Idempotency-Key: $key"
+# endregion
+: "${TETRAFI_MARKET_QUOTE_ID:=$best}"
+
+# region slippage-order-latest
+# The latest marketQuoteId your subscription pushed, at 30 basis points.
+body='{"kind":"market","marketQuoteId":"'$TETRAFI_MARKET_QUOTE_ID'",
+  "slippageBps":30}'
+key=$(openssl rand -hex 16)
+tetrafi POST /api/v1/orders "$body" -H "Idempotency-Key: $key"
+# endregion
+
+# region slippage-pay-exact
+# Quote 1,000 USDC to receive, keep a quote that delivers exactly that, and
+# order it at 30 basis points: the slippage moves what you pay.
+body='{"kind":"pair","sell":{"asset":"USDT"},"buy":{"asset":"USDC"},
+  "buyAmount":"1000"}'
+exact=$(tetrafi POST /api/v1/quotes "$body" | jq -r 'first(.marketQuotes[]
+  | select(.exactness.kind == "exact")) | .marketQuoteId')
+body='{"kind":"market","marketQuoteId":"'$exact'","slippageBps":30}'
+key=$(openssl rand -hex 16)
+tetrafi POST /api/v1/orders "$body" -H "Idempotency-Key: $key"
 # endregion

@@ -101,6 +101,8 @@ console.log(JSON.stringify(adjusted, null, 2));
 // #endregion
 
 // #region order-idempotent-replay
+// A timeout, a 5xx, 409 IDEMPOTENCY_* or an unreadable answer does not
+// prove the order failed: send the same key and body again.
 const key = randomBytes(16).toString('hex');
 const body = { kind: 'quote', quoteId: process.env.TETRAFI_QUOTE_ID };
 const first = await call('POST', '/api/v1/orders', body, {

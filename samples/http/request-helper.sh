@@ -34,6 +34,12 @@ tetrafi() {
 }
 # endregion
 
+# region stream-helper
+# cURL needs no second helper. Pass -N and the Accept header through
+# tetrafi, and curl prints each event as it arrives:
+#   tetrafi GET "$path" '' -N -H 'Accept: text/event-stream'
+# endregion
+
 if [[ ${BASH_SOURCE[0]} == "$0" && ${1:-} == --self-test ]]; then
   set -euo pipefail
   # Offline: a fixed clock and nonce, the example secret, and curl replaced by a recorder.

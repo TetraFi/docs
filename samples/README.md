@@ -28,6 +28,10 @@ first sample (`snippets/samples/request-helper.mdx`):
 | Python | `call(method, path, body=None, headers=None)` | `python/request_helper.py` |
 | Node.js | `call(method, path, body, extra)` | `node/request-helper.mjs` |
 
+A page that reads a stream (`Accept: text/event-stream`) also shows **Set up the stream helper**
+(`snippets/samples/stream-helper.mdx`): `stream(method, path, body)` in Python and Node.js signs the
+same way and yields each event; cURL needs none, since `tetrafi` passes `-N` and the header to curl.
+
 **A helper is allowed only if its full source is on the same page, or one click away, and is under about
 25 lines.** A sample never calls anything else that the page does not show.
 
@@ -43,9 +47,10 @@ first sample (`snippets/samples/request-helper.mdx`):
 | --- | --- |
 | `*/request-helper.*`, `python/request_helper.py` | The helper toggle on every guide with samples |
 | `*/first-calls.*`, `python/first_calls.py` | Quickstart |
-| `*/place-orders.*`, `python/place_orders.py` | Market, request for quote, limit, stop, order lists, TWAP, smart routing |
+| `*/place-orders.*`, `python/place_orders.py` | Market, request for quote, limit, stop, order lists, TWAP, smart routing; ordering from a quote subscription; the Slippage examples |
 | `*/manage-orders.*`, `python/manage_orders.py` | Read, cancel and adjust orders; Orders (idempotency) |
-| `*/quotes.*`, `python/quotes.py` | Requote |
+| `*/quotes.*`, `python/quotes.py` | Pairs and assets, Prices, Ask venues for quotes, Filter and sort, Stream live quotes, Requote |
+| `node/price-stream.mjs` | Prices: follow the stream and apply each delta (Node.js only) |
 | `answers/*.json`, `answers/*.http` | The answer under each snippet of the same name |
 
 An answer file may carry a second line `// status: 409` for a refusal; a `.http` answer shows the status
