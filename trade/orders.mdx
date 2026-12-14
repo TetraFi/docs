@@ -194,7 +194,7 @@ curl -X POST "$TETRAFI_BASE_URL/api/v1/orders" \
 | --- | --- |
 | No answer (timeout, dropped connection) | The order may or may not have been placed. Send the same body with the same key. |
 | A refusal with `details.idempotencyKeyUse: notRead` (`401`, `403 IP_NOT_ALLOWED` or `INSUFFICIENT_SCOPE`, a signing refusal, `429`) after a timeout | Refused before the key was read: it says nothing of the earlier attempt, which may have placed. Recover first: read the order by its `clientOrderId`, or fix the refusal and send the same body with the same key (it replays the order if one was placed). Only then use a new key. |
-| `409 ORDER_IN_PROGRESS` | An order with this key is still being placed. Wait `Retry-After`, then read the order. |
+| `409 ORDER_IN_PROGRESS` | An order with this key is still being placed: a placement answers this after about 15 seconds while it carries on, and a second request under the key answers it while the first runs. Wait `Retry-After` (5 s), then send the same body with the same key and `clientOrderId`; it waits and answers the one order (202, `Idempotent-Replayed: true`). Never send it under a new key: that places a second order. |
 | `409 IDEMPOTENCY_OUTCOME_UNKNOWN` | The first request may have placed an order, and retrying the key can never tell (no `Retry-After`). Stop sending this key and [recover by quote](#recover-an-order-by-its-quote) (`details.readTarget` names the read). |
 | `503 IDEMPOTENCY_UNAVAILABLE`, `QUOTE_STORE_UNAVAILABLE` | The key or the held quote could not be read just now. Send the same body and key after a second. |
 | `403 IDEMPOTENCY_AUTHORITY_REQUIRED` | A replay, but the key no longer holds the permission the first order needed. Restore the permission, then replay. |
@@ -269,7 +269,7 @@ Never change the key or body before then. Only `notOrdered` lets you submit agai
     - A Basic venue trade is sent as soon as it is placed, so in practice you can cancel it only while it waits for a pay-in.
     - After it is sent, once its funding or delivery moved, or after it ended, the cancel is refused with `409 ORDER_NOT_CANCELLABLE` and the status in `details.status`.
     - TetraFi cancels at the venue only a working limit order; `pendingAction` reads `cancel` until it ends. TetraFi never refunds.
-    - [`POST /api/v1/orders:cancel`](/api-reference/orders/cancel-working-orders) cancels every matching working order, by venue account or pair.
+    - [`POST /api/v1/orders:cancel`](/api-reference/orders/cancel-orders) cancels every matching working order, by venue account or pair.
   </Accordion>
   <Accordion title="If your request times out">
     A `POST /api/v1/orders` that timed out may or may not have placed the order. Send every order with a `clientOrderId`, then:
@@ -283,7 +283,7 @@ Never change the key or body before then. Only `notOrdered` lets you submit agai
 
 | Choice | Call | SDK |
 | --- | --- | --- |
-| Complete the route | [`POST /api/v1/orders/{orderId}/retry`](/api-reference/orders/retry-held-route), optionally `{minReceive}` or `{slippageBps}` | `retryOrder(orderId, bound?)` |
+| Complete the route | [`POST /api/v1/orders/{orderId}/retry`](/api-reference/orders/retry-order), optionally `{minReceive}` or `{slippageBps}` | `retryOrder(orderId, bound?)` |
 | Sell it back | `POST /api/v1/orders/{orderId}/cancel` with `{"heldAsset": "sellBack"}` and an `Idempotency-Key` | `unwindOrder(orderId, bound?)` |
 | Keep it | `POST /api/v1/orders/{orderId}/cancel` (`heldAsset` `keep` is the default) | `cancelOrder(orderId)` |
 

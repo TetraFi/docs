@@ -14,8 +14,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { checkEndpointNames, endpointName } from './endpoint-names.mjs';
-import { checkJourneys, fitsLine } from './journeys.mjs';
+import { checkEndpointNames, endpointGuide, endpointName, referenceNav } from './endpoint-names.mjs';
 import { allowedInternalNames, rulesFor, scanText } from './leak-rules.mjs';
 import { listedValues } from './open-enum.mjs';
 
@@ -45,9 +44,9 @@ function sourceText(relative) {
 
 // Every generated page carries the same frontmatter a hand-written guide does: its title, a one-sentence
 // search description and the search keywords a reader types for it.
-export function frontmatter({ title, description, keywords }) {
+export function frontmatter({ title, sidebarTitle, description, keywords }) {
   if (!title || !description || !keywords?.length) throw new Error(`GENERATED_FRONTMATTER_INCOMPLETE ${title ?? '(untitled)'}`);
-  return ['---', `title: "${title}"`, `description: "${description}"`, `keywords: ${JSON.stringify(keywords).replace(/","/g, '", "')}`, '---'];
+  return ['---', `title: "${title}"`, ...(sidebarTitle ? [`sidebarTitle: "${sidebarTitle}"`] : []), `description: "${description}"`, `keywords: ${JSON.stringify(keywords).replace(/","/g, '", "')}`, '---'];
 }
 
 function compatibilityPage() {
@@ -574,53 +573,24 @@ function permissionsPage() {
 }
 const permissions = permissionsPage();
 
-// The API reference sidebar and its "Endpoints at a glance" page group the operations by task, not by
-// spec tag. Every tag must belong to a group, so a new tag fails the sync instead of vanishing.
-const ENDPOINT_GROUPS = [
-  { group: 'Authentication', tags: ['auth'], guide: '/authentication', purpose: 'Check the credential you call with, or exchange service-account credentials for a token.' },
-  { group: 'Assets and prices', tags: ['trading', 'venues'], guide: '/search/prices', purpose: 'Discover the assets and venues you can trade and read indicative prices before you ask for a quote.' },
-  { group: 'Quotes', tags: ['quotes'], guide: '/search/how-it-works', purpose: 'Ask every venue your workspace can use for a quote in one request, and read a request back.' },
-  { group: 'Orders', tags: ['orders', 'activity'], guide: '/trade/orders', purpose: 'Order a quote by its id, follow the order, recover it by quote and cancel it.' },
-  { group: 'Trades and settlement', tags: ['trades', 'settlements'], guide: '/trade/settlement-and-credit', purpose: 'Read your trades, how each settles, and the settlement plan, windows and movements per venue account.' },
-  { group: 'Balances and accounts', tags: ['treasury', 'venue-accounts', 'venue-connections', 'credit', 'workspaces'], guide: '/trade/balances', purpose: 'Read balances, venue accounts and their connections, credit, deposits and ledger, your fee schedule and what your workspace can do.' },
-  { group: 'Wallets', tags: ['wallets'], guide: '/trade/create-wallet', purpose: 'Create an organisation wallet, or a member\'s own personal wallet, with the owners who approve it, follow its creation and withdraw it.' },
-  { group: 'Webhooks', tags: ['webhooks'], guide: '/trade/webhooks', purpose: 'Receive order and settlement updates by webhook, and manage endpoints, deliveries and secrets.' },
-  { group: 'Batch', tags: ['batch'], guide: '/reference/conventions#read-several-resources-at-once', purpose: 'Run up to 20 reads in one request.' },
-];
-// An operation whose guide is not its group's.
-const ENDPOINT_GUIDES = {
-  'GET /api/v1/assets': '/search/how-it-works',
-  'GET /api/v1/pairs': '/search/how-it-works',
-  'GET /api/v1/venues': '/search/how-it-works#filters-and-sort',
-  'GET /api/v1/venues/{venueId}': '/search/how-it-works#filters-and-sort',
-  'GET /api/v1/quotes/requests/{quoteRequestId}': '/search/how-it-works',
-  'GET /api/v1/orders': '/trade/order-status',
-  'GET /api/v1/orders/{orderId}': '/trade/order-status',
-  'POST /api/v1/orders/{orderId}/adjust': '/trade/limit-orders#change-cancel-read-fills',
-  'POST /api/v1/orders:cancel': '/trade/limit-orders#change-cancel-read-fills',
-  'GET /api/v1/workspaces/{workspaceId}/capabilities': '/before-you-trade',
-  'GET /api/v1/workspaces/{workspaceId}/trades': '/trade/trade-history',
-  'GET /api/v1/workspaces/{workspaceId}/trades/{tradeId}': '/trade/trade-history',
-  'GET /api/v1/workspaces/{workspaceId}/accounts': '/trade/wallets-and-accounts',
-  'GET /api/v1/workspaces/{workspaceId}/accounts/{accountId}': '/trade/wallets-and-accounts',
-  'GET /api/v1/workspaces/{workspaceId}/movements': '/trade/settlement-and-credit',
-  'GET /api/v1/workspaces/{workspaceId}/movements/{movementId}': '/trade/settlement-and-credit',
-};
-// Each operation's stub page is api-reference/<tag>/<short name>, lowercased and hyphenated.
+// The API reference tab is declared in scripts/endpoint-names.mjs (sections, resources, names, order).
+// Generator tests name a bare fixture spec instead: their tab is one group per spec tag.
 const WORKSPACE_PREFIX = '/api/v1/workspaces/{workspaceId}';
 const pageSlug = (text) => text.toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const tagTitle = (tag) => tag.charAt(0).toUpperCase() + tag.slice(1).replace(/-/g, ' ');
+const frontmatterOf = (page) => {
+  const file = path.join(root, `${page}.mdx`);
+  if (!existsSync(file)) throw new Error(`REFERENCE_PAGE_MISSING ${page}`);
+  return (readFileSync(file, 'utf8').match(/^---\n([\s\S]*?)\n---/) ?? [])[1] ?? '';
+};
 function endpointMap() {
   if (!permissions.operations) return { page: null, nav: null };
   const ops = permissions.operations;
   checkEndpointNames(ops);
-  checkJourneys(ops.map((op) => `${op.method} ${op.route}`));
-  for (const tag of new Set(ops.map((op) => op.tag))) {
-    if (!ENDPOINT_GROUPS.some(({ tags }) => tags.includes(tag))) throw new Error(`SPEC_TAG_UNGROUPED ${tag}`);
-  }
-  const verbs = { GET: 0, POST: 1, PATCH: 2, PUT: 3, DELETE: 4 };
-  const order = (a, b) => a.route < b.route ? -1 : a.route > b.route ? 1 : verbs[a.method] - verbs[b.method];
-  const groups = ENDPOINT_GROUPS.map((g) => ({ ...g, ops: g.tags.flatMap((tag) => ops.filter((op) => op.tag === tag).sort(order)) }))
-    .filter((g) => g.ops.length);
+  const declared = referenceNav();
+  const key = (op) => `${op.method} ${op.route}`;
+  const byKey = new Map(ops.map((op) => [key(op), op]));
+  const specPaths = JSON.parse(reference.spec ?? '{}').paths ?? {};
   // One stub page per operation, so the sidebar, the links below and `mint broken-links` all see a
   // real page; Mintlify renders it from the spec.
   const stubPath = (op) => `api-reference/${pageSlug(op.tag)}/${pageSlug(endpointName(op.method, op.route))}`;
@@ -636,84 +606,107 @@ function endpointMap() {
     if (!title) throw new Error(`ENDPOINT_GUIDE_MISSING ${guide}`);
     return title;
   };
-  const guideFor = (op) => ENDPOINT_GUIDES[`${op.method} ${op.route}`] ?? ENDPOINT_GROUPS.find(({ tags }) => tags.includes(op.tag)).guide;
-  // Each stub: one fits line (journey step, permission, walkthrough), then the operation's hand-written
-  // notes (snippets/endpoints/<tag>/<name>.mdx: rules table and closed toggles) when it has them.
+  const guideFor = (op) => endpointGuide(op.method, op.route);
   const snippetPath = (op) => `snippets/endpoints/${pageSlug(op.tag)}/${pageSlug(endpointName(op.method, op.route))}.mdx`;
   const needs = (op) => {
     const { scopes, permissions: labels } = permissions.access(op);
     // "None" means no extra permission, never no credential: the call still needs a valid key or token.
-    if (labels === 'None') return 'Any valid API key or token';
-    if (labels !== 'Not applicable') return `Needs ${labels.replace(/<br \/>/g, ' and ')}`;
-    if (scopes === 'Session only') return 'Signed-in members only';
+    if (labels === 'None') return 'any valid API key or token';
+    if (labels !== 'Not applicable') return labels.replace(/<br \/>/g, ' and ');
+    if (scopes === 'Session only') return 'a signed-in member';
     // The token exchange authenticates with the service account's own credentials in the body.
-    return op.route === '/api/v1/oauth/token' ? "Your service account's client id and secret" : 'No API key needed';
+    return op.route === '/api/v1/oauth/token' ? "your service account's client id and secret" : 'no API key';
+  };
+  // The fact row under the method box: what the call needs, whether a retry is safe, whether it pages,
+  // and where it is explained. Every endpoint page has the same row, read from the spec.
+  const facts = (op) => {
+    const params = specPaths[op.route]?.[op.method.toLowerCase()]?.parameters ?? [];
+    const has = (where, name) => params.some((p) => p.in === where && p.name?.toLowerCase() === name.toLowerCase());
+    return [
+      `**Needs** ${needs(op)}`,
+      ...(has('header', 'Idempotency-Key') ? ['**Retry-safe** with `Idempotency-Key`'] : []),
+      ...(has('query', 'cursor') ? ['**Paged** by `cursor`'] : []),
+      ...(guideFor(op) ? [`**Guide** [${guideTitle(guideFor(op))}](${guideFor(op)})`] : []),
+    ].join(' · ');
   };
   const stubs = ops.map((op) => {
-    const key = `${op.method} ${op.route}`;
     const notes = existsSync(path.join(root, snippetPath(op)));
-    const line = fitsLine(key, needs(op), `Walkthrough: [${guideTitle(guideFor(op))}](${guideFor(op)})`);
     return [`${stubPath(op)}.mdx`, ['---', `title: "${endpointName(op.method, op.route)}"`, `openapi: "api-reference/openapi.json ${op.method} ${op.route}"`, '---', '',
       ...(notes ? [`import Notes from '/${snippetPath(op)}'`, ''] : []),
-      line, ...(notes ? ['', '<Notes />'] : []), ''].join('\n')];
+      facts(op), ...(notes ? ['', '<Notes />'] : []), ''].join('\n')];
   });
   const seen = new Set();
   for (const [file] of stubs) {
     if (seen.has(file)) throw new Error(`ENDPOINT_PAGE_DUPLICATE ${file}`);
     seen.add(file);
   }
-  // A group's hand-written intro (api-reference/intros/<group>.mdx) leads its sidebar group.
-  const intro = (group) => `api-reference/intros/${pageSlug(group)}`;
-  const nav = groups.map(({ group, ops: list }) => ({ group, pages: [...(existsSync(path.join(root, `${intro(group)}.mdx`)) ? [intro(group)] : []), ...list.map(stubPath)] }));
+  // Sections in declared order; under a fixture spec, one section per tag.
+  const sections = declared ?? [...new Set(ops.map((op) => op.tag))].map((tag) => ({
+    section: tagTitle(tag), purpose: '', items: [{ resource: tagTitle(tag), ops: ops.filter((op) => op.tag === tag).map((op) => [key(op), endpointName(op.method, op.route)]) }],
+  }));
+  // A resource's intro and a section's overview read "Overview" in the sidebar, never the group's name again.
+  for (const page of sections.flatMap((s) => [s.overview, ...s.items.map((item) => item.intro)]).filter(Boolean)) {
+    if (!/^sidebarTitle:\s*"Overview"\s*$/m.test(frontmatterOf(page))) throw new Error(`REFERENCE_INTRO_TITLE ${page} (set sidebarTitle: "Overview")`);
+  }
+  const resourcePages = (r) => [...(r.intro ? [r.intro] : []), ...r.ops.map(([k]) => stubPath(byKey.get(k))), ...(r.pages ?? [])];
+  const nav = sections.map((s) => ({
+    group: s.section,
+    pages: [...(s.overview ? [s.overview] : []), ...s.items.flatMap((item) => {
+      if (typeof item === 'string') { frontmatterOf(item); return [item]; }
+      const pages = resourcePages(item);
+      return pages.length > 1 ? [{ group: item.resource, pages }] : pages;
+    })],
+  }));
+  const sectionOps = (s) => s.items.filter((item) => typeof item === 'object').flatMap((r) => r.ops.map(([k]) => byKey.get(k)));
+  const listed = sections.filter((s) => sectionOps(s).length);
   const page = [
     ...frontmatter({
       title: 'Endpoints at a glance',
-      description: `All ${ops.length} API operations by task, with the scopes each needs and the guide that walks through it.`,
+      sidebarTitle: 'All endpoints',
+      description: `All ${ops.length} API operations by section, with the scopes each needs and the guide that walks through it.`,
       keywords: ['endpoints', 'API operations', 'routes', 'endpoint list', 'scopes'],
     }),
     '',
-    '{/* Generated by scripts/sync-contract.mjs from tetrafi-rfq docs/api/integrator/openapi.json. Edit the source, then run npm run sync. */}',
+    '{/* Generated by scripts/sync-contract.mjs from tetrafi-rfq docs/api/integrator/openapi.json and scripts/endpoint-names.mjs. Edit the source, then run npm run sync. */}',
     '',
-    // A skimmable index: one jump row per group (its purpose said once), then one row per call. Each group
-    // heading links its intro (how the calls fit together) and the guide that walks through them.
-    `Every call, one row each, grouped like the sidebar. Paths are relative to the [base URL](/reference/conventions#requests); \`…\` stands for \`${WORKSPACE_PREFIX}\`. A call's page has its parameters, responses and a request you can try; [Permissions](/reference/permissions) explains the scopes. First trade? Start with the [Quickstart](/quickstart).`,
+    `Every call, one row each, in sidebar order. Paths are relative to the [base URL](/reference/conventions#requests); \`…\` stands for \`${WORKSPACE_PREFIX}\`. A call's page has its parameters, responses and a request you can try; [Permissions](/reference/permissions) explains the scopes. First trade? Start with the [Quickstart](/quickstart).`,
     '',
-    '| Group | Calls | What for |',
+    '| Section | Calls | What for |',
     '| :--- | :--- | :--- |',
-    ...groups.map(({ group, purpose, ops: list }) => `| [${group}](#${pageSlug(group)}) | ${list.length} | ${purpose} |`),
+    ...listed.map((s) => `| [${s.section}](#${pageSlug(s.section)}) | ${sectionOps(s).length} | ${s.purpose} |`),
     '',
-    ...groups.flatMap(({ group, guide, ops: list }) => [
-      `## ${group}`,
-      '',
-      [...(existsSync(path.join(root, `${intro(group)}.mdx`)) ? [`[How these calls fit](/${intro(group)})`] : []), `Walkthrough: [${guideTitle(guide)}](${guide})`].join(' · '),
+    ...listed.flatMap((s) => [
+      `## ${s.section}`,
       '',
       '| Endpoint | Method and path | API-key scopes |',
       '| :--- | :--- | :--- |',
-      ...list.map((op) => {
-        const guideLink = ENDPOINT_GUIDES[`${op.method} ${op.route}`];
-        const name = `[${endpointName(op.method, op.route)}](/${stubPath(op)})` + (guideLink ? ` · [guide](${guideLink})` : '');
+      ...sectionOps(s).map((op) => {
         const shown = op.route.replace(WORKSPACE_PREFIX, '…');
-        return `| ${name} | ${op.method} ${permissions.code(shown)} | ${permissions.access(op).scopes} |`;
+        return `| [${endpointName(op.method, op.route)}](/${stubPath(op)}) | ${op.method} ${permissions.code(shown)} | ${permissions.access(op).scopes} |`;
       }),
       '',
     ]),
   ].join('\n');
-  return { page, nav, stubs };
+  return { page, nav, stubs, declared: Boolean(declared) };
 }
 const endpoints = endpointMap();
-// docs.json keeps its hand-written navigation; only the API reference tab's endpoint groups are generated.
+// docs.json keeps its hand-written navigation; the API reference tab is generated whole from the declaration.
 function docsJson() {
   if (!endpoints.nav) return null;
   const doc = JSON.parse(readFileSync(path.join(root, 'docs.json'), 'utf8'));
   const tab = doc.navigation?.tabs?.find((t) => t.tab === 'API reference');
   if (!tab) throw new Error('DOCS_JSON_API_REFERENCE_TAB_MISSING');
-  // Endpoint groups are the ones whose pages are all generated operation stubs.
-  const generated = (g) => g.openapi || (g.pages?.length && g.pages.every((p) => typeof p === 'string' && p.startsWith('api-reference/')));
-  const first = tab.groups.findIndex(generated);
-  if (first < 0) throw new Error('DOCS_JSON_ENDPOINT_GROUPS_MISSING');
-  const kept = tab.groups.filter((g) => !generated(g));
-  kept.splice(first, 0, ...endpoints.nav);
-  tab.groups = kept;
+  if (endpoints.declared) {
+    tab.groups = endpoints.nav;
+  } else {
+    // A fixture spec: its tag groups replace the generated groups among the hand-written ones.
+    const generated = (g) => g.openapi || (g.pages?.length && g.pages.every((p) => typeof p === 'string' && p.startsWith('api-reference/')));
+    const first = tab.groups.findIndex(generated);
+    if (first < 0) throw new Error('DOCS_JSON_ENDPOINT_GROUPS_MISSING');
+    const kept = tab.groups.filter((g) => !generated(g));
+    kept.splice(first, 0, ...endpoints.nav);
+    tab.groups = kept;
+  }
   return `${JSON.stringify(doc, null, 2)}\n`;
 }
 

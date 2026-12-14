@@ -1,115 +1,208 @@
-// Short names for the API reference sidebar, the endpoint map and the Postman collection. The spec's
-// summaries are sentences; these are the names people skim. One form for every name:
-//   List <records>        a collection (paged)
-//   Get <record or view>  one record, or one computed view such as balances or a plan
-//   Create / Update / Delete <record>
-//   <Action> <record>     a transition or a call that does something: Place, Cancel, Request, Stream…
-// No articles, about 2 to 4 words, unique across the API. A new operation fails the sync until it has
-// a name here, and a name whose operation is gone fails it too. A name scoped to one venue account
-// says "account", so it reads right in Postman's flat list as well as under its sidebar group.
+// The API reference tab, declared once: its sections, the resources in each, and every operation's short
+// name, in the order the sidebar shows them. The sidebar, the "Endpoints at a glance" page, the endpoint
+// pages and the Postman collection all read this, so they never disagree.
+//
+// Shape. A section is a sidebar heading: an optional overview page, then hand pages and resources. A
+// resource with two or more pages (its operations, its intro, extra pages) is a collapsible group whose
+// intro shows as "Overview"; a resource with one operation and no intro is that page alone.
+//
+// Names. The spec's summaries are sentences; these are the names people skim. One form for every name:
+//   Create / Place / Request <record>   the write that makes it
+//   Get <record or view>                 one record, or one computed view such as balances or a plan
+//   List <records>                       a collection (paged)
+//   Count <records>                      a collection's :aggregate
+//   Update / Delete <record>
+//   <Action> <record>                    a transition: Adjust, Cancel, Retry, Resume, Rotate, Send, Batch
+//   Stream <records>                     a long-lived connection
+// No articles, 2 to 4 words, unique across the API. Inside a resource the operations follow that order
+// (checked); an operation on a sub-collection of the resource (`sub`) comes after the resource's own.
+// A new operation fails the sync until it is placed here, and a placed operation the spec no longer has
+// fails it too.
 import { readFileSync } from 'node:fs';
 
-const NAMES = {
-  'GET /api/v1/me': 'Get current credential',
-  'POST /api/v1/oauth/token': 'Create access token',
+const W = '/api/v1/workspaces/{workspaceId}';
+const ACCOUNT = `${W}/venue-accounts/{venueAccountId}`;
+const SUB = { sub: true };
 
-  'GET /api/v1/assets': 'List assets',
-  'GET /api/v1/pairs': 'List pairs',
-  'GET /api/v1/venues': 'List venues',
-  'GET /api/v1/venues/{venueId}': 'Get venue',
-  'GET /api/v1/prices': 'Get prices',
-  'GET /api/v1/prices/stream': 'Stream prices',
-  'GET /api/v1/prices/corridors': 'Get corridor estimates',
+export const REFERENCE = [
+  { section: 'Get started', purpose: 'How to call the API, and the rules every call follows.', items: [
+    'reference/introduction',
+    { resource: 'Authentication', intro: 'api-reference/intros/authentication', guide: '/authentication', ops: [
+      ['POST /api/v1/oauth/token', 'Create access token'],
+      ['GET /api/v1/me', 'Get current credential'],
+    ] },
+    'reference/conventions',
+    'reference/error-codes',
+    'reference/rate-limits',
+    'reference/permissions',
+    'reference/endpoints',
+  ] },
+  { section: 'Market data', overview: 'api-reference/intros/assets-and-prices', purpose: 'What you can trade, where, and at what indicative price, before you ask for a quote.', items: [
+    { resource: 'Assets', guide: '/search/how-it-works', ops: [['GET /api/v1/assets', 'List assets']] },
+    { resource: 'Pairs', guide: '/search/how-it-works', ops: [['GET /api/v1/pairs', 'List pairs']] },
+    { resource: 'Prices', guide: '/search/prices', ops: [
+      ['GET /api/v1/prices', 'Get prices'],
+      ['GET /api/v1/prices/corridors', 'Get corridor estimates'],
+      ['GET /api/v1/prices/stream', 'Stream prices'],
+    ] },
+    { resource: 'Venues', guide: '/search/how-it-works#filters-and-sort', ops: [
+      ['GET /api/v1/venues/{venueId}', 'Get venue'],
+      ['GET /api/v1/venues', 'List venues'],
+    ] },
+  ] },
+  { section: 'Trading', purpose: 'Ask for quotes, place and follow orders, and read what happened to them.', items: [
+    { resource: 'Quotes', intro: 'api-reference/intros/quotes', guide: '/search/how-it-works', ops: [
+      ['POST /api/v1/quotes', 'Request quotes'],
+      ['GET /api/v1/quotes/requests/{quoteRequestId}', 'Get quote request'],
+    ] },
+    { resource: 'Orders', intro: 'api-reference/intros/orders', guide: '/trade/orders', ops: [
+      ['POST /api/v1/orders', 'Place order'],
+      ['GET /api/v1/orders/{orderId}', 'Get order', { guide: '/trade/order-status' }],
+      ['GET /api/v1/orders/by-quote/{quoteId}', 'Get order by quote'],
+      ['GET /api/v1/orders', 'List orders', { guide: '/trade/order-status' }],
+      ['GET /api/v1/orders:aggregate', 'Count orders', { guide: '/trade/order-status' }],
+      ['POST /api/v1/orders/{orderId}/adjust', 'Adjust order', { guide: '/trade/limit-orders#change-cancel-read-fills' }],
+      ['POST /api/v1/orders/{orderId}/cancel', 'Cancel order'],
+      ['POST /api/v1/orders:cancel', 'Cancel orders', { guide: '/trade/limit-orders#change-cancel-read-fills' }],
+      ['POST /api/v1/orders/{orderId}/retry', 'Retry order'],
+      ['POST /api/v1/orders/{orderId}/steps/{stepId}', 'Send order step', { guide: '/trade/sign-with-your-own-wallet' }],
+      ['GET /api/v1/orders/{orderId}/fills', 'List order fills', SUB],
+      ['GET /api/v1/ws', 'Stream order changes', { guide: '/trade/order-status' }],
+    ] },
+    { resource: 'Events', guide: '/trade/order-status', ops: [[`GET ${W}/events`, 'List events']] },
+  ] },
+  { section: 'Trades and settlement', overview: 'api-reference/intros/trades-and-settlement', purpose: 'Your trades, what each one owes, and when and how each venue account settles.', items: [
+    { resource: 'Trades', guide: '/trade/trade-history', ops: [
+      [`GET ${W}/trades/{tradeId}`, 'Get trade'],
+      [`GET ${W}/trades`, 'List trades'],
+      [`GET ${W}/trades/{tradeId}/settlement`, 'Get trade settlement', { sub: true, guide: '/trade/settlement-and-credit' }],
+    ] },
+    { resource: 'Obligations', guide: '/trade/settlement-and-credit', ops: [
+      [`GET ${ACCOUNT}/settlement/obligations/{obligationId}`, 'Get account obligation'],
+      [`GET ${ACCOUNT}/settlement/obligations`, 'List account obligations'],
+      [`GET ${W}/trades/{tradeId}/settlement/obligations`, 'List trade obligations'],
+    ] },
+    { resource: 'Settlement windows', guide: '/trade/settlement-and-credit', ops: [
+      [`GET ${ACCOUNT}/settlement/windows/{windowId}`, 'Get settlement window'],
+      [`GET ${ACCOUNT}/settlement/windows`, 'List settlement windows'],
+      [`GET ${ACCOUNT}/settlement/windows/{windowId}/matches`, 'List window matches', SUB],
+    ] },
+    { resource: 'Settlement schedules', guide: '/trade/settlement-and-credit', ops: [
+      [`GET ${ACCOUNT}/settlement/schedule-selection`, 'Get schedule selection'],
+      [`GET ${ACCOUNT}/settlement/schedules`, 'List settlement schedules'],
+    ] },
+    { resource: 'Settlement plan', guide: '/trade/settlement-and-credit', ops: [[`GET ${W}/settlement/plan`, 'Get settlement plan']] },
+  ] },
+  { section: 'Balances and accounts', overview: 'api-reference/intros/balances-and-accounts', purpose: 'What each account holds, what moved, how to deposit, and the credit you trade on.', items: [
+    { resource: 'Balances', guide: '/trade/balances', ops: [[`GET ${W}/balances`, 'List balances']] },
+    { resource: 'Accounts', guide: '/trade/wallets-and-accounts', ops: [
+      [`GET ${W}/accounts/{accountId}`, 'Get account'],
+      [`GET ${W}/accounts`, 'List accounts'],
+    ] },
+    { resource: 'Movements', guide: '/trade/settlement-and-credit', ops: [
+      [`GET ${W}/movements/{movementId}`, 'Get movement'],
+      [`GET ${W}/movements`, 'List movements'],
+    ] },
+    { resource: 'Venue accounts', guide: '/trade/balances', ops: [
+      [`GET ${ACCOUNT}/deposit-instructions`, 'Get deposit instructions', { guide: '/before-you-trade' }],
+      [`GET ${ACCOUNT}/ledger`, 'Get account ledger'],
+      [`GET ${ACCOUNT}/deposit-history`, 'List account deposits', { guide: '/before-you-trade' }],
+    ] },
+    { resource: 'Credit', guide: '/trade/settlement-and-credit', ops: [
+      [`GET ${W}/credit`, 'Get workspace credit'],
+      [`GET ${ACCOUNT}/credit`, 'Get account credit'],
+      [`GET ${W}/venue-account-credit`, 'List account credit'],
+    ] },
+  ] },
+  { section: 'Workspace', purpose: 'What your workspace can do, its venue connections, wallets and webhooks.', items: [
+    { resource: 'Capabilities', guide: '/before-you-trade', ops: [[`GET ${W}/capabilities`, 'Get capabilities']] },
+    { resource: 'Fee schedule', guide: '/trade/balances', ops: [[`GET ${W}/fee-schedule`, 'Get fee schedule']] },
+    { resource: 'Venue connections', guide: '/before-you-trade', ops: [[`GET ${W}/venue-connections/{connectionId}`, 'Get venue connection']] },
+    { resource: 'Wallets', intro: 'api-reference/intros/wallets', guide: '/trade/create-wallet', ops: [
+      [`POST ${W}/wallets`, 'Create wallet'],
+      [`GET ${W}/wallets/{walletId}`, 'Get wallet creation'],
+      [`GET ${W}/wallets`, 'List wallet creations'],
+      [`POST ${W}/wallets/{walletId}/cancel`, 'Cancel wallet creation'],
+    ] },
+    { resource: 'Webhooks', intro: 'api-reference/intros/webhooks', guide: '/trade/webhooks', ops: [
+      [`POST ${W}/webhooks`, 'Create webhook'],
+      [`GET ${W}/webhooks/{webhookId}`, 'Get webhook'],
+      [`GET ${W}/webhooks`, 'List webhooks'],
+      [`PATCH ${W}/webhooks/{webhookId}`, 'Update webhook'],
+      [`DELETE ${W}/webhooks/{webhookId}`, 'Delete webhook'],
+      [`POST ${W}/webhooks/{webhookId}/resume`, 'Resume webhook'],
+      [`POST ${W}/webhooks/{webhookId}/rotate`, 'Rotate webhook secret'],
+      [`GET ${W}/webhooks/{webhookId}/deliveries`, 'List deliveries', SUB],
+      [`POST ${W}/webhooks/{webhookId}/deliveries`, 'Send test delivery', SUB],
+      [`POST ${W}/webhooks/{webhookId}/deliveries/{deliveryId}/retry`, 'Retry delivery', SUB],
+    ], pages: ['reference/webhook-events'] },
+  ] },
+  { section: 'Tools', purpose: 'Several reads in one request.', items: [
+    { resource: 'Batch', intro: 'api-reference/intros/batch', guide: '/reference/conventions#read-several-resources-at-once', ops: [['POST /api/v1/batch', 'Batch reads']] },
+  ] },
+  { section: 'Changes', purpose: 'What changed, and how the API changes.', items: ['changelog', 'compatibility'] },
+];
 
-  'POST /api/v1/quotes': 'Request quotes',
-  'GET /api/v1/quotes/requests/{quoteRequestId}': 'Get quote request',
-
-  'GET /api/v1/orders': 'List orders',
-  'GET /api/v1/workspaces/{workspaceId}/events': 'List order history',
-  'POST /api/v1/orders': 'Place order',
-  'GET /api/v1/orders/by-quote/{quoteId}': 'Get order by quote',
-  'GET /api/v1/orders/{orderId}': 'Get order',
-  'GET /api/v1/orders/{orderId}/fills': 'List order fills',
-  'POST /api/v1/orders/{orderId}/retry': 'Retry held route',
-  'GET /api/v1/ws': 'Stream order changes',
-  'POST /api/v1/orders/{orderId}/cancel': 'Cancel order',
-  'POST /api/v1/orders/{orderId}/adjust': 'Adjust order',
-  'POST /api/v1/orders:cancel': 'Cancel working orders',
-  'POST /api/v1/orders/{orderId}/steps/{stepId}': 'Send order step',
-
-  'GET /api/v1/workspaces/{workspaceId}/trades': 'List trades',
-  'GET /api/v1/workspaces/{workspaceId}/trades/{tradeId}': 'Get trade',
-  'GET /api/v1/workspaces/{workspaceId}/trades/{tradeId}/settlement': 'Get trade settlement',
-  'GET /api/v1/workspaces/{workspaceId}/trades/{tradeId}/settlement/obligations': 'List trade obligations',
-
-  'GET /api/v1/workspaces/{workspaceId}/settlement/plan': 'Get settlement plan',
-  'GET /api/v1/workspaces/{workspaceId}/venue-accounts/{venueAccountId}/settlement/obligations': 'List account obligations',
-  'GET /api/v1/workspaces/{workspaceId}/venue-accounts/{venueAccountId}/settlement/obligations/{obligationId}': 'Get account obligation',
-  'GET /api/v1/workspaces/{workspaceId}/venue-accounts/{venueAccountId}/settlement/schedule-selection': 'Get schedule selection',
-  'GET /api/v1/workspaces/{workspaceId}/venue-accounts/{venueAccountId}/settlement/schedules': 'List account schedules',
-  'GET /api/v1/workspaces/{workspaceId}/venue-accounts/{venueAccountId}/settlement/windows': 'List account windows',
-  'GET /api/v1/workspaces/{workspaceId}/venue-accounts/{venueAccountId}/settlement/windows/{windowId}': 'Get account window',
-  'GET /api/v1/workspaces/{workspaceId}/venue-accounts/{venueAccountId}/settlement/windows/{windowId}/matches': 'List account window matches',
-
-  'GET /api/v1/workspaces/{workspaceId}/balances': 'List workspace balances',
-  'GET /api/v1/workspaces/{workspaceId}/accounts': 'List accounts',
-  'GET /api/v1/workspaces/{workspaceId}/accounts/{accountId}': 'Get account',
-  'GET /api/v1/workspaces/{workspaceId}/movements': 'List movements',
-  'GET /api/v1/workspaces/{workspaceId}/movements/{movementId}': 'Get movement',
-  'GET /api/v1/workspaces/{workspaceId}/credit': 'Get workspace credit',
-  'GET /api/v1/workspaces/{workspaceId}/venue-account-credit': 'List account credit',
-  'GET /api/v1/workspaces/{workspaceId}/venue-accounts/{venueAccountId}/credit': 'Get account credit',
-  'GET /api/v1/workspaces/{workspaceId}/venue-accounts/{venueAccountId}/deposit-history': 'List account deposits',
-  'GET /api/v1/workspaces/{workspaceId}/venue-accounts/{venueAccountId}/deposit-instructions': 'Get deposit instructions',
-  'GET /api/v1/workspaces/{workspaceId}/venue-accounts/{venueAccountId}/ledger': 'Get account ledger',
-  'GET /api/v1/workspaces/{workspaceId}/venue-connections/{connectionId}': 'Get venue connection',
-  'GET /api/v1/workspaces/{workspaceId}/capabilities': 'Get capabilities',
-  'GET /api/v1/workspaces/{workspaceId}/fee-schedule': 'Get fee schedule',
-
-  'GET /api/v1/workspaces/{workspaceId}/wallets': 'List wallet creations',
-  'POST /api/v1/workspaces/{workspaceId}/wallets': 'Create a wallet',
-  'GET /api/v1/workspaces/{workspaceId}/wallets/{walletId}': 'Get wallet creation',
-  'POST /api/v1/workspaces/{workspaceId}/wallets/{walletId}/cancel': 'Cancel wallet creation',
-
-  'GET /api/v1/workspaces/{workspaceId}/webhooks': 'List webhooks',
-  'POST /api/v1/workspaces/{workspaceId}/webhooks': 'Create webhook',
-  'GET /api/v1/workspaces/{workspaceId}/webhooks/{webhookId}': 'Get webhook',
-  'PATCH /api/v1/workspaces/{workspaceId}/webhooks/{webhookId}': 'Update webhook',
-  'DELETE /api/v1/workspaces/{workspaceId}/webhooks/{webhookId}': 'Delete webhook',
-  'GET /api/v1/workspaces/{workspaceId}/webhooks/{webhookId}/deliveries': 'List deliveries',
-  'POST /api/v1/workspaces/{workspaceId}/webhooks/{webhookId}/deliveries': 'Send test delivery',
-  'POST /api/v1/workspaces/{workspaceId}/webhooks/{webhookId}/deliveries/{deliveryId}/retry': 'Retry delivery',
-  'POST /api/v1/workspaces/{workspaceId}/webhooks/{webhookId}/resume': 'Resume webhook',
-  'POST /api/v1/workspaces/{workspaceId}/webhooks/{webhookId}/rotate': 'Rotate webhook secret',
-
-  'POST /api/v1/batch': 'Batch reads',
-};
+// Where a name's first word puts its operation inside a resource.
+const RANK = { Create: 0, Place: 0, Request: 0, Get: 1, List: 2, Count: 3, Update: 4, Delete: 5, Adjust: 6, Cancel: 6, Retry: 6, Resume: 6, Rotate: 6, Send: 6, Batch: 6, Stream: 9 };
+const SUB_RANK = 7;
 
 // Letters only, 2 to 4 words: safe in YAML frontmatter, Markdown tables and Postman.
-const FORM = /^(List|Get|Create|Update|Delete|Place|Cancel|Adjust|Request|Stream|Send|Retry|Resume|Rotate|Batch) [A-Za-z]+( [A-Za-z]+){0,2}$/;
+const FORM = new RegExp(`^(${Object.keys(RANK).join('|')}) [A-Za-z]+( [A-Za-z]+){0,2}$`);
 
-// Generator tests point TETRAFI_ENDPOINT_NAMES at a JSON map that names their fixture spec.
-function names() {
+// Generator tests point TETRAFI_ENDPOINT_NAMES at a JSON map that names their fixture spec; the
+// reference tab is then grouped by spec tag (referenceNav returns null).
+function testNames() {
   const file = process.env.TETRAFI_ENDPOINT_NAMES;
-  return file ? JSON.parse(readFileSync(file, 'utf8')) : NAMES;
+  return file ? JSON.parse(readFileSync(file, 'utf8')) : null;
+}
+
+const resources = () => REFERENCE.flatMap((s) => s.items.filter((item) => typeof item === 'object').map((r) => ({ ...r, section: s.section })));
+const placed = () => resources().flatMap((r) => r.ops.map(([key, name, extra = {}]) => ({ key, name, resource: r, ...extra })));
+
+function names() {
+  return testNames() ?? Object.fromEntries(placed().map(({ key, name }) => [key, name]));
+}
+
+export function referenceNav() {
+  return testNames() ? null : REFERENCE;
+}
+
+// The guide that walks through an operation: its own, else its resource's.
+export function endpointGuide(method, route) {
+  if (testNames()) return null;
+  const op = placed().find(({ key }) => key === `${method.toUpperCase()} ${route}`);
+  return op ? (op.guide ?? op.resource.guide) : null;
 }
 
 export function endpointName(method, route) {
   const name = names()[`${method.toUpperCase()} ${route}`];
-  if (!name) throw new Error(`ENDPOINT_NAME_MISSING ${method.toUpperCase()} ${route} (add it to scripts/endpoint-names.mjs)`);
+  if (!name) throw new Error(`ENDPOINT_NAME_MISSING ${method.toUpperCase()} ${route} (place it in scripts/endpoint-names.mjs)`);
   return name;
 }
 
-// Every operation has a name, every name an operation, each name fits the form and none repeats.
+// Every operation is placed once, every placed operation exists, each name fits the form and none
+// repeats, and each resource lists its operations in the canonical order.
 export function checkEndpointNames(operations) {
   const ENDPOINT_NAMES = names();
   const keys = new Set(operations.map(({ method, route }) => `${method.toUpperCase()} ${route}`));
-  for (const key of keys) if (!ENDPOINT_NAMES[key]) throw new Error(`ENDPOINT_NAME_MISSING ${key} (add it to scripts/endpoint-names.mjs)`);
+  for (const key of keys) if (!ENDPOINT_NAMES[key]) throw new Error(`ENDPOINT_NAME_MISSING ${key} (place it in scripts/endpoint-names.mjs)`);
   for (const key of Object.keys(ENDPOINT_NAMES)) if (!keys.has(key)) throw new Error(`ENDPOINT_NAME_STALE ${key} (the spec no longer has it)`);
   const seen = new Set();
   for (const name of Object.values(ENDPOINT_NAMES)) {
     if (!FORM.test(name)) throw new Error(`ENDPOINT_NAME_FORM ${name}`);
     if (seen.has(name)) throw new Error(`ENDPOINT_NAME_DUPLICATE ${name}`);
     seen.add(name);
+  }
+  if (testNames()) return;
+  const twice = placed().map(({ key }) => key).filter((key, i, all) => all.indexOf(key) !== i);
+  if (twice.length) throw new Error(`ENDPOINT_PLACED_TWICE ${twice.join(', ')}`);
+  for (const r of resources()) {
+    const ranks = r.ops.map(([, name, extra = {}]) => {
+      const verb = RANK[name.split(' ')[0]];
+      return verb === RANK.Stream ? verb : extra.sub ? SUB_RANK + verb / 10 : verb;
+    });
+    const at = ranks.findIndex((rank, i) => i > 0 && rank < ranks[i - 1]);
+    if (at > 0) throw new Error(`ENDPOINT_ORDER ${r.resource}: put "${r.ops[at][1]}" before "${r.ops[at - 1][1]}" (Create, Get, List, Count, Update, Delete, actions, sub-collections, Stream)`);
   }
 }
