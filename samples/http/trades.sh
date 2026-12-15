@@ -20,41 +20,8 @@ set -euo pipefail
 # Sends one request and prints the response body. On an error status it also prints the body to
 # stderr and returns 1. With TETRAFI_SIGNING_SECRET set, it signs the request. With HEADERS_FILE,
 # the response headers are written there.
-tetrafi() {
-  local method=$1 path=$2 body=${3:-} extra=${4:-} dump=${5:-}
-  local headers=(
-    -H "X-API-Key: $TETRAFI_API_KEY"
-    -H "Accept: application/json"
-  )
-  if [[ -n $body ]]; then headers+=(-H "Content-Type: application/json"); fi
-  if [[ -n $extra ]]; then headers+=(-H "$extra"); fi
-  if [[ -n ${TETRAFI_SIGNING_SECRET:-} ]]; then
-    local timestamp digest signature canonical
-    timestamp=$(date +%s)
-    digest=$(printf '%s' "$body" | openssl dgst -sha256 -r | cut -d' ' -f1)
-    canonical=$timestamp
-    case $method in POST | PUT | PATCH | DELETE)
-      # A write carries a fresh X-Nonce (base64url, accepted once) as the second signed line.
-      local nonce
-      nonce=$(openssl rand -base64 18 | tr '+/' '-_' | tr -d '=')
-      canonical+=$'\n'$nonce
-      headers+=(-H "X-Nonce: $nonce") ;;
-    esac
-    signature=$(printf '%s\n%s\n%s\n%s' "$canonical" "$method" "$path" "$digest" \
-      | openssl dgst -sha256 -mac HMAC -macopt "hexkey:$TETRAFI_SIGNING_SECRET" -r | cut -d' ' -f1)
-    headers+=(-H "X-Timestamp: $timestamp" -H "X-Signature: $signature")
-  fi
-  local response status
-  response=$(curl -sS -X "$method" "$TETRAFI_BASE_URL$path" "${headers[@]}" \
-    ${body:+--data "$body"} ${dump:+-D "$dump"} -w $'\n%{http_code}')
-  status=${response##*$'\n'}
-  response=${response%$'\n'*}
-  printf '%s\n' "$response"
-  if (( status >= 400 )); then
-    printf '%s\n' "$response" >&2
-    return 1
-  fi
-}
+source "$(dirname "$0")/request-helper.sh"
+tetrafi() { tetrafi_checked "$@"; }
 
 fail() { echo "{\"error\":\"$1\"}" >&2; exit 1; }
 

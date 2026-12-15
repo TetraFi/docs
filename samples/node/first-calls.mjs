@@ -26,7 +26,11 @@ import { createHash, createHmac, randomBytes } from 'node:crypto';
 const BASE = process.env.TETRAFI_BASE_URL ?? 'https://api.tetrafi.io';
 const WRITES = ['POST', 'PUT', 'PATCH', 'DELETE'];
 
-async function call(method, path, body, extra = {}) {
+function freshNonce() {
+  return randomBytes(18).toString('base64url');
+}
+
+function signedRequest(method, path, body, extra) {
   const data = body === undefined ? '' : JSON.stringify(body);
   const ts = String(Math.floor(Date.now() / 1000));
   const headers = {
@@ -34,17 +38,25 @@ async function call(method, path, body, extra = {}) {
   };
   const lines = [ts];
   if (WRITES.includes(method)) {
-    headers['X-Nonce'] = randomBytes(18).toString('base64url');
+    headers['X-Nonce'] = freshNonce();
     lines.push(headers['X-Nonce']);
   }
   lines.push(method, path, createHash('sha256').update(data).digest('hex'));
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.toLowerCase() === 'on-behalf-of') {
+      lines.push(`on-behalf-of:${value}`);
+    }
+  }
   const secret = Buffer.from(process.env.TETRAFI_SIGNING_SECRET, 'hex');
   headers['X-Signature'] = createHmac('sha256', secret)
     .update(lines.join('\n')).digest('hex');
   if (data) headers['Content-Type'] = 'application/json';
-  const res = await fetch(BASE + path, {
-    method, headers, body: data || undefined,
-  });
+  return { method, headers, body: data || undefined };
+}
+
+async function call(method, path, body, extra = {}) {
+  const init = signedRequest(method, path, body, extra);
+  const res = await fetch(BASE + path, init);
   call.headers = res.headers; // the last answer's headers
   const text = await res.text();
   if (!res.ok) throw new Error(`${res.status} ${text}`);
@@ -55,23 +67,25 @@ console.log(JSON.stringify(await call('GET', '/api/v1/me'), null, 2));
 // #endregion
 
 if (selfTest) {
-  // The published test values (sign-requests.mdx, Test values): the signed read, and the
-  // signed write's exact body bytes. Its nonce is random here, so the write is checked by
-  // its string to sign rather than the published signature.
   sent.length = 0;
+  assert.match(freshNonce(), /^[A-Za-z0-9_-]{16,128}$/);
+  freshNonce = () => 'Ex4mpleNonce_0123456789';
   await call('GET', '/api/v1/orders?limit=5');
   const example = { kind: 'market', marketQuoteId: 'mq_example', minReceive: { asset: 'USDT', amount: '9.95' } };
   await call('POST', '/api/v1/orders', example);
-  const [read, write] = sent;
+  await call('POST', '/api/v1/orders', example, { 'On-Behalf-Of': 'customer_example' });
+  const [read, write, customer] = sent;
   assert.equal(read.headers['X-Signature'], '29c51b5c2e63a4c97526add948df624234cc531952995ebb761bd1c50be47e54');
   assert.equal(read.headers['X-Nonce'], undefined);
   assert.equal(write.body, '{"kind":"market","marketQuoteId":"mq_example","minReceive":{"asset":"USDT","amount":"9.95"}}');
   const digest = createHash('sha256').update(write.body).digest('hex');
   assert.equal(digest, '4eb7fe23d1b0f5d2e382379927b2416eff0fd9b073ce6a8ab1a77ad0f93beb9d');
-  const expected = createHmac('sha256', Buffer.from(process.env.TETRAFI_SIGNING_SECRET, 'hex'))
-    .update(['1795000000', write.headers['X-Nonce'], 'POST', '/api/v1/orders', digest].join('\n')).digest('hex');
-  assert.equal(write.headers['X-Signature'], expected);
-  assert.match(write.headers['X-Nonce'], /^[A-Za-z0-9_-]{16,128}$/);
+  assert.equal(write.headers['X-Nonce'], 'Ex4mpleNonce_0123456789');
+  assert.equal(write.headers['On-Behalf-Of'], undefined);
+  assert.equal(write.headers['X-Signature'], 'e4312b6ec4b1f791423d2d528ae37364e252d8afd9873401cfddeaace7ed72c0');
+  assert.equal(customer.headers['X-Signature'], '6e93c50c23e69e1158b1fa011e7229c5d5a9b398e4db854bd8840934f4e3eb73');
+  assert.equal(customer.headers['On-Behalf-Of'], 'customer_example');
+  console.log(write.headers['X-Signature'], customer.headers['X-Signature']);
   console.log('Node.js first calls: signing vectors pass');
   process.exit(0);
 }

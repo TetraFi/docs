@@ -48,7 +48,7 @@ BASE = os.environ.get("TETRAFI_BASE_URL", "https://api.tetrafi.io")
 WRITES = ("POST", "PUT", "PATCH", "DELETE")
 
 
-def call(method, path, body=None, headers=None):
+def signed_request(method, path, body, headers):
     data = b""
     if body is not None:
         data = json.dumps(body, separators=(",", ":")).encode()
@@ -60,12 +60,19 @@ def call(method, path, body=None, headers=None):
         h["X-Nonce"] = secrets.token_urlsafe(18)
         lines.append(h["X-Nonce"])
     lines += [method, path, hashlib.sha256(data).hexdigest()]
+    for name, value in h.items():
+        if name.lower() == "on-behalf-of":
+            lines.append("on-behalf-of:" + value)
     secret = bytes.fromhex(os.environ["TETRAFI_SIGNING_SECRET"])
     signed = "\n".join(lines).encode()
     h["X-Signature"] = hmac.new(secret, signed, hashlib.sha256).hexdigest()
     if data:
         h["Content-Type"] = "application/json"
-    req = urllib.request.Request(BASE + path, data or None, h, method=method)
+    return urllib.request.Request(BASE + path, data or None, h, method=method)
+
+
+def call(method, path, body=None, headers=None):
+    req = signed_request(method, path, body, headers)
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
             call.headers = resp.headers  # the last answer's headers
@@ -84,10 +91,15 @@ if SELF_TEST:
     example = {"kind": "market", "marketQuoteId": "mq_example",
                "minReceive": {"asset": "USDT", "amount": "9.95"}}
     call("POST", "/api/v1/orders", example)
-    read, write = (dict(req.header_items()) for req in SENT)
+    call("POST", "/api/v1/orders", example, {"On-Behalf-Of": "customer_example"})
+    read, write, customer = (dict(req.header_items()) for req in SENT)
     assert read["X-signature"] == "29c51b5c2e63a4c97526add948df624234cc531952995ebb761bd1c50be47e54", read
     assert "X-nonce" not in read
     assert write["X-signature"] == "e4312b6ec4b1f791423d2d528ae37364e252d8afd9873401cfddeaace7ed72c0", write
+    assert "On-behalf-of" not in write
+    assert customer["X-signature"] == "6e93c50c23e69e1158b1fa011e7229c5d5a9b398e4db854bd8840934f4e3eb73"
+    assert customer["On-behalf-of"] == "customer_example"
+    print(write["X-signature"], customer["X-signature"])
     assert SENT[1].data == b'{"kind":"market","marketQuoteId":"mq_example","minReceive":{"asset":"USDT","amount":"9.95"}}'
     print("Python first calls: signing vectors pass")
     sys.exit(0)

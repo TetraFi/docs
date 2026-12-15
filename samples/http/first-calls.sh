@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The Quickstart's four calls, each signed in full where it is sent: check the API key, request
+# The Quickstart's four calls, signed by the helper in step one: check the API key, request
 # quotes, order the first orderable quote, and read the order until it is final.
 #
 # Needs bash, curl, jq and openssl. Reads:
@@ -12,34 +12,65 @@
 # (https://tetrafi.mintlify.app/sign-requests).
 set -euo pipefail
 
+if [[ ${1:-} == --self-test ]]; then
+  # Check the inline helper is identical before running its offline vectors.
+  helper="$(dirname "$0")/request-helper.sh"
+  diff <(sed -n '/^tetrafi() {/,/^# endregion/{ /^# endregion/!p; }' "$helper") \
+       <(sed -n '/^tetrafi() {/,/^tetrafi GET /{ /^tetrafi GET /!p; }' "$0")
+  exec bash "$helper" --self-test
+fi
+
 # region first-call-me
-path=/api/v1/me
-ts=$(date +%s)
-body_sha=$(printf '' | openssl dgst -sha256 -r | cut -d' ' -f1)
-sig=$(printf '%s\n%s\n%s\n%s' "$ts" GET "$path" "$body_sha" |
-  openssl dgst -sha256 -mac HMAC -r \
-    -macopt "hexkey:$TETRAFI_SIGNING_SECRET" | cut -d' ' -f1)
-curl -sS "${TETRAFI_BASE_URL:-https://api.tetrafi.io}$path" \
-  -H "X-API-Key: $TETRAFI_API_KEY" \
-  -H "X-Timestamp: $ts" -H "X-Signature: $sig"
+# tetrafi METHOD PATH [BODY] [CURL-ARGS…]: signs one request and sends it.
+# For a customer, pass -H 'On-Behalf-Of: customer_example' after the body.
+tetrafi() {
+  signed_curl "$@" || return
+  echo
+}
+signed_curl() {
+  local method=$1 path=$2 body=${3:-} ts nonce body_sha sig signed
+  local arg header prev= value
+  local args=(-H "X-API-Key: $TETRAFI_API_KEY" "${@:4}")
+  ts=$(date +%s)
+  signed=$ts
+  if [[ $method != GET ]]; then # a write signs a fresh nonce too
+    nonce=$(openssl rand -base64 18 | tr '+/' '-_' | tr -d '=')
+    signed+=$'\n'$nonce
+    args+=(-H "X-Nonce: $nonce")
+  fi
+  body_sha=$(printf '%s' "$body" | openssl dgst -sha256 -r | cut -d' ' -f1)
+  signed+=$'\n'$method$'\n'$path$'\n'$body_sha
+  for arg in "${@:4}"; do
+    case $prev:$arg in
+      -H:*|--header:*) header=$arg ;;
+      *:-H?*) header=${arg#-H} ;;
+      *:--header=*) header=${arg#--header=} ;;
+      *) header= ;;
+    esac
+    prev=$arg
+    case $header in
+      [Oo][Nn]-[Bb][Ee][Hh][Aa][Ll][Ff]-[Oo][Ff]:?*)
+        value=${header#*:}
+        signed+=$'\n'"on-behalf-of:${value# }" ;;
+    esac
+  done
+  sig=$(printf '%s' "$signed" |
+    openssl dgst -sha256 -mac HMAC -r \
+      -macopt "hexkey:$TETRAFI_SIGNING_SECRET" | cut -d' ' -f1)
+  if [[ -n $body ]]; then
+    args+=(-H 'Content-Type: application/json' --data-raw "$body")
+  fi
+  curl -sS -X "$method" "${TETRAFI_BASE_URL:-https://api.tetrafi.io}$path" \
+    -H "X-Timestamp: $ts" -H "X-Signature: $sig" "${args[@]}"
+}
+tetrafi GET /api/v1/me
 # endregion
-echo
 
 # region first-call-quotes
 path=/api/v1/quotes
 body=$(jq -nc '{kind: "pair", sell: {asset: "USDC"},
   buy: {asset: "USDT"}, sellAmount: "10"}')
-ts=$(date +%s)
-nonce=$(openssl rand -base64 18 | tr '+/' '-_' | tr -d '=')
-body_sha=$(printf '%s' "$body" | openssl dgst -sha256 -r | cut -d' ' -f1)
-sig=$(printf '%s\n%s\n%s\n%s\n%s' "$ts" "$nonce" POST "$path" "$body_sha" |
-  openssl dgst -sha256 -mac HMAC -r \
-    -macopt "hexkey:$TETRAFI_SIGNING_SECRET" | cut -d' ' -f1)
-quotes=$(curl -sS -X POST \
-  "${TETRAFI_BASE_URL:-https://api.tetrafi.io}$path" \
-  -H "X-API-Key: $TETRAFI_API_KEY" -H "X-Timestamp: $ts" \
-  -H "X-Nonce: $nonce" -H "X-Signature: $sig" \
-  -H "Content-Type: application/json" --data-raw "$body")
+quotes=$(tetrafi POST "$path" "$body")
 echo "$quotes"
 # endregion
 
@@ -59,18 +90,7 @@ key=$(openssl rand -hex 16)
 # Save the key and body before you send: a retry sends exactly these.
 printf '%s\n%s\n' "$key" "$body" >"order-$key.txt"
 path=/api/v1/orders
-ts=$(date +%s)
-nonce=$(openssl rand -base64 18 | tr '+/' '-_' | tr -d '=')
-body_sha=$(printf '%s' "$body" | openssl dgst -sha256 -r | cut -d' ' -f1)
-sig=$(printf '%s\n%s\n%s\n%s\n%s' "$ts" "$nonce" POST "$path" "$body_sha" |
-  openssl dgst -sha256 -mac HMAC -r \
-    -macopt "hexkey:$TETRAFI_SIGNING_SECRET" | cut -d' ' -f1)
-order=$(curl -sS -X POST \
-  "${TETRAFI_BASE_URL:-https://api.tetrafi.io}$path" \
-  -H "X-API-Key: $TETRAFI_API_KEY" -H "X-Timestamp: $ts" \
-  -H "X-Nonce: $nonce" -H "X-Signature: $sig" \
-  -H "Idempotency-Key: $key" \
-  -H "Content-Type: application/json" --data-raw "$body")
+order=$(tetrafi POST "$path" "$body" -H "Idempotency-Key: $key")
 echo "$order"
 # endregion
 jq -e .orderId <<<"$order" >/dev/null # no order id: stop, nothing to follow
@@ -79,15 +99,7 @@ jq -e .orderId <<<"$order" >/dev/null # no order id: stop, nothing to follow
 path=$(jq -r .statusUrl <<<"$order")
 until jq -e .terminal <<<"$order" >/dev/null; do
   sleep 2
-  ts=$(date +%s)
-  body_sha=$(printf '' | openssl dgst -sha256 -r | cut -d' ' -f1)
-  sig=$(printf '%s\n%s\n%s\n%s' "$ts" GET "$path" "$body_sha" |
-    openssl dgst -sha256 -mac HMAC -r \
-      -macopt "hexkey:$TETRAFI_SIGNING_SECRET" | cut -d' ' -f1)
-  order=$(curl -sS \
-    "${TETRAFI_BASE_URL:-https://api.tetrafi.io}$path" \
-    -H "X-API-Key: $TETRAFI_API_KEY" \
-    -H "X-Timestamp: $ts" -H "X-Signature: $sig")
+  order=$(tetrafi GET "$path")
 done
 echo "$order"
 # endregion

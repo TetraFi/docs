@@ -11,8 +11,14 @@
 
 # region request-helper
 # tetrafi METHOD PATH [BODY] [CURL-ARGS…]: signs one request and sends it.
+# For a customer, pass -H 'On-Behalf-Of: customer_example' after the body.
 tetrafi() {
+  signed_curl "$@" || return
+  echo
+}
+signed_curl() {
   local method=$1 path=$2 body=${3:-} ts nonce body_sha sig signed
+  local arg header prev= value
   local args=(-H "X-API-Key: $TETRAFI_API_KEY" "${@:4}")
   ts=$(date +%s)
   signed=$ts
@@ -22,7 +28,22 @@ tetrafi() {
     args+=(-H "X-Nonce: $nonce")
   fi
   body_sha=$(printf '%s' "$body" | openssl dgst -sha256 -r | cut -d' ' -f1)
-  sig=$(printf '%s\n%s\n%s\n%s' "$signed" "$method" "$path" "$body_sha" |
+  signed+=$'\n'$method$'\n'$path$'\n'$body_sha
+  for arg in "${@:4}"; do
+    case $prev:$arg in
+      -H:*|--header:*) header=$arg ;;
+      *:-H?*) header=${arg#-H} ;;
+      *:--header=*) header=${arg#--header=} ;;
+      *) header= ;;
+    esac
+    prev=$arg
+    case $header in
+      [Oo][Nn]-[Bb][Ee][Hh][Aa][Ll][Ff]-[Oo][Ff]:?*)
+        value=${header#*:}
+        signed+=$'\n'"on-behalf-of:${value# }" ;;
+    esac
+  done
+  sig=$(printf '%s' "$signed" |
     openssl dgst -sha256 -mac HMAC -r \
       -macopt "hexkey:$TETRAFI_SIGNING_SECRET" | cut -d' ' -f1)
   if [[ -n $body ]]; then
@@ -30,7 +51,6 @@ tetrafi() {
   fi
   curl -sS -X "$method" "${TETRAFI_BASE_URL:-https://api.tetrafi.io}$path" \
     -H "X-Timestamp: $ts" -H "X-Signature: $sig" "${args[@]}"
-  echo
 }
 # endregion
 
@@ -40,7 +60,30 @@ tetrafi() {
 #   tetrafi GET "$path" '' -N -H 'Accept: text/event-stream'
 # endregion
 
-if [[ ${BASH_SOURCE[0]} == "$0" && ${1:-} == --self-test ]]; then
+# Older recipes accept one extra header and a response-header file. Keep their
+# unsigned reads and HTTP error reporting, but sign through the guide helper.
+tetrafi_checked() {
+  local method=$1 path=$2 body=${3:-} extra=${4:-} dump=${5:-} response status
+  local args=(-H 'Accept: application/json' -w $'\n%{http_code}')
+  if [[ -n $extra ]]; then args+=(-H "$extra"); fi
+  if [[ -n $dump ]]; then args+=(-D "$dump"); fi
+  if [[ -n ${TETRAFI_SIGNING_SECRET:-} ]]; then
+    response=$(signed_curl "$method" "$path" "$body" "${args[@]}") || return
+  else
+    if [[ -n $body ]]; then args+=(-H 'Content-Type: application/json' --data-raw "$body"); fi
+    response=$(curl -sS -X "$method" "$TETRAFI_BASE_URL$path" \
+      -H "X-API-Key: $TETRAFI_API_KEY" "${args[@]}") || return
+  fi
+  status=${response##*$'\n'}
+  response=${response%$'\n'*}
+  printf '%s\n' "$response"
+  if (( status >= 400 )); then
+    printf '%s\n' "$response" >&2
+    return 1
+  fi
+}
+
+test_signing() (
   set -euo pipefail
   # Offline: a fixed clock and nonce, the example secret, and curl replaced by a recorder.
   TETRAFI_API_KEY=example
@@ -53,10 +96,26 @@ if [[ ${BASH_SOURCE[0]} == "$0" && ${1:-} == --self-test ]]; then
   read_sent=$(tetrafi GET '/api/v1/orders?limit=5')
   body='{"kind":"market","marketQuoteId":"mq_example","minReceive":{"asset":"USDT","amount":"9.95"}}'
   write_sent=$(tetrafi POST /api/v1/orders "$body")
+  customer_sent=$(tetrafi POST /api/v1/orders "$body" -H 'On-Behalf-Of: customer_example')
   grep -qx 'X-Signature: 29c51b5c2e63a4c97526add948df624234cc531952995ebb761bd1c50be47e54' <<<"$read_sent"
-  ! grep -q 'X-Nonce' <<<"$read_sent"
+  if grep -q 'X-Nonce' <<<"$read_sent"; then exit 1; fi
   grep -qx 'X-Signature: e4312b6ec4b1f791423d2d528ae37364e252d8afd9873401cfddeaace7ed72c0' <<<"$write_sent"
+  if grep -qi '^on-behalf-of:' <<<"$write_sent"; then exit 1; fi
+  grep -qx 'X-Signature: 6e93c50c23e69e1158b1fa011e7229c5d5a9b398e4db854bd8840934f4e3eb73' <<<"$customer_sent"
+  grep -qx 'On-Behalf-Of: customer_example' <<<"$customer_sent"
+  # Exercise the older recipes' header argument and HTTP status handling too.
+  curl() { printf '%s\n' "$@" 200; }
+  checked=$(tetrafi_checked POST /api/v1/orders "$body" 'on-behalf-of:customer_example')
+  grep -qxF "$(grep '^X-Signature:' <<<"$customer_sent")" <<<"$checked"
+  curl() { printf 'refused\n403'; }
+  if tetrafi_checked GET /api/v1/me >/dev/null 2>&1; then exit 1; fi
+  grep '^X-Signature:' <<<"$write_sent"
+  grep '^X-Signature:' <<<"$customer_sent"
   grep -qx 'X-Nonce: Ex4mpleNonce_0123456789' <<<"$write_sent"
   grep -qxF "$body" <<<"$write_sent"
   echo 'cURL request helper: signing vectors pass'
+)
+
+if [[ ${BASH_SOURCE[0]} == "$0" && ${1:-} == --self-test ]]; then
+  test_signing
 fi

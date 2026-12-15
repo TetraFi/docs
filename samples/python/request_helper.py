@@ -17,7 +17,7 @@ BASE = os.environ.get("TETRAFI_BASE_URL", "https://api.tetrafi.io")
 WRITES = ("POST", "PUT", "PATCH", "DELETE")
 
 
-def call(method, path, body=None, headers=None):
+def signed_request(method, path, body, headers):
     data = b""
     if body is not None:
         data = json.dumps(body, separators=(",", ":")).encode()
@@ -29,12 +29,19 @@ def call(method, path, body=None, headers=None):
         h["X-Nonce"] = secrets.token_urlsafe(18)
         lines.append(h["X-Nonce"])
     lines += [method, path, hashlib.sha256(data).hexdigest()]
+    for name, value in h.items():
+        if name.lower() == "on-behalf-of":
+            lines.append("on-behalf-of:" + value)
     secret = bytes.fromhex(os.environ["TETRAFI_SIGNING_SECRET"])
     signed = "\n".join(lines).encode()
     h["X-Signature"] = hmac.new(secret, signed, hashlib.sha256).hexdigest()
     if data:
         h["Content-Type"] = "application/json"
-    req = urllib.request.Request(BASE + path, data or None, h, method=method)
+    return urllib.request.Request(BASE + path, data or None, h, method=method)
+
+
+def call(method, path, body=None, headers=None):
+    req = signed_request(method, path, body, headers)
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
             call.headers = resp.headers  # the last answer's headers
@@ -46,24 +53,9 @@ def call(method, path, body=None, headers=None):
 # region stream-helper
 # stream(): signs like call(), asks for text/event-stream, and yields each
 # event as (name, data) while the connection stays open.
-def stream(method, path, body=None):
-    data = b""
-    if body is not None:
-        data = json.dumps(body, separators=(",", ":")).encode()
-    ts = str(int(time.time()))
-    h = {"X-API-Key": os.environ["TETRAFI_API_KEY"], "X-Timestamp": ts,
-         "Accept": "text/event-stream"}
-    lines = [ts]
-    if method in WRITES:
-        h["X-Nonce"] = secrets.token_urlsafe(18)
-        lines.append(h["X-Nonce"])
-    lines += [method, path, hashlib.sha256(data).hexdigest()]
-    secret = bytes.fromhex(os.environ["TETRAFI_SIGNING_SECRET"])
-    signed = "\n".join(lines).encode()
-    h["X-Signature"] = hmac.new(secret, signed, hashlib.sha256).hexdigest()
-    if data:
-        h["Content-Type"] = "application/json"
-    req = urllib.request.Request(BASE + path, data or None, h, method=method)
+def stream(method, path, body=None, headers=None):
+    h = {**(headers or {}), "Accept": "text/event-stream"}
+    req = signed_request(method, path, body, h)
     event = None
     with urllib.request.urlopen(req, timeout=300) as resp:
         for raw in resp:
@@ -104,10 +96,15 @@ if __name__ == "__main__" and "--self-test" in sys.argv:
     example = {"kind": "market", "marketQuoteId": "mq_example",
                "minReceive": {"asset": "USDT", "amount": "9.95"}}
     call("POST", "/api/v1/orders", example)
-    read, write = (dict(req.header_items()) for req in SENT)
+    call("POST", "/api/v1/orders", example, {"On-Behalf-Of": "customer_example"})
+    read, write, customer = (dict(req.header_items()) for req in SENT)
     assert read["X-signature"] == "29c51b5c2e63a4c97526add948df624234cc531952995ebb761bd1c50be47e54", read
     assert "X-nonce" not in read
     assert write["X-signature"] == "e4312b6ec4b1f791423d2d528ae37364e252d8afd9873401cfddeaace7ed72c0", write
+    assert "On-behalf-of" not in write
+    assert customer["X-signature"] == "6e93c50c23e69e1158b1fa011e7229c5d5a9b398e4db854bd8840934f4e3eb73"
+    assert customer["On-behalf-of"] == "customer_example"
+    print(write["X-signature"], customer["X-signature"])
     assert SENT[1].data == b'{"kind":"market","marketQuoteId":"mq_example","minReceive":{"asset":"USDT","amount":"9.95"}}'
     # The stream helper signs the same read the same way, and reads its events.
     class Events(Answer):
@@ -117,8 +114,10 @@ if __name__ == "__main__" and "--self-test" in sys.argv:
 
     urllib.request.urlopen = lambda req, timeout: SENT.append(req) or Events()
     events = list(stream("GET", "/api/v1/orders?limit=5"))
-    streamed = dict(SENT[2].header_items())
+    streamed = dict(SENT[-1].header_items())
     assert streamed["X-signature"] == read["X-signature"], streamed
     assert streamed["Accept"] == "text/event-stream"
     assert events == [("snapshot", {"seq": 1}), ("delta", {"seq": 2})], events
+    list(stream("POST", "/api/v1/orders", example, {"on-behalf-of": "customer_example"}))
+    assert SENT[-1].get_header("X-signature") == customer["X-signature"]
     print("Python request helper: signing vectors pass")
