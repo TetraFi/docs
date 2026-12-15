@@ -14,7 +14,7 @@ const ranked = (table) => Object.fromEntries(Object.entries(table).flatMap(([gro
 
 // A fresh quote request (`kind: pair`).
 const PAIR_REQUEST = ranked({
-  identity: { rare: ['integrationAppId', 'onBehalfOf', 'trigger'] },
+  identity: { rare: ['onBehalfOf', 'trigger'] },
   what: { required: ['kind', 'sell', 'buy'], essential: ['types'] },
   howMuch: { essential: ['sellAmount', 'buyAmount'] },
   price: { essential: ['slippageBps'] },
@@ -85,7 +85,7 @@ const QUOTE_RECORD = ranked({
 // ---- Body shapes (from rfq's quote request validator) --------------------------------------------------------------
 
 const PAIR_OPTIONAL = ['types', 'slippageBps', 'filters', 'sort', 'intent', 'timeout', 'deliverTo', 'source', 'subscribe', 'throttle', 'updates', 'trigger',
-  'composites', 'preferredWallets', 'chosenWalletNetworks', 'integrationAppId', 'onBehalfOf'];
+  'composites', 'preferredWallets', 'chosenWalletNetworks', 'onBehalfOf'];
 const SHAPES = {
   QuotesRequestBody: {
     rules: [
