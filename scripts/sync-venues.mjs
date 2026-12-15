@@ -3,6 +3,7 @@
 // page never types a name, stage or count by hand.
 //   scripts/data/venues.json            -> snippets/generated/venues-*.mdx (always)
 //   scripts/data/wallet-providers.json  -> snippets/generated/wallet-providers*.mdx (only when the file exists)
+//   both, plus the order kinds in api-reference/openapi.json -> snippets/generated/headline-counts.mdx (Why TetraFi)
 // No catalogue export exists for the docs yet; when one does, it replaces the hand-kept data files and this
 // generator keeps rendering them. --check writes nothing and returns 1 when any output is stale.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -194,6 +195,28 @@ export function renderWalletProviders(data) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Headline counts: one line of the figures the venue and wallet summaries print, plus the order kinds the public
+// contract accepts, so the Why TetraFi page never types a count.
+
+const HEADLINE_SNIPPET = 'snippets/generated/headline-counts.mdx';
+const OPENAPI = 'api-reference/openapi.json';
+
+export function orderTypeCount(openapi) {
+  const mapping = openapi?.components?.schemas?.OrderRequestBody?.discriminator?.mapping;
+  const count = mapping && typeof mapping === 'object' ? Object.keys(mapping).length : 0;
+  // A missing mapping is a refusal, never a printed 0.
+  if (!count) fail('HEADLINE_ORDER_TYPES', `${OPENAPI}: components.schemas.OrderRequestBody.discriminator.mapping is missing or empty`);
+  return count;
+}
+
+// walletProvidersLive is left out when the wallet-providers dataset is absent.
+export function renderHeadline({ asOf, venuesLive, orderTypes, walletProvidersLive }) {
+  const parts = [plural(venuesLive, 'venue live', 'venues live'), plural(orderTypes, 'order type', 'order types')];
+  if (walletProvidersLive !== undefined) parts.push(plural(walletProvidersLive, 'wallet provider live', 'wallet providers live'));
+  return `**As of ${asOf}:** ${parts.join(' · ')}.\n`;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 
 const DATASETS = [
   { data: 'scripts/data/venues.json', required: true, render: (data, networkNames) => renderVenues(data, networkNames) },
@@ -211,16 +234,29 @@ export function main({ siteRoot = root, check = process.argv.includes('--check')
   const networkNames = networkNamesFrom(readFileSync(networksFile, 'utf8'));
   // Render everything before writing anything, so a refusal leaves every output as it was.
   const outputs = [];
+  const loaded = {};
   for (const dataset of DATASETS) {
     const source = path.join(siteRoot, dataset.data);
     if (!existsSync(source)) {
       if (dataset.required) fail('VENUES_DATA_MISSING', dataset.data);
       continue;
     }
-    for (const [name, body] of Object.entries(dataset.render(readJson(source), networkNames))) {
+    loaded[dataset.data] = readJson(source);
+    for (const [name, body] of Object.entries(dataset.render(loaded[dataset.data], networkNames))) {
       outputs.push([`snippets/generated/${name}`, `${header(dataset.data)}${body}`]);
     }
   }
+  const openapiFile = path.join(siteRoot, OPENAPI);
+  if (!existsSync(openapiFile)) fail('HEADLINE_ORDER_TYPES', `${OPENAPI}: missing`);
+  const venues = loaded['scripts/data/venues.json'];
+  const wallets = loaded['scripts/data/wallet-providers.json'];
+  const headlineSources = [...Object.keys(loaded), OPENAPI];
+  outputs.push([HEADLINE_SNIPPET, `${header(listWords(headlineSources))}${renderHeadline({
+    asOf: venues.asOf,
+    venuesLive: venues.venues.filter((v) => v.stage === 'live').length,
+    orderTypes: orderTypeCount(readJson(openapiFile)),
+    walletProvidersLive: wallets ? wallets.providers.filter((p) => p.stage === 'live').length : undefined,
+  })}`]);
   const drifted = outputs.filter(([file, content]) => {
     const target = path.join(siteRoot, file);
     return !existsSync(target) || readFileSync(target, 'utf8') !== content;
