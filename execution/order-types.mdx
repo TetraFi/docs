@@ -1,155 +1,50 @@
 ---
-title: "Order types and execution strategies"
-sidebarTitle: "Order types and strategies"
-description: "Market, firm quote, limit, stop, take-profit, trailing stop, TWAP and linked orders, and who watches each."
-keywords: ["order types", "execution strategies", "market order", "limit order", "stop loss", "take profit", "trailing stop", "TWAP", "OCO", "OTO", "bracket", "good till date", "time in force", "post-only", "IOC", "FOK", "slippage"]
-mode: "wide"
+title: "Order strategies"
+description: "Express the strategy, not just the transaction. Decide what should trade, at what price and under which conditions."
+keywords: ["limit", "stop", "trailing stop", "take-profit", "TWAP", "OCO", "OTO", "bracket", "iceberg", "time in force"]
 ---
 
-**In short**
+import Demo from '/snippets/discover/demo.mdx'
 
-- **Every common order type, in one API.** Market, firm quote and limit orders, stops, take-profits and trailing stops, TWAP, and linked orders: OCO, OTO and bracket.
-- **Each order says who holds it.** The venue holds it where it can. Where it cannot, TetraFi watches the price and sends the order at the right moment.
-- **Protection on every order that takes a price.** You set the worst price you accept, and an order never trades past it.
-- **Change, cancel and trace any order.** Every change is recorded, with who made it.
+## Which instruction fits your goal?
 
-## Every order type at a glance
+| Your goal | Strategy | What matters |
+| --- | --- | --- |
+| Accept a specific offer | [Quote](/trade/request-for-quote) | The chosen quote's terms and validity apply. |
+| Trade immediately | [Market](/trade/market-orders) | Protect the price. The order never rests. |
+| Wait for a price | [Limit](/trade/limit-orders) | Specify a price or better and how long to wait. |
+| Act after an adverse move | [Stop](/trade/stop-orders) | The trigger releases an order, not a guaranteed fill. |
+| Act at a favourable target | Take-profit | Choose the instruction sent at the target. |
+| Follow a favourable move | Trailing stop | Set a distance from a moving reference. |
+| Spread a trade over time | [TWAP](/trade/twap) | Schedule slices. Neither completion nor lower cost is guaranteed. |
+| Choose between two exits | [OCO](/trade/order-lists) | One order cancels the other under the list's fill rules. |
+| Follow a fill with another order | OTO | The first fill determines when the next order can run. |
+| Plan an entry and both exits | Bracket | Pair a take-profit with a protective stop. |
 
-Market, limit, stop, take-profit, trailing stop, TWAP, OCO, OTO and bracket orders, through one API, across exchanges, OTC desks and on-chain venues. The table groups them by what drives each one: the price now, a price you wait for, a trigger, a schedule or another order.
+The available instructions depend on the venue and pair. Check who holds the order: a venue can work it directly, or TetraFi can watch a condition and send an instruction when it's met.
 
-| Order type | What it does | Best for | Where it runs |
-| --- | --- | --- | --- |
-| **Immediate:** market | Trades now at the venue's price, never past your protection. It never rests. | Taking liquidity now, at a known worst price. | At the venue |
-| Firm quote (RFQ) | Takes one venue's exact price, held until it expires. | Large trades where the price must not move while you decide. | At the venue |
-| **Rests:** limit | Trades at your price or better, and rests until it fills, you cancel it or a set time passes. | Working a price at an exchange. | At the venue |
-| Limit across exchanges | Waits on the aggregated order book, then fills at every exchange that reaches your price. | Catching your price wherever it appears first. | Watched by TetraFi, filled at the exchanges |
-| Limit at an OTC venue | Asks the liquidity provider (LP) for a firm quote once its price reaches your limit, and accepts only within it. | Price targets with OTC venues that keep no orders. | Watched by TetraFi, filled by the LP |
-| **Triggered:** stop | Sends a market or limit order when the price moves against you past a trigger. | Limiting a loss. | At the venue where it holds stops, else watched by TetraFi |
-| Take-profit | Sends its order when the price moves your way past a trigger. | Locking in a gain. | As a stop |
-| Trailing stop | Its trigger follows the best price at a set distance and fires when the price turns. | Protecting a gain while the trend runs. | As a stop |
-| **Scheduled:** TWAP | Trades an amount in equal slices over a set time, each slice a protected market order. | Large orders, with less market impact. | Scheduled by TetraFi, each slice at the venue |
-| **Linked:** OCO | Two orders: the first to fill cancels the other. | An exit at either a profit or a loss. | At the venue where it holds lists, else watched by TetraFi |
-| OTO | When the first order fills, TetraFi places the second. | An entry with a planned follow-up. | As OCO |
-| Bracket | An entry, then a take-profit and a stop-loss. The first exit to fill cancels the other. | A whole position plan in one order. | As OCO |
+## Same price, different instructions
 
-A route lists the order types it takes. A type that a route does not offer is refused before anything is sent, naming the venues that do offer it.
+- **Rest on an exchange.** A limit can wait on its book until it fills, expires or you cancel it.
+- **Target an OTC price.** At a supported desk, TetraFi watches for your price, then requests a firm quote. The desk can still decline to quote.
+- **Sweep several exchanges now.** A [limit sweep](/trade/route-across-venues) takes available liquidity at your limit or better. Any unfilled quantity expires rather than resting across venues.
 
-## How each type works
+Two other strategies are on the execution roadmap: **resting cross-venue limits** that wait across several books, and **iceberg orders** that display only a portion of a larger quantity at a time. An iceberg controls displayed size; TWAP controls timing.
 
-Each order type below says what it is best for, how it runs and what you control.
+## Choose the terms separately
 
-<AccordionGroup>
-  <Accordion title="Immediate: market and firm quote">
-    **Best for:** trading now. A market order takes the venue's price at once; a firm quote locks one venue's price for your exact amount while you decide.
-
-    **How it works:** A market order fills now within your protection, or not at all, and never rests. At an OTC venue, TetraFi asks the LP for a firm quote for your exact amount when the order runs, and accepts it only within your protection. A firm quote is ordered by its id before it expires, and trades at exactly its terms unless the venue declared last look and declines.
-
-    **What you control:** your protection: a slippage tolerance in basis points, a minimum receive or a maximum pay. Fill-or-kill or immediate-or-cancel. Which price slippage is measured from: the quote you saw, the price on arrival, or the mid where the route offers it. Which side is exact: what you spend or what you receive.
-
-    Guide: [Market orders](/trade/market-orders) · [Firm quotes](/trade/request-for-quote) · [Slippage and exact amounts](/trade/slippage)
-  </Accordion>
-
-  <Accordion title="Rests: limit, limit across exchanges, limit at an OTC venue">
-    **Best for:** working a price instead of taking one, at an exchange, across all your exchanges, or with an OTC venue that keeps no orders.
-
-    **How it works:** A limit order rests on the venue's book at your price or better. A limit across exchanges waits on the aggregated order book; when the best price across your exchanges reaches your limit, TetraFi sends parts to each exchange at your price or better, and the funds are held while it waits. At an OTC venue that keeps no orders, TetraFi holds the limit, asks the LP for a firm quote once the LP's price reaches it, and accepts only within your limit. If the LP declines, the order waits again.
-
-    **What you control:** the limit price and the amount, in the base asset or as a quote amount. How long it stays open: good till cancelled, good till date, immediate-or-cancel or fill-or-kill. Post-only, so it never takes an existing price. Whether the limit includes the venue's fee. Which exchanges a limit across exchanges may use.
-
-    Guide: [Limit orders](/trade/limit-orders) · [Sweep at your limit price](/trade/route-across-venues#sweep-several-venues)
-  </Accordion>
-
-  <Accordion title="Triggered: stop, take-profit, trailing stop">
-    **Best for:** limiting a loss, locking in a gain, or protecting a gain while the price keeps moving your way.
-
-    **How it works:** The order waits for its trigger price, then sends a market or a limit order. The venue holds it where the venue offers that type. Otherwise TetraFi watches the venue's live book and sends the order when the trigger is crossed, checking the venue's price band again before it sends. A trailing stop moves its trigger only in your favour and fires when the price turns by your distance.
-
-    **What you control:** the trigger price and the price it watches: bid, ask, mid or last. What it sends: a market order, protected by default by your workspace's slippage from the trigger, or a limit order. An expiry. For a trailing stop, the distance in basis points or in price, and an optional price at which it starts trailing.
-
-    Guide: [Stops, take-profits and trailing stops](/trade/stop-orders)
-  </Accordion>
-
-  <Accordion title="Scheduled: TWAP">
-    **Best for:** a large order spread over time, to reduce its impact on the market.
-
-    **How it works:** TetraFi sends one slice at placement, then one at every interval until the time is up. Each slice is a market order that fills now within its protection, or not at all. What a slice leaves unfilled is spread over the slices still to come. The funds for the whole amount are held until the schedule ends.
-
-    **What you control:** the interval, from 10 seconds to a day, and the duration, up to seven days. Each slice's slippage tolerance. You can change a running schedule: its end time, the slices left or the interval.
-
-    Guide: [TWAP orders](/trade/twap)
-  </Accordion>
-
-  <Accordion title="Linked: OCO, OTO and bracket">
-    **Best for:** planning an exit, or an entry and its exits, in one instruction.
-
-    **How it works:** An order list is one parent order with full orders as its legs. In an OCO, the first leg to fill cancels the other. In an OTO, the second order is placed when the first fills. In a bracket, the entry's fill places a take-profit and a stop-loss, and the first exit to fill cancels the other. If a leg fills only in part, the others are resized, never sent twice.
-
-    **What you control:** each leg's kind and price: limit, stop, take-profit or trailing stop. For an OTO, whether the follow-up sells what the first order filled or a fixed amount. You can move a waiting leg's price; the shared amount stays as placed. Cancelling the list cancels every leg.
-
-    Guide: [Order lists](/trade/order-lists)
-  </Accordion>
-
-  <Accordion title="Time in force and good till date">
-    | Choice | The order |
-    | --- | --- |
-    | Good till cancelled | Stays open until it fills or you cancel it. |
-    | Good till date | Rests until a time you set, up to 30 days ahead or the venue's shorter limit. |
-    | Immediate-or-cancel | Fills what it can now; the rest is cancelled. |
-    | Fill-or-kill | Fills in full now, or not at all. |
-    | Post-only | Rests on the book and never takes an existing price. |
-
-    A market order never rests: it is always immediate-or-cancel or fill-or-kill.
-  </Accordion>
-</AccordionGroup>
-
-## Protections
-
-Every order that takes a price carries a worst price, and TetraFi turns it into a limit the venue enforces.
-
-| Protection | What it does |
+| Decision | Choices |
 | --- | --- |
-| **Slippage tolerance** | Caps how far the fill may be from the price you saw, in basis points, or as a minimum receive or a maximum pay. Your workspace sets a default and, if it wants, a maximum. |
-| **Protected market orders** | With a protection, the order is a limit at your worst price, fill-or-kill unless you choose immediate-or-cancel. Stops are protected by default. |
-| **Venue price bands** | An order that would land outside the venue's price band is refused before it is sent, with the band and what to change. |
-| **High slippage** | A tolerance more than 10% from the estimate needs an explicit acknowledgement from a person. |
-| **Your own trading limits** | A per-trade or daily limit, per workspace or per venue, if your workspace opts in. Over it, nothing is sent. |
-| **Venue minimums** | Each venue's own minimum applies. A remainder below every venue's minimum is never sent. |
+| Where to send it | One account, best eligible venue or a protected split |
+| How long to wait | Immediate or cancel, fill or kill, good till cancelled or a specific expiry |
+| What releases it | Reference price, trigger level, direction or trailing distance |
+| How to protect it | Limit price, post-only where supported, minimum receive, maximum pay or slippage |
+| How orders relate | Scheduled slices, alternative exits or a follow-up after a fill |
 
-<AccordionGroup>
-  <Accordion title="What the order read shows about protection">
-    Each order records what you asked, what happened and the difference, with the reason when TetraFi can prove it: whole lots, a better price than your protection, a part not filled, or the venue's price band.
-  </Accordion>
-</AccordionGroup>
+Not all combinations are valid. Venue minimums, price bands, available funding and any limits your workspace sets still apply. A protected order may fill only partly or not at all.
 
-## Managing orders
+[Choose an order type](/trade/order-types) · [Set price protection](/trade/slippage) · [Manage working orders](/execution/order-management)
 
-Every order can be followed, changed, cancelled or recovered through the same API and app, and every change is on its record.
+**Show us the instruction your desk works manually.**
 
-| Action | What you get |
-| --- | --- |
-| **Adjust** | Change a limit's price or size, a waiting stop's trigger or distance, or a running TWAP's schedule, without cancelling. Each order says which changes it takes now, and whether the venue keeps its place in the queue. |
-| **Cancel** | Cancel one order, every order, or those of one account or one pair, up to 500 at a time. A cancel works even while trading is frozen or an account is paused. |
-| **Retry safely** | Resend an order with the same idempotency key and it is never placed twice. A lost answer is found again by its quote. |
-| **Finish a two-leg route** | A route that stopped halfway holds its middle asset. You complete it, sell it back, or keep it. |
-| **Follow it** | One lifecycle for every type. An unknown outcome is reconciled with the venue, never guessed. Webhooks and a WebSocket push each change. |
-| **Read its history** | Every change an order went through is one numbered event, with who acted: a person, an API key, TetraFi or the venue. Fills the venue later corrects keep their original row. |
-
-## Go deeper
-
-<CardGroup cols={3}>
-  <Card title="Order types" icon="list-check" href="/trade/order-types">Pick the right type, and see where each is offered.</Card>
-  <Card title="Slippage and exact amounts" icon="scale-balanced" href="/trade/slippage">How protection becomes the price sent.</Card>
-  <Card title="Order lifecycle" icon="route" href="/trade/order-status">Every status, and when an order is final.</Card>
-  <Card title="Adjust an order" icon="pen" href="/trade/adjust-order">Change price, size, trigger or schedule.</Card>
-  <Card title="Cancel an order" icon="ban" href="/trade/cancel-order">One, many, or a held route.</Card>
-  <Card title="Read an order's history" icon="clock-rotate-left" href="/trade/read-orders#read-an-order’s-history">Every change, and who made it.</Card>
-</CardGroup>
-
-[API reference: orders](/api-reference/intros/orders)
-
-## Next
-
-<CardGroup cols={2}>
-  <Card title="Smart routing" icon="shuffle" href="/execution/smart-routing">One order across your exchanges.</Card>
-  <Card title="Settlement and credit" icon="scale-balanced" href="/execution/settlement-and-credit">How each trade is paid for and settles.</Card>
-</CardGroup>
+<Demo />
