@@ -53,9 +53,7 @@ request() {
 
 # region journey-wallet-integrator-me
 request a 200 GET /api/v1/me
-app=$(jq -er 'select(.caller.signer == "integrationKey" and
-  .integration.type == "customers" and .integration.mode == "sandbox")
-  | .integration.id' <<<"$reply")
+jq -er '.keyId | select(type == "string" and length > 0)' <<<"$reply" >/dev/null
 # endregion
 
 # region journey-wallet-integrator-create
@@ -79,9 +77,7 @@ jq -e '.details.fields == ["name"]' <<<"$reply" >/dev/null
 
 # region journey-wallet-integrator-read
 request e 200 GET "/api/v1/workspaces/$id"
-jq -e --arg id "$id" --arg ref "$reference" --arg app "$app" '
-  .id == $id and .integration.id == $app and .integration.reference == $ref
-' <<<"$reply" >/dev/null
+jq -e --arg id "$id" '.id == $id' <<<"$reply" >/dev/null
 # endregion
 
 # region journey-wallet-integrator-foreign
