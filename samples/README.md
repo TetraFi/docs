@@ -32,14 +32,15 @@ A page that reads a stream (`Accept: text/event-stream`) also shows **Set up the
 (`snippets/samples/stream-helper.mdx`): `stream(method, path, body)` in Python and Node.js signs the
 same way and yields each event; cURL needs none, since `tetrafi` passes `-N` and the header to curl.
 
-**A helper is allowed only if its full source is on the same page, or one click away, and is under about
-25 lines.** A sample never calls anything else that the page does not show.
+**Show the full helper on the same page or one click away.** The toggle counts the longest language
+tab automatically (currently 61 lines for the request helper). A sample never calls anything else
+that the page does not show.
 
-- The Python and Node.js helpers are the `call` the Quickstart's first step defines, byte for byte;
-  `sync-samples` fails with `HELPER_DRIFT` when they differ. The Quickstart's cURL steps inline the same
-  signing lines at each call.
-- Each helper checks itself against the published test values (`sign-requests.mdx`, Test values) with
-  `--self-test`; `npm test` runs all three.
+- Step 1 of the Quickstart defines `tetrafi` for cURL and `call` for Python and Node.js. Steps 2 to 4
+  reuse those helpers. `sync-samples` fails with `HELPER_DRIFT` if any helper differs from its source.
+- `npm test` checks all three helpers, all three Quickstarts and both standalone signers against the
+  published test values (`sign-requests.mdx`, Test values). The checks run offline.
+- Save `http/request-helper.sh` beside any downloaded shell recipe. The recipe sources it locally.
 
 ## Files
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Save request-helper.sh in the same folder as this script.
 # Trade history: one list of your workspace's trades, the orders you placed through the API and the
 # trades on your exchange accounts alike, paged with a cursor. Reads only.
 #
@@ -12,6 +13,13 @@
 # it checks.
 set -euo pipefail
 
+helper="$(dirname "$0")/request-helper.sh"
+if [[ ! -f $helper || ! -r $helper ]]; then
+  echo 'Save request-helper.sh beside this script: https://github.com/TetraFi/docs/blob/main/samples/http/request-helper.sh' >&2
+  exit 1
+fi
+source "$helper"
+
 : "${TETRAFI_BASE_URL:?Set TETRAFI_BASE_URL}"
 : "${TETRAFI_API_KEY:?Set TETRAFI_API_KEY}"
 : "${TETRAFI_WORKSPACE_ID:?Set TETRAFI_WORKSPACE_ID}"
@@ -20,7 +28,6 @@ set -euo pipefail
 # Sends one request and prints the response body. On an error status it also prints the body to
 # stderr and returns 1. With TETRAFI_SIGNING_SECRET set, it signs the request. With HEADERS_FILE,
 # the response headers are written there.
-source "$(dirname "$0")/request-helper.sh"
 tetrafi() { tetrafi_checked "$@"; }
 
 fail() { echo "{\"error\":\"$1\"}" >&2; exit 1; }

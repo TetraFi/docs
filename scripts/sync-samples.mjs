@@ -11,7 +11,7 @@
 // A step's answer, samples/answers/<name>.json, follows its code group as "Answer" ("Answer
 // (shortened)" when it holds a `…` line). Its first line, `// <where it came from>`, is kept in the
 // generated header only. A helper region (`request-helper`, `stream-helper`) renders inside the
-// toggle "Set up the <name> helper (N lines)"; the request helper must stay identical to the `call` the
+// toggle "Set up the <name> helper (N lines)"; the request helper must stay identical to the one the
 // Quickstart's first step defines (HELPER_DRIFT otherwise). Rules: samples/README.md.
 //
 //   node scripts/sync-samples.mjs           write snippets
@@ -98,12 +98,12 @@ for (const source of SOURCES) {
   }
 }
 
-// The helper the guides show once per page is the Quickstart's own `call`, byte for byte.
+// Each guide shows the Quickstart's own `tetrafi` or `call`, byte for byte.
 const HELPER = 'request-helper';
 const HELPER_TWIN = 'first-call-me';
 for (const helper of byName.get(HELPER) ?? []) {
   const twin = (byName.get(HELPER_TWIN) ?? []).find((e) => e.lang === helper.lang);
-  if (helper.lang !== 'bash' && (!twin || !twin.code.includes(helper.code))) {
+  if (!twin || !twin.code.includes(helper.code)) {
     throw new Error(`HELPER_DRIFT ${helper.lang}: ${HELPER} must appear unchanged in ${HELPER_TWIN}`);
   }
 }

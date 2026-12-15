@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Save request-helper.sh in the same folder as this script.
 # Recipe: move USDC from one chain to another with an API key. Find USDC's chains, quote a
 # cross-chain move, order a quote TetraFi executes from your organisation wallet, and follow
 # it until it ends.
@@ -20,13 +21,19 @@
 # error body and exits 1.
 set -euo pipefail
 
+helper="$(dirname "$0")/request-helper.sh"
+if [[ ! -f $helper || ! -r $helper ]]; then
+  echo 'Save request-helper.sh beside this script: https://github.com/TetraFi/docs/blob/main/samples/http/request-helper.sh' >&2
+  exit 1
+fi
+source "$helper"
+
 : "${TETRAFI_BASE_URL:?Set TETRAFI_BASE_URL}"
 : "${TETRAFI_API_KEY:?Set TETRAFI_API_KEY}"
 
 # tetrafi METHOD PATH [BODY] [HEADER]
 # Sends one request and prints the response body. On an error status it also prints
 # the body to stderr and returns 1. With TETRAFI_SIGNING_SECRET set, it signs the request.
-source "$(dirname "$0")/request-helper.sh"
 tetrafi() { tetrafi_checked "$@"; }
 
 # quote BODY: POST /api/v1/quotes. You may send one live quote request every 3 seconds;

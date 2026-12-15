@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Save request-helper.sh in the same folder as this script.
 # Trading source and funding: read the trading wallets the key may name (sourceOptions), quote with
 # one named per chain (source.tradingWallets), and read where each quote trades from and how it is
 # funded. Without a granted wallet, it prints what each on-chain venue says instead.
@@ -15,13 +16,19 @@
 # source or delivery is printed as its error code, because a refusal is an answer you act on.
 set -euo pipefail
 
+helper="$(dirname "$0")/request-helper.sh"
+if [[ ! -f $helper || ! -r $helper ]]; then
+  echo 'Save request-helper.sh beside this script: https://github.com/TetraFi/docs/blob/main/samples/http/request-helper.sh' >&2
+  exit 1
+fi
+source "$helper"
+
 : "${TETRAFI_BASE_URL:?Set TETRAFI_BASE_URL}"
 : "${TETRAFI_API_KEY:?Set TETRAFI_API_KEY}"
 
 # tetrafi METHOD PATH [BODY] [HEADER]
 # Sends one request and prints the response body. On an error status it also prints
 # the body to stderr and returns 1. With TETRAFI_SIGNING_SECRET set, it signs the request.
-source "$(dirname "$0")/request-helper.sh"
 tetrafi() { tetrafi_checked "$@"; }
 
 # quote_request BODY
