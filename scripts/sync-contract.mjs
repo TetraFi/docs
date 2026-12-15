@@ -6,7 +6,7 @@
 //   - tetrafi-rfq/docs/api/integrator/error-codes.json → reference/error-codes.mdx (overview), reference/errors/<area>.mdx,
 //     reference/source-reasons.mdx, reference/read-values.mdx and error-anchor.js (old #<CODE> links)
 //   - tetrafi-rfq/docs/api/openapi.json, its x-tetrafi-webhook-event-catalogue → reference/webhook-events.mdx
-//   - tetrafi-contracts/deployments/mainnet.json  → snippets/generated/networks.mdx (supported-chains.mdx)
+//   - tetrafi-contracts/deployments/mainnet.json  → snippets/generated/networks.mdx (execution/venues.mdx)
 // TETRAFI_RFQ_API_DOCS overrides the source directory; TETRAFI_REGISTRY_FILE the registry file.
 //
 //   node scripts/sync-contract.mjs           write
