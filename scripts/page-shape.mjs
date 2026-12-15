@@ -75,7 +75,7 @@ const root = process.env.TETRAFI_DOCS_ROOT ?? path.resolve(import.meta.dirname, 
 const update = process.argv.includes('--update');
 const PAGE_BUDGET = 350;
 const TYPE_BUDGETS = { quickstart: 600, 'how-to': 600, concept: 900, recipe: 900 };
-const GROUP_TYPES = { 'Get started': 'how-to', Concepts: 'concept', 'How-to': 'how-to', Trade: 'how-to', Recipes: 'recipe' };
+const GROUP_TYPES = { 'Get started': 'how-to', Integrations: 'how-to', Concepts: 'concept', 'How-to': 'how-to', Trade: 'how-to', Recipes: 'recipe' };
 // Each topic group's first page: what the group's pages are, when to choose each, and the rules they share.
 export const HUBS = {
   'Prices and quotes': 'search/firmness-and-lifetime',
@@ -87,6 +87,7 @@ export const HUBS = {
 };
 // A page of rules other pages link to reads concept first; its type is concept wherever it sits.
 const PAGE_TYPES = {
+  'integrations/overview': 'concept',
   quickstart: 'quickstart', overview: 'concept', 'trade/errors': 'concept', 'trade/slippage': 'concept',
   'search/price-books': 'concept', 'search/quote-sources': 'concept', 'trade/signing-steps': 'concept',
   ...Object.fromEntries(Object.values(HUBS).map((page) => [page, 'concept'])),
