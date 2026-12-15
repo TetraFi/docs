@@ -32,10 +32,18 @@ function signedRequest(method, path, body, extra) {
     lines.push(headers['X-Nonce']);
   }
   lines.push(method, path, createHash('sha256').update(data).digest('hex'));
-  for (const [name, value] of Object.entries(headers)) {
-    if (name.toLowerCase() === 'on-behalf-of') {
-      lines.push(`on-behalf-of:${value}`);
+  const names = Object.keys(headers).filter(
+    name => name.toLowerCase() === 'on-behalf-of');
+  if (names.length > 1) throw new Error('Send On-Behalf-Of only once');
+  if (names.length) {
+    const raw = headers[names[0]];
+    const value = typeof raw === 'string' ? raw.replace(/^[ \t]+|[ \t]+$/g, '')
+      : '';
+    if (!/^[!-~]{1,128}$/.test(value)) {
+      throw new Error('On-Behalf-Of needs 1–128 visible ASCII characters');
     }
+    headers[names[0]] = value;
+    lines.push(`on-behalf-of:${value}`);
   }
   const secret = Buffer.from(process.env.TETRAFI_SIGNING_SECRET, 'hex');
   headers['X-Signature'] = createHmac('sha256', secret)
@@ -104,6 +112,20 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv.includes(
   assert.equal(write.headers['X-Signature'], 'e4312b6ec4b1f791423d2d528ae37364e252d8afd9873401cfddeaace7ed72c0');
   assert.equal(customer.headers['X-Signature'], '6e93c50c23e69e1158b1fa011e7229c5d5a9b398e4db854bd8840934f4e3eb73');
   assert.equal(customer.headers['On-Behalf-Of'], 'customer_example');
+  for (const value of ['   customer_example', '\tcustomer_example', 'customer_example ']) {
+    await call('POST', '/api/v1/orders', example, { 'On-Behalf-Of': value });
+    assert.equal(sent.at(-1).headers['On-Behalf-Of'], 'customer_example');
+    assert.equal(sent.at(-1).headers['X-Signature'], customer.headers['X-Signature']);
+  }
+  const before = sent.length;
+  for (const headers of [
+    { 'On-Behalf-Of': 'one', 'on-behalf-of': 'two' },
+    ...['x'.repeat(129), '', ' \t', 'x y', 'x\ny', 'é', ['one', 'two']]
+      .map(value => ({ 'On-Behalf-Of': value })),
+  ]) {
+    await assert.rejects(call('POST', '/api/v1/orders', example, headers), /On-Behalf-Of/);
+    assert.equal(sent.length, before);
+  }
   console.log(write.headers['X-Signature'], customer.headers['X-Signature']);
   // The stream helper signs the same read the same way, and reads its events.
   globalThis.fetch = async (url, init) => {

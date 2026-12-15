@@ -16,42 +16,61 @@ tetrafi() {
   signed_curl "$@" || return
   echo
 }
-signed_curl() {
+signed_curl() (
+  set -o pipefail
+  local LC_ALL=C
   local method=$1 path=$2 body=${3:-} ts nonce body_sha sig signed
-  local arg header prev= value
-  local args=(-H "X-API-Key: $TETRAFI_API_KEY" "${@:4}")
-  ts=$(date +%s)
+  local header value= blank=$' \t'
+  local args=(-H "X-API-Key: $TETRAFI_API_KEY")
+  ts=$(date +%s) || return 1
+  [[ -n $ts ]] || return 1
   signed=$ts
   if [[ $method != GET ]]; then # a write signs a fresh nonce too
-    nonce=$(openssl rand -base64 18 | tr '+/' '-_' | tr -d '=')
+    nonce=$(openssl rand -base64 18 | tr '+/' '-_' | tr -d '=') || return 1
+    [[ -n $nonce ]] || return 1
     signed+=$'\n'$nonce
     args+=(-H "X-Nonce: $nonce")
   fi
-  body_sha=$(printf '%s' "$body" | openssl dgst -sha256 -r | cut -d' ' -f1)
+  body_sha=$(printf '%s' "$body" | openssl dgst -sha256 -r |
+    cut -d' ' -f1) || return 1
+  [[ -n $body_sha ]] || return 1
   signed+=$'\n'$method$'\n'$path$'\n'$body_sha
-  for arg in "${@:4}"; do
-    case $prev:$arg in
-      -H:*|--header:*) header=$arg ;;
-      *:-H?*) header=${arg#-H} ;;
-      *:--header=*) header=${arg#--header=} ;;
-      *) header= ;;
+  shift "$(( $# < 3 ? $# : 3 ))"
+  while (( $# )); do
+    case $1 in
+      -H|--header) shift; header=${1:?Missing header} ;;
+      -H?*) header=${1#-H} ;;
+      --header=*) header=${1#--header=} ;;
+      *) args+=("$1"); shift; continue ;;
     esac
-    prev=$arg
+    shift
     case $header in
-      [Oo][Nn]-[Bb][Ee][Hh][Aa][Ll][Ff]-[Oo][Ff]:?*)
+      [Oo][Nn]-[Bb][Ee][Hh][Aa][Ll][Ff]-[Oo][Ff][:\;]*)
+        if [[ -n $value ]]; then
+          echo 'Send On-Behalf-Of only once' >&2; return 1
+        fi
         value=${header#*:}
-        signed+=$'\n'"on-behalf-of:${value# }" ;;
+        value=${value#"${value%%[!$blank]*}"}
+        value=${value%"${value##*[!$blank]}"}
+        if [[ $header != *:* || ! $value =~ ^[[:graph:]]{1,128}$ ]]; then
+          echo 'On-Behalf-Of needs 1–128 visible ASCII characters' >&2
+          return 1
+        fi
+        signed+=$'\n'"on-behalf-of:$value"
+        header="On-Behalf-Of: $value" ;;
     esac
+    args+=(-H "$header")
   done
   sig=$(printf '%s' "$signed" |
     openssl dgst -sha256 -mac HMAC -r \
-      -macopt "hexkey:$TETRAFI_SIGNING_SECRET" | cut -d' ' -f1)
+      -macopt "hexkey:$TETRAFI_SIGNING_SECRET" | cut -d' ' -f1) || return 1
+  [[ -n $sig ]] || return 1
   if [[ -n $body ]]; then
     args+=(-H 'Content-Type: application/json' --data-raw "$body")
   fi
   curl -sS -X "$method" "${TETRAFI_BASE_URL:-https://api.tetrafi.io}$path" \
     -H "X-Timestamp: $ts" -H "X-Signature: $sig" "${args[@]}"
-}
+)
 # endregion
 
 # region stream-helper
@@ -103,6 +122,36 @@ test_signing() (
   if grep -qi '^on-behalf-of:' <<<"$write_sent"; then exit 1; fi
   grep -qx 'X-Signature: 6e93c50c23e69e1158b1fa011e7229c5d5a9b398e4db854bd8840934f4e3eb73' <<<"$customer_sent"
   grep -qx 'On-Behalf-Of: customer_example' <<<"$customer_sent"
+  for value in '   customer_example' $'\tcustomer_example' 'customer_example '; do
+    sent=$(tetrafi POST /api/v1/orders "$body" -H "On-Behalf-Of:$value")
+    [[ $sent == "$customer_sent" ]] || { echo 'Whitespace mismatch' >&2; exit 1; }
+  done
+  # curl prints its arguments, so any call leaves output even on a failure.
+  refused() {
+    local output
+    if output=$("$@" 2>/dev/null); then echo 'Expected refusal' >&2; exit 1; fi
+    [[ -z $output ]] || { echo 'curl called after refusal' >&2; exit 1; }
+  }
+  refused tetrafi POST /api/v1/orders "$body" -H 'On-Behalf-Of: one' --header 'on-behalf-of: two'
+  for value in "$(printf '%0129d' 0)" '' $' \t' 'x y' $'x\ny' 'é'; do
+    refused tetrafi POST /api/v1/orders "$body" -H "On-Behalf-Of:$value"
+  done
+  (
+    set +o pipefail
+    openssl() {
+      if [[ $1 == rand ]]; then stage=nonce
+      elif [[ $* == *HMAC* ]]; then stage=hmac
+      else stage=digest; fi
+      if [[ $stage == "$fail_at" ]]; then printf 'unexpected output'; return 1; fi
+      command openssl "$@"
+    }
+    for fail_at in nonce digest hmac; do
+      refused tetrafi POST /api/v1/orders "$body"
+      refused tetrafi_checked POST /api/v1/orders "$body"
+    done
+    date() { return 1; }
+    refused tetrafi GET /api/v1/me
+  )
   # Exercise the older recipes' header argument and HTTP status handling too.
   curl() { printf '%s\n' "$@" 200; }
   checked=$(tetrafi_checked POST /api/v1/orders "$body" 'on-behalf-of:customer_example')

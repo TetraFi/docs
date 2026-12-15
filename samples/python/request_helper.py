@@ -29,9 +29,17 @@ def signed_request(method, path, body, headers):
         h["X-Nonce"] = secrets.token_urlsafe(18)
         lines.append(h["X-Nonce"])
     lines += [method, path, hashlib.sha256(data).hexdigest()]
-    for name, value in h.items():
-        if name.lower() == "on-behalf-of":
-            lines.append("on-behalf-of:" + value)
+    names = [name for name in h if name.lower() == "on-behalf-of"]
+    if len(names) > 1:
+        raise ValueError("Send On-Behalf-Of only once")
+    if names:
+        raw = h[names[0]]
+        value = raw.strip(" \t") if isinstance(raw, str) else ""
+        visible = all("!" <= c <= "~" for c in value)
+        if not visible or not 1 <= len(value) <= 128:
+            raise ValueError("On-Behalf-Of: use 1-128 visible ASCII characters")
+        h[names[0]] = value
+        lines.append("on-behalf-of:" + value)
     secret = bytes.fromhex(os.environ["TETRAFI_SIGNING_SECRET"])
     signed = "\n".join(lines).encode()
     h["X-Signature"] = hmac.new(secret, signed, hashlib.sha256).hexdigest()
@@ -104,6 +112,21 @@ if __name__ == "__main__" and "--self-test" in sys.argv:
     assert "On-behalf-of" not in write
     assert customer["X-signature"] == "6e93c50c23e69e1158b1fa011e7229c5d5a9b398e4db854bd8840934f4e3eb73"
     assert customer["On-behalf-of"] == "customer_example"
+    for value in ("   customer_example", "\tcustomer_example", "customer_example "):
+        call("POST", "/api/v1/orders", example, {"On-Behalf-Of": value})
+        assert SENT[-1].get_header("On-behalf-of") == "customer_example"
+        assert SENT[-1].get_header("X-signature") == customer["X-signature"]
+    before = len(SENT)
+    invalid = ["x" * 129, "", " \t", "x y", "x\ny", "é", ["one", "two"]]
+    for headers in [{"On-Behalf-Of": "one", "on-behalf-of": "two"},
+                    *({"On-Behalf-Of": value} for value in invalid)]:
+        try:
+            call("POST", "/api/v1/orders", example, headers)
+        except ValueError as error:
+            assert "On-Behalf-Of" in str(error)
+        else:
+            raise AssertionError("invalid On-Behalf-Of accepted")
+        assert len(SENT) == before
     print(write["X-signature"], customer["X-signature"])
     assert SENT[1].data == b'{"kind":"market","marketQuoteId":"mq_example","minReceive":{"asset":"USDT","amount":"9.95"}}'
     # The stream helper signs the same read the same way, and reads its events.

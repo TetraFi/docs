@@ -27,42 +27,61 @@ tetrafi() {
   signed_curl "$@" || return
   echo
 }
-signed_curl() {
+signed_curl() (
+  set -o pipefail
+  local LC_ALL=C
   local method=$1 path=$2 body=${3:-} ts nonce body_sha sig signed
-  local arg header prev= value
-  local args=(-H "X-API-Key: $TETRAFI_API_KEY" "${@:4}")
-  ts=$(date +%s)
+  local header value= blank=$' \t'
+  local args=(-H "X-API-Key: $TETRAFI_API_KEY")
+  ts=$(date +%s) || return 1
+  [[ -n $ts ]] || return 1
   signed=$ts
   if [[ $method != GET ]]; then # a write signs a fresh nonce too
-    nonce=$(openssl rand -base64 18 | tr '+/' '-_' | tr -d '=')
+    nonce=$(openssl rand -base64 18 | tr '+/' '-_' | tr -d '=') || return 1
+    [[ -n $nonce ]] || return 1
     signed+=$'\n'$nonce
     args+=(-H "X-Nonce: $nonce")
   fi
-  body_sha=$(printf '%s' "$body" | openssl dgst -sha256 -r | cut -d' ' -f1)
+  body_sha=$(printf '%s' "$body" | openssl dgst -sha256 -r |
+    cut -d' ' -f1) || return 1
+  [[ -n $body_sha ]] || return 1
   signed+=$'\n'$method$'\n'$path$'\n'$body_sha
-  for arg in "${@:4}"; do
-    case $prev:$arg in
-      -H:*|--header:*) header=$arg ;;
-      *:-H?*) header=${arg#-H} ;;
-      *:--header=*) header=${arg#--header=} ;;
-      *) header= ;;
+  shift "$(( $# < 3 ? $# : 3 ))"
+  while (( $# )); do
+    case $1 in
+      -H|--header) shift; header=${1:?Missing header} ;;
+      -H?*) header=${1#-H} ;;
+      --header=*) header=${1#--header=} ;;
+      *) args+=("$1"); shift; continue ;;
     esac
-    prev=$arg
+    shift
     case $header in
-      [Oo][Nn]-[Bb][Ee][Hh][Aa][Ll][Ff]-[Oo][Ff]:?*)
+      [Oo][Nn]-[Bb][Ee][Hh][Aa][Ll][Ff]-[Oo][Ff][:\;]*)
+        if [[ -n $value ]]; then
+          echo 'Send On-Behalf-Of only once' >&2; return 1
+        fi
         value=${header#*:}
-        signed+=$'\n'"on-behalf-of:${value# }" ;;
+        value=${value#"${value%%[!$blank]*}"}
+        value=${value%"${value##*[!$blank]}"}
+        if [[ $header != *:* || ! $value =~ ^[[:graph:]]{1,128}$ ]]; then
+          echo 'On-Behalf-Of needs 1–128 visible ASCII characters' >&2
+          return 1
+        fi
+        signed+=$'\n'"on-behalf-of:$value"
+        header="On-Behalf-Of: $value" ;;
     esac
+    args+=(-H "$header")
   done
   sig=$(printf '%s' "$signed" |
     openssl dgst -sha256 -mac HMAC -r \
-      -macopt "hexkey:$TETRAFI_SIGNING_SECRET" | cut -d' ' -f1)
+      -macopt "hexkey:$TETRAFI_SIGNING_SECRET" | cut -d' ' -f1) || return 1
+  [[ -n $sig ]] || return 1
   if [[ -n $body ]]; then
     args+=(-H 'Content-Type: application/json' --data-raw "$body")
   fi
   curl -sS -X "$method" "${TETRAFI_BASE_URL:-https://api.tetrafi.io}$path" \
     -H "X-Timestamp: $ts" -H "X-Signature: $sig" "${args[@]}"
-}
+)
 tetrafi GET /api/v1/me
 # endregion
 
