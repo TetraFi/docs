@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # live-fixture: integrator-journey
-# Create a customer with a sandbox app key, then check who can read it.
+# Serve one customer with a sandbox app key: create it, read and list it, edit it,
+# pause and resume it, close it, then erase it. Check that no other app can read it.
 # Needs bash, curl 7.84+, jq, uuidgen and (for a signing key) openssl.
 # Use a fresh RUN_ID and the id of a real customer of another app.
 set -euo pipefail
@@ -90,4 +91,46 @@ foreign=$(jq -cS 'del(.requestId, .timestamp)' <<<"$reply")
 unknown=$(uuidgen)
 request g 404 GET "/api/v1/workspaces/$unknown" '' WORKSPACE_NOT_FOUND
 [[ $(jq -cS 'del(.requestId, .timestamp)' <<<"$reply") == "$foreign" ]]
+# endregion
+
+# region journey-wallet-integrator-by-reference
+request h 200 GET "/api/v1/workspaces/$reference"
+jq -e --arg id "$id" '.id == $id' <<<"$reply" >/dev/null
+# endregion
+
+# region journey-wallet-integrator-list
+request i 200 GET "/api/v1/workspaces?reference=$reference&limit=10"
+jq -e --arg id "$id" '[.items[].id] == [$id] and has("nextCursor")' \
+  <<<"$reply" >/dev/null
+# endregion
+
+# region journey-wallet-integrator-edit
+request j 200 PATCH "/api/v1/workspaces/$id" '{"name":"Renamed customer"}'
+jq -e '.name == "Renamed customer"' <<<"$reply" >/dev/null
+# endregion
+
+# region journey-wallet-integrator-standing
+request k 200 GET "/api/v1/workspaces/$id?view=full"
+jq -e '.standing.tier | type == "string"' <<<"$reply" >/dev/null
+# endregion
+
+# region journey-wallet-integrator-pause
+request l 200 POST "/api/v1/workspaces/$id/pause" '{"reason":"customerRequest"}'
+jq -e '.platformStatus == "suspended"' <<<"$reply" >/dev/null
+# endregion
+
+# region journey-wallet-integrator-resume
+request m 200 POST "/api/v1/workspaces/$id/resume"
+jq -e '.platformStatus == "active"' <<<"$reply" >/dev/null
+# endregion
+
+# region journey-wallet-integrator-close
+body=$(jq -cn --arg ref "$reference" '{confirmReference:$ref}')
+request n 200 POST "/api/v1/workspaces/$id/close" "$body"
+jq -e '.platformStatus == "deactivated"' <<<"$reply" >/dev/null
+# endregion
+
+# region journey-wallet-integrator-erase
+request o 202 POST "/api/v1/workspaces/$id/erasure-requests" "$body"
+jq -e '.status == "pending"' <<<"$reply" >/dev/null
 # endregion
