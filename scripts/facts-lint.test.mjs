@@ -47,6 +47,15 @@ test('the real facts table: 30 to 50 rows, any pending truth with no assertion, 
   assert.equal(compileFacts(real).length, real.facts.length - open.length);
 });
 
+test('catalogue coverage checks count venues, not errors about venues', () => {
+  const registry = JSON.parse(readFileSync(new URL('./structure/facts.json', import.meta.url), 'utf8'));
+  const rules = compileFacts(registry).filter((fact) => fact.id === 'venue-catalogue-coverage');
+  const check = (line) => factFindings('why-tetrafi.mdx', line, rules).length;
+  assert.equal(check('Trade at all 32 venues in the catalogue.'), 1);
+  assert.equal(check('The error catalogue gains words for 49 venue account codes.'), 0);
+  assert.equal(check('Explore 32 venues in the catalogue, including planned connections.'), 0);
+});
+
 test('the check reports and exits 0, and fails under --strict', () => {
   const root = fixture({ 'trade/a': { body: 'You can requote it for 10 minutes before it expires.' }, 'search/requote': { body: 'Home.' } }, { 'facts.json': { facts: [requote, pending] } });
   const report = run('facts-lint.mjs', root);

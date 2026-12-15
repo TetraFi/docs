@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { main, networkNamesFrom, orderTypeCount, renderHeadline, renderVenues, renderWalletProviders } from './sync-venues.mjs';
+import { main, networkNamesFrom, renderVenues, renderWalletProviders } from './sync-venues.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const committed = JSON.parse(readFileSync(path.join(root, 'scripts/data/venues.json'), 'utf8'));
@@ -13,34 +13,32 @@ const networks = networkNamesFrom(coverage);
 const fixtureCoverage = '| Network | CAIP-2 | Family | Native asset |\n| --- | --- | --- | --- |\n| Ethereum | `eip155:1` | `evm` | `ETH` |\n';
 const fixtureNetworks = networkNamesFrom(fixtureCoverage);
 const live = (over = {}) => ({ name: 'Alpha', kind: 'exchange', stage: 'live', does: ['book'], networks: [], ...over });
-const data = (venues, over = {}) => ({ schemaVersion: 1, asOf: 'December 2026', source: 'fixture', venues, alsoComing: [], ...over });
-const fixtureOpenapi = { components: { schemas: { OrderRequestBody: { discriminator: { propertyName: 'kind', mapping: { market: '#/m' } } } } } };
+const data = (venues, over = {}) => ({ schemaVersion: 1, asOf: 'December 2026', source: 'fixture', venues, ...over });
 const rowsOf = (text) => text.split('\n').filter((line) => line.startsWith('| ') && !line.startsWith('| ---')).slice(1);
 
-test('the committed data file renders 15 live (3, 4, 8) and 17 coming soon, with the exact summary', () => {
+test('every connection appears once in its own category, without presenting planned access as live', () => {
   const out = renderVenues(committed, networks);
-  assert.equal(out['venues-summary.mdx'],
-    'As of December 2026, TetraFi trades at 15 venues: 3 exchanges, 4 OTC desks and 8 on-chain venues. 17 more are coming soon.\n');
-  assert.equal(rowsOf(out['venues-exchanges.mdx']).length, 3);
-  assert.equal(rowsOf(out['venues-otc.mdx']).length, 4);
-  assert.equal(rowsOf(out['venues-onchain.mdx']).length, 8);
-  const soonNames = rowsOf(out['venues-coming-soon.mdx']).flatMap((row) => row.split(' | ')[1].replace(/ \|$/, '').split(', '));
-  assert.equal(soonNames.length, 17);
-  assert.match(out['venues-coming-soon.mdx'], /Also coming: Binance RFQ, Bybit RFQ and Kraken OTC, on venues already live\.\n$/);
-  assert.match(out['venues-onchain.mdx'], /\| Circle CCTP \| .* \| Ethereum, Arc, Solana Mainnet \(receive only\) \|/);
-  assert.match(out['venues-onchain.mdx'], /\| \*\*DEXs:\*\* Curve \|/);
+  assert.ok(!('venues-coming-soon.mdx' in out));
+  const files = { exchange: 'exchanges', otc: 'otc', fiat: 'fiat' };
+  const rows = Object.values(out).flatMap(rowsOf);
+  for (const venue of committed.venues) {
+    const matches = rows.filter((line) => line.startsWith(`| ${venue.name} |`));
+    assert.equal(matches.length, 1, venue.name);
+    assert.ok(out[`venues-${files[venue.kind] ?? 'onchain'}.mdx`].includes(matches[0]), venue.name);
+    if (venue.stage === 'comingSoon') assert.match(matches[0], /Planned/);
+  }
+  assert.doesNotMatch(out['venues-exchanges.mdx'] + out['venues-otc.mdx'], /Networks|Your venue account/);
+  assert.match(out['venues-exchanges.mdx'], /\| Binance \| .*RFQ/);
 });
 
-test('no coming-soon venue appears in a live table, and no live venue in the Coming soon table', () => {
-  const out = renderVenues(committed, networks);
-  const liveTables = ['venues-exchanges.mdx', 'venues-otc.mdx', 'venues-onchain.mdx', 'venues-fiat.mdx'].map((f) => out[f]).join('\n');
-  const cellNames = (text) => rowsOf(text).map((row) => row.split(' | ')[0].replace(/^\| (\*\*[^*]+\*\* )?/, ''));
-  const liveNames = new Set(cellNames(liveTables));
-  for (const venue of committed.venues.filter((v) => v.stage === 'comingSoon')) assert.ok(!liveNames.has(venue.name), venue.name);
-  const soon = out['venues-coming-soon.mdx'];
-  for (const venue of committed.venues.filter((v) => v.stage === 'live')) {
-    assert.ok(!rowsOf(soon).some((row) => row.split(' | ')[1].split(/, | \|/).includes(venue.name)), venue.name);
-  }
+test('on-chain categories are headings, not prefixes on the first name, and network limits survive', () => {
+  const text = renderVenues(committed, networks)['venues-onchain.mdx'];
+  assert.match(text, /^### Decentralized exchanges$/m);
+  assert.match(text, /^### On-chain market makers$/m);
+  assert.match(text, /^### Bridges$/m);
+  assert.match(text, /^### Intents networks$/m);
+  assert.match(text, /^\| Curve \|/m);
+  assert.match(text, /\| Circle CCTP \| .* \| Ethereum, Arc, Solana Mainnet \(receive only\) \|/);
 });
 
 test('an unknown kind, stage or capability, and a coming-soon venue with does, are refused', () => {
@@ -60,13 +58,12 @@ test('a network the Coverage table does not list is refused', () => {
     /VENUES_UNKNOWN_NETWORK eip155:8453/);
 });
 
-test('a kind with no live venue writes its sentence, not a table', () => {
-  const out = renderVenues(data([live()]), fixtureNetworks);
-  assert.equal(out['venues-fiat.mdx'], 'Every fiat provider and issuer is coming soon: see the list below.\n');
-  assert.equal(out['venues-otc.mdx'], 'Coming soon: see the list below.\n');
-  assert.equal(out['venues-summary.mdx'], 'As of December 2026, TetraFi trades at 1 venue: 1 exchange.\n');
-  const withFiat = renderVenues(data([live(), live({ name: 'Ramp', kind: 'fiat', does: ['firmQuote'] }), live({ name: 'Pool', kind: 'dex', does: ['swap'], networks: ['eip155:1'] })]), fixtureNetworks);
-  assert.equal(withFiat['venues-summary.mdx'], 'As of December 2026, TetraFi trades at 3 venues: 1 exchange, 1 fiat provider and 1 on-chain venue.\n');
+test('a planned-only category has a table and contributes to the directory count, an empty category does not', () => {
+  const out = renderVenues(data([live(), { name: 'Ramp', kind: 'fiat', stage: 'comingSoon' }]), fixtureNetworks);
+  assert.match(out['venues-fiat.mdx'], /\| Ramp \| Planned \|/);
+  assert.doesNotMatch(out['venues-otc.mdx'], /\|/);
+  assert.match(out['venues-summary.mdx'], /1 exchange and 1 fiat provider.*including planned connections/);
+  assert.throws(() => renderVenues(data([live({ plannedMethod: 'unknown' })]), fixtureNetworks), /unknown planned method/);
 });
 
 const fixtureSite = (venues) => {
@@ -75,8 +72,6 @@ const fixtureSite = (venues) => {
   mkdirSync(path.join(siteRoot, 'snippets/generated'), { recursive: true });
   writeFileSync(path.join(siteRoot, 'snippets/generated/networks.mdx'), fixtureCoverage);
   writeFileSync(path.join(siteRoot, 'scripts/data/venues.json'), JSON.stringify(venues));
-  mkdirSync(path.join(siteRoot, 'api-reference'), { recursive: true });
-  writeFileSync(path.join(siteRoot, 'api-reference/openapi.json'), JSON.stringify(fixtureOpenapi));
   return siteRoot;
 };
 
@@ -91,7 +86,7 @@ test('check returns 0 on a fresh render and 1 with VENUES_DRIFT after an output 
   const messages = [];
   assert.equal(main({ siteRoot, check: true, log: (line) => messages.push(line) }), 1);
   assert.ok(messages.includes('VENUES_DRIFT snippets/generated/venues-exchanges.mdx'));
-  assert.ok(messages.includes('sync-venues --check: 7 files, 1 drifted'));
+  assert.ok(messages.includes('sync-venues --check: 6 files, 1 drifted'));
   // A refusal writes nothing.
   writeFileSync(path.join(siteRoot, 'scripts/data/venues.json'), JSON.stringify(data([live({ kind: 'cex' })])));
   assert.throws(() => main({ siteRoot, check: false, log: quiet }), /VENUES_SCHEMA/);
@@ -133,7 +128,7 @@ test('wallet providers render only when their data file exists', () => {
   const siteRoot = fixtureSite(data([live()]));
   const messages = [];
   assert.equal(main({ siteRoot, check: false, log: (line) => messages.push(line) }), 0);
-  assert.ok(messages.includes('sync-venues: 7 files, 7 written'));
+  assert.ok(messages.includes('sync-venues: 6 files, 6 written'));
   writeFileSync(path.join(siteRoot, 'scripts/data/wallet-providers.json'), JSON.stringify(wallets));
   assert.equal(main({ siteRoot, check: true, log: () => {} }), 1);
   assert.equal(main({ siteRoot, check: false, log: () => {} }), 0);
@@ -142,22 +137,32 @@ test('wallet providers render only when their data file exists', () => {
     /^\{\/\* Generated by scripts\/sync-venues\.mjs from scripts\/data\/wallet-providers\.json\./);
 });
 
-test('headline counts: the committed data renders the exact line, and a missing order mapping is refused, never 0', () => {
-  const openapi = JSON.parse(readFileSync(path.join(root, 'api-reference/openapi.json'), 'utf8'));
-  const walletsData = JSON.parse(readFileSync(path.join(root, 'scripts/data/wallet-providers.json'), 'utf8'));
-  const line = renderHeadline({
-    asOf: committed.asOf,
-    venuesLive: committed.venues.filter((v) => v.stage === 'live').length,
-    orderTypes: orderTypeCount(openapi),
-    walletProvidersLive: walletsData.providers.filter((p) => p.stage === 'live').length,
-  });
-  assert.equal(line, '**As of December 2026:** 15 venues live · 10 order types · 11 wallet providers live.\n');
-  assert.equal(readFileSync(path.join(root, 'snippets/generated/headline-counts.mdx'), 'utf8').split('\n\n')[1], line);
-  assert.throws(() => orderTypeCount({ components: { schemas: {} } }), /HEADLINE_ORDER_TYPES/);
-  assert.throws(() => orderTypeCount({ components: { schemas: { OrderRequestBody: { discriminator: { mapping: {} } } } } }), /HEADLINE_ORDER_TYPES/);
-  // Without the wallet dataset the clause is left out.
-  const siteRoot = fixtureSite(data([live()]));
-  assert.equal(main({ siteRoot, check: false, log: () => {} }), 0);
-  assert.match(readFileSync(path.join(siteRoot, 'snippets/generated/headline-counts.mdx'), 'utf8'),
-    /\n\n\*\*As of December 2026:\*\* 1 venue live · 1 order type\.\n$/);
+test('catalogue breadth includes planned connections, not additional methods or only enabled venues', () => {
+  const beta = { name: 'Beta', kind: 'exchange', stage: 'comingSoon' };
+  const fiat = { name: 'Gamma', kind: 'fiat', stage: 'comingSoon' };
+  for (const second of [beta, live({ name: 'Beta' })]) {
+    const siteRoot = fixtureSite(data([live({ plannedMethod: 'RFQ' }), second, fiat]));
+    assert.equal(main({ siteRoot, check: false, log: () => {} }), 0);
+    const rendered = (name) => readFileSync(path.join(siteRoot, `snippets/generated/${name}.mdx`), 'utf8');
+    assert.match(rendered('headline-counts'), /3 venues and liquidity services.*including planned connections/);
+    assert.doesNotMatch(rendered('headline-counts'), /3 venues live/);
+    assert.equal(rowsOf(rendered('venues-exchanges')).length, 2);
+    assert.match(rendered('venues-exchanges'), /Alpha \| Order book · RFQ \(planned\)/);
+    assert.equal(rowsOf(rendered('venues-exchanges')).filter((row) => row.includes('Alpha')).length, 1);
+  }
+});
+
+test('the catalogue headline matches its snippet and only qualifies a mixed catalogue', () => {
+  const file = 'headline-counts.mdx';
+  const headline = renderVenues(committed, networks)[file];
+  assert.equal(headline, 'Explore [**34 venues and liquidity services**](/execution/venues) in the catalogue, including planned connections (December 2026).\n');
+  const out = renderVenues(committed, networks);
+  assert.match(out['venues-summary.mdx'], /13 exchanges, 6 OTC desks, 11 on-chain venues and 4 fiat providers/);
+  assert.match(out['venues-otc.mdx'], /\| SCRYPT \| Planned/);
+  assert.match(out['venues-otc.mdx'], /\| Wintermute \| Planned/);
+  assert.match(out['venues-exchanges.mdx'], /\| Bybit EU \| Planned · Spot/);
+  assert.equal(readFileSync(path.join(root, 'snippets/generated', file), 'utf8').split('\n\n')[1], headline);
+  const single = renderVenues(data([live()]), fixtureNetworks)[file];
+  assert.match(single, /1 venue or liquidity service\*/);
+  assert.doesNotMatch(single, /planned/);
 });

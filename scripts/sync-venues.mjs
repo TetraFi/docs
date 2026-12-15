@@ -3,7 +3,7 @@
 // page never types a name, stage or count by hand.
 //   scripts/data/venues.json            -> snippets/generated/venues-*.mdx (always)
 //   scripts/data/wallet-providers.json  -> snippets/generated/wallet-providers*.mdx (only when the file exists)
-//   both, plus the order kinds in api-reference/openapi.json -> snippets/generated/headline-counts.mdx (Why TetraFi)
+//   scripts/data/venues.json            -> snippets/generated/headline-counts.mdx (full catalogue, not tradable count)
 // No catalogue export exists for the docs yet; when one does, it replaces the hand-kept data files and this
 // generator keeps rendering them. --check writes nothing and returns 1 when any output is stale.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -58,25 +58,23 @@ export const CAPABILITIES = {
   burnAndMint: 'Moves USDC between chains by burn and mint',
   intentsSwap: 'Cross-chain swaps through NEAR Intents',
 };
-// The page's groups. A group with labels prints each sub-kind's label in bold on its first row.
+// One table per kind. Only wallet-based venues need a network column.
 const GROUPS = [
-  { file: 'venues-exchanges.mdx', title: 'Exchanges', kinds: ['exchange'], one: 'exchange', many: 'exchanges' },
-  { file: 'venues-otc.mdx', title: 'OTC desks', kinds: ['otc'], one: 'OTC desk', many: 'OTC desks' },
-  { file: 'venues-onchain.mdx', title: 'On-chain', kinds: ['dex', 'onchainMarketMaker', 'bridge', 'intents'], one: 'on-chain venue', many: 'on-chain venues',
-    labels: { dex: 'DEXs:', onchainMarketMaker: 'On-chain market makers:', bridge: 'Bridges:', intents: 'Intents networks:' } },
-  { file: 'venues-fiat.mdx', title: 'Fiat providers and issuers', kinds: ['fiat'], one: 'fiat provider', many: 'fiat providers',
-    empty: 'Every fiat provider and issuer is coming soon: see the list below.' },
+  { file: 'venues-exchanges.mdx', label: 'Exchange', kinds: ['exchange'], one: 'exchange', many: 'exchanges' },
+  { file: 'venues-otc.mdx', label: 'Dealer', kinds: ['otc'], one: 'OTC desk', many: 'OTC desks' },
+  { file: 'venues-onchain.mdx', label: 'Venue', kinds: ['dex', 'onchainMarketMaker', 'bridge', 'intents'], one: 'on-chain venue', many: 'on-chain venues',
+    headings: { dex: 'Decentralized exchanges', onchainMarketMaker: 'On-chain market makers', bridge: 'Bridges', intents: 'Intents networks' } },
+  { file: 'venues-fiat.mdx', label: 'Provider', kinds: ['fiat'], one: 'fiat provider', many: 'fiat providers' },
 ];
-const LIVE_FIELDS = new Set(['name', 'kind', 'stage', 'does', 'networks', 'receiveOnly']);
-const SOON_FIELDS = new Set(['name', 'kind', 'stage']);
+const SOON_FIELDS = new Set(['name', 'kind', 'stage', 'plannedMethod']);
+const LIVE_FIELDS = new Set([...SOON_FIELDS, 'does', 'networks', 'receiveOnly']);
+const PLANNED_METHODS = new Set(['RFQ', 'OTC', 'Spot', 'Order book', 'Flash Swap', 'Desk limits']);
 
 export function validateVenues(data, networkNames) {
   if (data?.schemaVersion !== 1) fail('VENUES_SCHEMA', 'schemaVersion: must be 1');
   if (typeof data.asOf !== 'string' || !data.asOf.trim()) fail('VENUES_SCHEMA', 'asOf: must be the printed month');
   if (!Array.isArray(data.venues)) fail('VENUES_SCHEMA', 'venues: must be a list');
-  if (data.alsoComing !== undefined && !(Array.isArray(data.alsoComing) && data.alsoComing.every((x) => typeof x === 'string' && x))) {
-    fail('VENUES_SCHEMA', 'alsoComing: must be a list of names');
-  }
+  if ('alsoComing' in data) fail('VENUES_SCHEMA', 'put plannedMethod on the venue it belongs to');
   const seen = new Set();
   for (const venue of data.venues) {
     const name = venue?.name;
@@ -89,6 +87,7 @@ export function validateVenues(data, networkNames) {
     for (const field of Object.keys(venue)) {
       if (!allowed.has(field)) fail('VENUES_SCHEMA', `${name}: field ${field} is not allowed on a ${venue.stage} venue`);
     }
+    if (venue.plannedMethod !== undefined && !PLANNED_METHODS.has(venue.plannedMethod)) fail('VENUES_SCHEMA', `${name}: unknown planned method`);
     if (venue.stage !== 'live') continue;
     if (!Array.isArray(venue.does) || !venue.does.length) fail('VENUES_SCHEMA', `${name}: a live venue needs does`);
     for (const id of venue.does) if (!(id in CAPABILITIES)) fail('VENUES_SCHEMA', `${name}: unknown capability ${JSON.stringify(id)}`);
@@ -108,38 +107,38 @@ const networksCell = (venue, networkNames) => (venue.networks.length
 // Returns { 'venues-summary.mdx': text, ... } without the generated header.
 export function renderVenues(data, networkNames) {
   validateVenues(data, networkNames);
-  const live = data.venues.filter((v) => v.stage === 'live');
-  const soon = data.venues.filter((v) => v.stage === 'comingSoon');
   const out = {};
+  const scope = data.venues.some((v) => v.stage !== 'live') ? ', including planned connections' : '';
+  const count = plural(data.venues.length, 'venue or liquidity service', 'venues and liquidity services');
+  out['headline-counts.mdx'] = `Explore [**${count}**](/execution/venues) in the catalogue${scope} (${data.asOf}).\n`;
 
-  // The summary names on-chain venues last: "{e} exchanges, {o} OTC desks, {f} fiat providers and {c} on-chain venues".
-  const summaryOrder = ['venues-exchanges.mdx', 'venues-otc.mdx', 'venues-fiat.mdx', 'venues-onchain.mdx']
-    .map((file) => GROUPS.find((group) => group.file === file));
-  const parts = summaryOrder.map((group) => [group, live.filter((v) => group.kinds.includes(v.kind)).length])
-    .filter(([, count]) => count > 0).map(([group, count]) => plural(count, group.one, group.many));
-  const summary = [`As of ${data.asOf}, TetraFi trades at ${plural(live.length, 'venue', 'venues')}: ${listWords(parts)}.`];
-  if (soon.length) summary.push(soon.length === 1 ? '1 more is coming soon.' : `${soon.length} more are coming soon.`);
-  out['venues-summary.mdx'] = `${summary.join(' ')}\n`;
-
+  const parts = [];
   for (const group of GROUPS) {
-    const rows = [];
+    const sections = [];
+    let size = 0;
     for (const kind of group.kinds) {
-      live.filter((v) => v.kind === kind).sort(byName).forEach((venue, index) => {
-        const label = group.labels && index === 0 ? `**${group.labels[kind]}** ` : '';
-        rows.push([`${label}${venue.name}`, venue.does.map((id) => CAPABILITIES[id]).join(' · '), networksCell(venue, networkNames)]);
+      const venues = data.venues.filter((v) => v.kind === kind).sort(byName);
+      if (!venues.length) continue;
+      size += venues.length;
+      const columns = [group.label, 'Access'];
+      if (group.headings) {
+        sections.push(`### ${group.headings[kind]}`);
+        columns.push('Networks');
+      }
+      const rows = venues.map((venue) => {
+        const live = venue.stage === 'live';
+        const access = live ? venue.does.map((id) => CAPABILITIES[id]) : ['Planned'];
+        if (venue.plannedMethod) access.push(live ? `${venue.plannedMethod} (planned)` : venue.plannedMethod);
+        const row = [venue.name, access.join(' · ')];
+        if (group.headings) row.push(live ? networksCell(venue, networkNames) : '—');
+        return row;
       });
+      sections.push(table(columns, rows));
     }
-    out[group.file] = rows.length
-      ? `${table(['Venue', 'What you can do there', 'Networks'], rows)}\n`
-      : `${group.empty ?? 'Coming soon: see the list below.'}\n`;
+    if (size) parts.push(plural(size, group.one, group.many));
+    out[group.file] = `${sections.join('\n\n') || 'No listings yet.'}\n`;
   }
-
-  const soonRows = GROUPS.map((group) => [group.title, soon.filter((v) => group.kinds.includes(v.kind)).sort(byName).map((v) => v.name)])
-    .filter(([, names]) => names.length).map(([title, names]) => [title, names.join(', ')]);
-  const soonText = [];
-  if (soonRows.length) soonText.push(table(['Kind', 'Venues'], soonRows));
-  if (data.alsoComing?.length) soonText.push(`Also coming: ${listWords(data.alsoComing)}, on venues already live.`);
-  out['venues-coming-soon.mdx'] = `${soonText.join('\n\n') || 'No more venues are announced yet.'}\n`;
+  out['venues-summary.mdx'] = `**${listWords(parts)}**${scope} (${data.asOf}).\n`;
   return out;
 }
 
@@ -195,28 +194,6 @@ export function renderWalletProviders(data) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Headline counts: one line of the figures the venue and wallet summaries print, plus the order kinds the public
-// contract accepts, so the Why TetraFi page never types a count.
-
-const HEADLINE_SNIPPET = 'snippets/generated/headline-counts.mdx';
-const OPENAPI = 'api-reference/openapi.json';
-
-export function orderTypeCount(openapi) {
-  const mapping = openapi?.components?.schemas?.OrderRequestBody?.discriminator?.mapping;
-  const count = mapping && typeof mapping === 'object' ? Object.keys(mapping).length : 0;
-  // A missing mapping is a refusal, never a printed 0.
-  if (!count) fail('HEADLINE_ORDER_TYPES', `${OPENAPI}: components.schemas.OrderRequestBody.discriminator.mapping is missing or empty`);
-  return count;
-}
-
-// walletProvidersLive is left out when the wallet-providers dataset is absent.
-export function renderHeadline({ asOf, venuesLive, orderTypes, walletProvidersLive }) {
-  const parts = [plural(venuesLive, 'venue live', 'venues live'), plural(orderTypes, 'order type', 'order types')];
-  if (walletProvidersLive !== undefined) parts.push(plural(walletProvidersLive, 'wallet provider live', 'wallet providers live'));
-  return `**As of ${asOf}:** ${parts.join(' · ')}.\n`;
-}
-
-// ---------------------------------------------------------------------------------------------------------------
 
 const DATASETS = [
   { data: 'scripts/data/venues.json', required: true, render: (data, networkNames) => renderVenues(data, networkNames) },
@@ -234,29 +211,18 @@ export function main({ siteRoot = root, check = process.argv.includes('--check')
   const networkNames = networkNamesFrom(readFileSync(networksFile, 'utf8'));
   // Render everything before writing anything, so a refusal leaves every output as it was.
   const outputs = [];
-  const loaded = {};
+
   for (const dataset of DATASETS) {
     const source = path.join(siteRoot, dataset.data);
     if (!existsSync(source)) {
       if (dataset.required) fail('VENUES_DATA_MISSING', dataset.data);
       continue;
     }
-    loaded[dataset.data] = readJson(source);
-    for (const [name, body] of Object.entries(dataset.render(loaded[dataset.data], networkNames))) {
+    const data = readJson(source);
+    for (const [name, body] of Object.entries(dataset.render(data, networkNames))) {
       outputs.push([`snippets/generated/${name}`, `${header(dataset.data)}${body}`]);
     }
   }
-  const openapiFile = path.join(siteRoot, OPENAPI);
-  if (!existsSync(openapiFile)) fail('HEADLINE_ORDER_TYPES', `${OPENAPI}: missing`);
-  const venues = loaded['scripts/data/venues.json'];
-  const wallets = loaded['scripts/data/wallet-providers.json'];
-  const headlineSources = [...Object.keys(loaded), OPENAPI];
-  outputs.push([HEADLINE_SNIPPET, `${header(listWords(headlineSources))}${renderHeadline({
-    asOf: venues.asOf,
-    venuesLive: venues.venues.filter((v) => v.stage === 'live').length,
-    orderTypes: orderTypeCount(readJson(openapiFile)),
-    walletProvidersLive: wallets ? wallets.providers.filter((p) => p.stage === 'live').length : undefined,
-  })}`]);
   const drifted = outputs.filter(([file, content]) => {
     const target = path.join(siteRoot, file);
     return !existsSync(target) || readFileSync(target, 'utf8') !== content;
