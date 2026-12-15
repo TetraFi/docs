@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 // Every source reason a published page names must be one the API declares in
-// tetrafi-rfq docs/api/integrator/error-codes.json (sourceReasons), or a public spec enum named
-// for a reason (such as WorkspaceBalancesIncompleteReason). A token counts as a reason only
+// tetrafi-rfq docs/api/integrator/error-codes.json (sourceReasons, or an error code's own
+// `reasons`: the details.reason values that code answers, such as invalidApiKey on AUTH_REQUIRED),
+// or a public spec enum named for a reason (such as WorkspaceBalancesIncompleteReason). A token counts as a reason only
 // in a reason context, so ordinary backticked words never do:
 //   - a JSON "reason": "<token>" pair;
 //   - prose "the reason `<token>`" or "reason `<token>`";
 //   - a table cell "`<status>`, `<token>`" whose status is a source outcome.
+// The changelog's generated entries are not read: they are the rfq changelog fragments verbatim, which also
+// record values on surfaces outside the integrator contract and values a later entry retires.
 // A missing or unreadable catalogue, or a site with no reasons at all, fails rather than passes.
 //
 //   node scripts/reason-coverage.mjs
@@ -13,6 +16,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { listedValues } from './open-enum.mjs';
+import { START as CHANGELOG_START, END as CHANGELOG_END } from './changelog-page.mjs';
 
 const listed = (schema) => listedValues(schema) ?? [];
 
@@ -51,7 +55,11 @@ const TOKEN = '([a-z][A-Za-z0-9]*)';
 
 export function reasonsIn(text, outcomes = OUTCOMES) {
   const found = [];
+  let generated = false;
   text.split('\n').forEach((line, index) => {
+    if (line.includes(CHANGELOG_START)) generated = true;
+    if (line.includes(CHANGELOG_END)) generated = false;
+    if (generated) return;
     const add = (token) => { if (!outcomes.has(token)) found.push({ line: index + 1, token }); };
     for (const m of line.matchAll(new RegExp(`"reason"\\s*:\\s*"${TOKEN}"`, 'g'))) add(m[1]);
     for (const m of line.matchAll(new RegExp(`\\breason \`${TOKEN}\``, 'g'))) add(m[1]);
@@ -62,7 +70,9 @@ export function reasonsIn(text, outcomes = OUTCOMES) {
 
 export function declaredReasons(json) {
   if (!Array.isArray(json?.sourceReasons) || !json.sourceReasons.length) throw new Error('REASON_CATALOGUE_UNREADABLE no sourceReasons');
-  return new Set(json.sourceReasons.map((row) => row.reason));
+  if (json.codes !== undefined && !Array.isArray(json.codes)) throw new Error('REASON_CATALOGUE_UNREADABLE codes is not a list');
+  const codeReasons = (json.codes ?? []).flatMap((row) => Array.isArray(row?.reasons) ? row.reasons.filter((value) => typeof value === 'string') : []);
+  return new Set([...json.sourceReasons.map((row) => row.reason), ...codeReasons]);
 }
 
 // Other reason enums the public spec declares, such as a list's incomplete reason, are reasons too.
@@ -105,12 +115,21 @@ export function main() {
   const spec = JSON.parse(readFileSync(path.join(path.dirname(from), 'openapi.json'), 'utf8'));
   const declared = new Set([...declaredReasons(JSON.parse(readFileSync(from, 'utf8'))), ...specReasonEnums(spec)]);
   OUTCOMES = outcomesFrom(spec);
+  // A value listed in the same spec enum as a source outcome is that enum's sibling (a compared corridor's
+  // `timedOut`, `notSent`), never a reason: a generated page lists such values side by side.
+  const siblings = new Set();
+  for (const schema of Object.values(spec?.components?.schemas ?? {})) {
+    for (const node of [schema, ...Object.values(schema?.properties ?? {})]) {
+      const values = listed(node);
+      if (values.some((value) => OUTCOMES.has(value))) values.forEach((value) => siblings.add(value));
+    }
+  }
   let seen = 0;
   let undeclared = 0;
   for (const file of publishedPages()) {
     for (const { line, token } of reasonsIn(readFileSync(path.join(root, file), 'utf8'))) {
       seen += 1;
-      if (!declared.has(token)) { undeclared += 1; console.log(`REASON_UNDECLARED ${file}:${line} ${token}`); }
+      if (!declared.has(token) && !siblings.has(token)) { undeclared += 1; console.log(`REASON_UNDECLARED ${file}:${line} ${token}`); }
     }
   }
   if (!seen) { console.log('REASON_NONE_FOUND no source reason found on any page'); return 1; }

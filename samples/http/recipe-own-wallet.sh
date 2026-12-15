@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Save request-helper.sh in the same folder as this script.
 # Recipe: move USDC between chains from a wallet whose key only you hold. Quote with the wallet's
 # address, sign the first step locally, order with it, sign each later step the order asks for, and
 # follow the order until it ends. TetraFi checks every signed step against the one it issued, then
@@ -26,6 +27,13 @@
 # body and exits 1.
 set -euo pipefail
 
+helper="$(dirname "$0")/request-helper.sh"
+if [[ ! -f $helper || ! -r $helper ]]; then
+  echo 'Save request-helper.sh beside this script: https://github.com/TetraFi/docs/blob/main/samples/http/request-helper.sh' >&2
+  exit 1
+fi
+source "$helper"
+
 : "${TETRAFI_BASE_URL:?Set TETRAFI_BASE_URL}"
 : "${TETRAFI_API_KEY:?Set TETRAFI_API_KEY}"
 : "${TETRAFI_SIGNING_SECRET:?Set TETRAFI_SIGNING_SECRET: venue trading needs request signing}"
@@ -35,39 +43,7 @@ set -euo pipefail
 # tetrafi METHOD PATH [BODY] [HEADER]
 # Sends one signed request and prints the response body. On an error status it also prints the body
 # to stderr and returns 1.
-tetrafi() {
-  local method=$1 path=$2 body=${3:-} extra=${4:-}
-  local headers=(
-    -H "X-API-Key: $TETRAFI_API_KEY"
-    -H "Accept: application/json"
-  )
-  if [[ -n $body ]]; then headers+=(-H "Content-Type: application/json"); fi
-  if [[ -n $extra ]]; then headers+=(-H "$extra"); fi
-  local timestamp digest signature canonical
-  timestamp=$(date +%s)
-  digest=$(printf '%s' "$body" | openssl dgst -sha256 -r | cut -d' ' -f1)
-  canonical=$timestamp
-  case $method in POST | PUT | PATCH | DELETE)
-    # A write carries a fresh X-Nonce (base64url, accepted once) as the second signed line.
-    local nonce
-    nonce=$(openssl rand -base64 18 | tr '+/' '-_' | tr -d '=')
-    canonical+=$'\n'$nonce
-    headers+=(-H "X-Nonce: $nonce") ;;
-  esac
-  signature=$(printf '%s\n%s\n%s\n%s' "$canonical" "$method" "$path" "$digest" \
-    | openssl dgst -sha256 -mac HMAC -macopt "hexkey:$TETRAFI_SIGNING_SECRET" -r | cut -d' ' -f1)
-  headers+=(-H "X-Timestamp: $timestamp" -H "X-Signature: $signature")
-  local response status
-  response=$(curl -sS -X "$method" "$TETRAFI_BASE_URL$path" "${headers[@]}" \
-    ${body:+--data "$body"} -w $'\n%{http_code}')
-  status=${response##*$'\n'}
-  response=${response%$'\n'*}
-  printf '%s\n' "$response"
-  if (( status >= 400 )); then
-    printf '%s\n' "$response" >&2
-    return 1
-  fi
-}
+tetrafi() { tetrafi_checked "$@"; }
 
 asset=${TETRAFI_ASSET:-USDC}
 buy_asset=${TETRAFI_BUY_ASSET:-$asset}
@@ -148,7 +124,7 @@ sign_step() {
 # want). If the chain moved since the quote, nothing is relayed and the order asks for a fresh step 1.
 raw=$(sign_step "$first_step")
 order_body=$(jq -c --arg raw "$raw" '(if .quoteId then {kind: "quote", quoteId}
-  else {kind: "market", marketQuoteId, minReceive: .minReceive.amount} end)
+  else {kind: "market", marketQuoteId, minReceive} end)
   + {firstStep: {stepId: .signing.firstStep.stepId, kind: "signedTransaction", raw: $raw}}' <<<"$quote")
 # One Idempotency-Key per order, saved with the exact body before you send it (0600, never
 # overwritten): a retry with both returns the first answer and never relays twice. If the answer is

@@ -1,0 +1,161 @@
+---
+title: "Read and list orders"
+sidebarTitle: "Read and list"
+description: "Read one order until it is final, list and filter your orders, catch up after a gap, and read an order's history."
+keywords: ["read order", "polling", "statusUrl", "list orders", "GET /orders", "clientOrderId", "quoteRequestId", "owner=me", "fills", "catch up", "sort=-updatedAt", "version", "websocket", "orders:*", "resync", "order history", "events", "seq", "actor"]
+---
+
+import RequestHelper from '/snippets/samples/request-helper.mdx';
+import OrderStatus from '/snippets/samples/order-status.mdx';
+import OrdersList from '/snippets/samples/orders-list.mdx';
+import OrderHistory from '/snippets/samples/order-history.mdx';
+
+You follow an order to its end, find the orders you placed, and rebuild your copy after a gap.
+
+**Needs:** Read orders ([permissions](/authentication#choose-key-permissions)).
+
+**In short**
+
+- Read an order again until its `terminal` field reads `true`. What each status means: [Order lifecycle](/trade/order-status).
+- List your orders with filters, and follow `nextCursor` to the last page.
+- After a gap, list by most recently updated and keep the highest `version` of each order.
+
+<View title="With the API" icon="code">
+
+## Read one order
+
+Read the order's `statusUrl`, or [`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order), until `terminal` is `true`. Between reads, wait for `next.retryAfter`, a [webhook](/trade/webhooks) or a [live update](/trade/streaming).
+
+<RequestHelper />
+
+<OrderStatus />
+
+```json Example output
+{"kind": "market", "status": "filled", "terminal": true,
+ "filledQuantity": "10", "averagePrice": {"amount": "0.9998", "base": "USDC", "quote": "USDT"},
+ "next": null, "…": "…"}
+```
+
+Lost the order id after a timeout? [Recover it by its quote](/trade/orders#recover-an-order-by-its-quote).
+
+<Accordion title="Read every fill, and every cancel you asked for">
+
+**Fills.** An order lists its latest 50 fills. To read every one, call [`GET /api/v1/orders/{orderId}/fills`](/api-reference/orders/list-order-fills).
+
+| Parameter | Use |
+| --- | --- |
+| `limit` | Fills per page, 1-100. |
+| `cursor` | The next page. |
+| `childId` | Only one venue order's fills. |
+| `sort=executedAt` | Oldest first. |
+
+**Cancels.** Each cancel you ask for is an `order_cancel_requested` event. It carries `occurredAt` and who asked. Read it at `GET /api/v1/workspaces/{workspaceId}/events?source=activity&subjectType=order&subjectId={orderId}`.
+
+</Accordion>
+
+## List your orders
+
+[`GET /api/v1/orders`](/api-reference/orders/list-orders) lists your workspace's orders, newest first, up to 20 a page. Follow `nextCursor` until it reads `null`.
+
+A filtered page can hold fewer than `limit` orders, or none, so keep paging. The page names an order it could not read in `unreachable`.
+
+<OrdersList />
+
+<Accordion title="Every filter, and what it keeps">
+
+| Filter | Keeps |
+| --- | --- |
+| `status`, `kind`, `mode`, `routing` | Those values. A comma list matches any: `status=working,partiallyFilled,pending` lists what you can still cancel or adjust. |
+| `accountId` | Orders placed through that `acct_…` account. Add `origin=external` to also get those placed there outside TetraFi. |
+| `owner=me` | Orders of the person behind your credential, from any of their keys and sessions. Tell one bot's orders apart by `placedBy.keyId` or a `clientOrderId` prefix. |
+| `clientOrderId` | The one order placed with that reference. |
+| `quoteRequestId` | Orders placed from those quote requests (`rq_…`, up to 100). One page answers whether one was placed. |
+| `sell`, `buy` | By asset. |
+| `from`, `to` | By creation time (RFC 3339). |
+| `endedFrom`, `endedTo` | Orders that ended in that window (inclusive), whenever placed. They work with `kind` and `origin` too. |
+
+</Accordion>
+
+## Catch up after a gap
+
+After a restart, a dropped connection or missed webhooks, rebuild your copy. Webhooks come at least once and in any order.
+
+<Steps>
+  <Step title="List by last change">
+    List `GET /api/v1/orders?sort=-updatedAt`. Follow `nextCursor` until an order's `updatedAt` is older than the newest you hold.
+  </Step>
+  <Step title="Replace what is newer">
+    Replace your copy of an order when the answer's `version` is higher. Add the `fills` you lack, by `fillId`.
+  </Step>
+  <Step title="Save your checkpoint">
+    Keep the newest `updatedAt` you have seen as your next checkpoint. What changes while you page comes next time.
+  </Step>
+</Steps>
+
+<Accordion title="Stay live after you catch up">
+
+- Subscribe to `orders:*` on the WebSocket. After a drop, resume with `"resumeFrom": {"stream": "os_8d1f…", "seq": 41}`.
+- The SDK's `streamOrders()` resumes for you.
+- On a `resync` frame (`reason: "resumeUnavailable"` or `missed`), run this catch-up again. Details: [Stream order changes](/trade/streaming).
+
+</Accordion>
+
+## Read an order's history
+
+[`GET /api/v1/workspaces/{workspaceId}/events`](/api-reference/activity/list-events) with `subjectType=order&subjectId=<orderId>` reads every change an order went through. Each change is one event, numbered by `data.seq` from 1 with no gaps. In the app, it is the order's **History** tab.
+
+<OrderHistory />
+
+<Accordion title="Events and who acted">
+
+- Each event's `id` is `orderHistory:<orderId>:<seq>`, and its `data` is the `OrderEvent`.
+- Events come newest first by default. Send `sort=occurredAt` to read oldest first, in `seq` order.
+- Treat an unknown `type` as another change.
+- An order your key may not read answers 404 `ORDER_NOT_FOUND`. An order with no recorded history reads as no events.
+
+| `actor.kind` | Who acted |
+| --- | --- |
+| `apiKey` | An API key, with its key id. |
+| `user` | A person of your workspace. An API key never sees their name: no id, email or IP address. |
+| `system` | TetraFi. |
+| `provider` | The venue. |
+
+</Accordion>
+
+## If it fails
+
+| Code | Why, and what to do |
+| --- | --- |
+| `404 ORDER_NOT_FOUND` | No such order in this workspace. Check the id, or recover it by its quote. |
+| `400 INVALID_REQUEST` | A filter is unknown or unreadable, or `endedFrom` is after `endedTo`. `details.field` names it. |
+| `400 CURSOR_INVALID` | The cursor came from another key or other filters. Start the list again. |
+
+Every other code: [Error codes](/reference/error-codes).
+
+</View>
+
+<View title="In the app" icon="browser">
+
+## Follow a trade in the app
+
+<Steps>
+  <Step title="Open Trade history">
+    It lists your trades, newest first. Choose **Mine** or **Workspace**, and filter by status.
+  </Step>
+  <Step title="Open a trade">
+    Its timeline shows every step of the trade, **Quote requested** through **Delivered**. [What each status means](/trade/order-status#in-the-app).
+  </Step>
+</Steps>
+
+</View>
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Receive webhooks" icon="bell" href="/trade/webhooks">
+    Get told when an order changes, then read it.
+  </Card>
+  <Card title="Trade history" icon="clock-rotate-left" href="/trade/trade-history">
+    Read one trade's settlement and failure reason.
+  </Card>
+</CardGroup>

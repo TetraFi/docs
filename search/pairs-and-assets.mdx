@@ -1,0 +1,128 @@
+---
+title: "Find pairs and assets"
+sidebarTitle: "Pairs and assets"
+description: "List the pairs your venues trade, on which networks, and the asset ids to send in a quote request."
+keywords: ["pairs", "assets", "GET /api/v1/pairs", "GET /api/v1/assets", "discovery", "asset id", "network", "CAIP-2", "constraints", "minBaseSize", "variants", "venueCode"]
+---
+
+import RequestHelper from '/snippets/samples/request-helper.mdx'
+import PairsList from '/snippets/samples/pairs-list.mdx'
+import AssetsList from '/snippets/samples/assets-list.mdx'
+
+You check that a pair trades, see where it trades, and take its asset ids for a [price](/search/prices) or a [quote](/search/how-it-works).
+
+**In short**
+
+- Read the list from the API every time. Never hardcode it: what your workspace can reach changes as venues connect.
+- A pair is directed: you sell one asset and buy the other.
+- Send the exact asset id, never the display symbol.
+
+**Needs:** Read quotes ([permissions](/authentication#choose-key-permissions)), and a connected venue account for its pairs to show ([Set up your workspace](/before-you-trade#connect-a-venue-account)).
+
+## List the pairs you can trade
+
+<Steps>
+  <Step title="Check a pair">
+    Call [`GET /api/v1/pairs`](/api-reference/trading/list-pairs) to list the directed pairs (`sell` → `buy`) your enabled venues trade. Name your sell asset, such as `sellAsset=USDC`. To check one pair, name the buy asset too. Without `buyAsset`, `GET /api/v1/pairs?sellAsset=USDC&limit=1000` lists every asset your venues buy for USDC.
+
+    <RequestHelper />
+
+    <PairsList />
+  </Step>
+  <Step title="Read its routes">
+    Each pair carries its `routes`. A route names the venue and its `location`. For an on-chain leg, it also names the networks to pin in a quote request, `sellNetwork` and `buyNetwork`.
+  </Step>
+  <Step title="Take the asset ids">
+    Call [`GET /api/v1/assets`](/api-reference/trading/list-assets) for the asset catalogue of your enabled venues. It lists each asset's variants, networks and decimals. Send the `asset` value as `sell.asset` and `buy.asset`. It is the exact registry id, and `assetSymbol` is for display only. To pin a side to a network, send a deployment's `network`.
+
+    <AssetsList />
+  </Step>
+</Steps>
+
+## Check it worked
+
+Your sell and buy assets appear in `items`, and `unreachable` is empty:
+
+```json GET /api/v1/assets (shortened)
+{
+  "items": [
+    {
+      "asset": "USDC",
+      "assetSymbol": "USDC",
+      "kind": "stablecoin",
+      "variants": [
+        {
+          "name": "USDC",
+          "kind": "native",
+          "deployments": [{ "network": "eip155:8453", "decimals": 6 }],
+          "offChainVenues": ["..."]
+        }
+      ]
+    }
+  ],
+  "unreachable": []
+}
+```
+
+- USD, USDC, USDT, EUR and EURC are separate assets. One never stands in for another.
+- When `unreachable` is not empty, the list is partial. Read it again shortly.
+- A pair that is not listed cannot be quoted yet. Its `hint` says what to connect.
+
+<Accordion title="What else an asset and a pair carry">
+
+- **`offChainVenues`** lists the eligible off-chain venues that offer that variant. Take venue ids from `sources[].venue.id`.
+- **`issuer` and `externalIds.coingecko`** say who issues the asset, such as `circle`, and give its CoinGecko id. TetraFi verifies both from a deployment address.
+- A source still being read (`notReadYet`) lists its pairs a few seconds later.
+
+</Accordion>
+
+<Accordion title="Why the list can be partial: unreachable entries">
+
+- Each `unreachable` entry has the source `venueEligibility`, and its `reason` names what could not be read.
+- A venue whose market list could not be read carries `details.ownerCode` `DISCOVERY_FAILED`.
+- When no read is pending, it carries `DISCOVERY_NOT_SCHEDULED` instead. If it persists, reconnect the venue.
+
+</Accordion>
+
+<Accordion title="A route's constraints: the venue's published sizes and steps">
+
+A route's `constraints` are what the venue publishes about the market. They are never your account's limits, and an absent figure is unknown.
+
+| Group | Fields |
+| --- | --- |
+| Sizes, in the market's `base` asset | `minBaseSize`, `maxBaseSize`, `baseIncrement`, `maxMarketBaseSize`, `maxPostOnlyBaseSize` |
+| Steps, in its `quote` asset | `quoteIncrement`, `priceTick` |
+| Price band | `priceBand`, with `up` and `down` as ratios of its reference price |
+| End of the market | `endsAt` |
+
+</Accordion>
+
+## Find one asset
+
+Add optional queries to `GET /api/v1/assets`. Filters narrow the list and never widen it.
+
+| Query | Returns |
+| --- | --- |
+| `venueId` | The assets that venue offers: a venue id such as `b2c2`, or one of its entries such as `b2c2-rfq`. |
+| `venueId` and `venueCode` | The asset that the venue's own code means: B2C2 `USC` is USDC, `USD` is the US dollar, never USDC. |
+| `network` | The assets deployed on that CAIP-2 network. |
+| `network` and `address` | The asset deployed at that address. A token the registry does not list matches nothing, whatever its symbol. |
+| `include=registry` | Adds `included.registry[<version>].value`: the registry snapshot (`version`, `snapshotHash`) the list was built from. |
+
+A filter that matches nothing returns `200` with `items: []`.
+
+## If it fails
+
+| Code | What it means | What to do |
+| --- | --- | --- |
+| `400 INVALID_REQUEST` | You sent `venueCode` without `venueId`, or `address` without `network`. `details.field` names it, and `details.reason` is `ASSET_FILTER_INCOMPLETE`. | Send both. |
+| `403 INSUFFICIENT_SCOPE` | The key lacks Read quotes. | Use a key with Read quotes. |
+
+Every other code is in [Error codes](/reference/error-codes).
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Request quotes" icon="magnifying-glass" href="/search/how-it-works">Quote a pair you found.</Card>
+  <Card title="Coverage" icon="globe" href="/supported-chains">Every network and asset class.</Card>
+</CardGroup>

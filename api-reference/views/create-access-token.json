@@ -1,0 +1,545 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "TetraFi API",
+    "version": "1.0.0-beta.1",
+    "description": "TetraFi is an API for institutional trading across on-chain and off-chain venues: discover assets, request quotes, place an order by quote id and read its status. API keys sign every request.\n\nAsset-pair quotes: every tagged union is tagged by `kind`; only the outcome of `/prices` rows and `sources[]` entries is tagged by `status`."
+  },
+  "servers": [
+    {
+      "url": "https://api.tetrafi.io",
+      "description": "Production. Uses real assets and venue accounts."
+    }
+  ],
+  "security": [
+    {
+      "api_key": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "auth",
+      "description": "Exchange service-account credentials for a token, and read the credential you are calling with: its identity, scopes and rate limits."
+    }
+  ],
+  "paths": {
+    "/api/v1/oauth/token": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Exchange client credentials for a token",
+        "description": "Exchange a service account's id and secret for a token of at most 900 seconds.",
+        "operationId": "oauth_token",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthTokenRequest"
+              },
+              "example": {
+                "grant_type": "client_credentials",
+                "client_id": "11111111-1111-4111-8111-111111111111",
+                "client_secret": "YOUR_SERVICE_ACCOUNT_API_KEY"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Short-lived service-account bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthTokenResponse"
+                },
+                "examples": {
+                  "A token for 900 seconds": {
+                    "summary": "A token for 900 seconds",
+                    "value": {
+                      "access_token": "EXAMPLE_ACCESS_TOKEN",
+                      "token_type": "Bearer",
+                      "expires_in": 900,
+                      "scope": "orders_read trades_read"
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "x-request-id": {
+                "description": "The request's id: the caller's valid `X-Request-Id`, or a generated UUID v4. Quote it when asking for support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit-Policy": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.5: quota and window in seconds, for example `100;w=60`.\n\n<details><summary>Rules</summary>\n\n- Sent on every status when a finite limiter counted the request.\n- A token-bucket limiter (the API key's, and per route such as `GET /prices`) reports its burst as the quota and the time to refill that burst at its sustained rate as the window, so `remaining` always counts against this quota: `GET /prices` (240 a minute, at most 40 at once) reads `40;w=10`, the same 4 a second.\n- The applicable policy closest to exhaustion is reported (section 3.2): lowest remaining, then longest reset.\n- On a limiter's 429 this is exactly the policy that refused; if a venue discloses no quota, the headers are absent.\n\n</details>",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.1 structured dictionary, for example `limit=100, remaining=41, reset=19`.\n\n<details><summary>Rules</summary>\n\n- Remaining is the admitted decision's headroom; reset is whole seconds until quota next becomes available, not an epoch or a promise of a full burst refill.\n- On a limiter's 429 remaining is 0 and reset equals Retry-After.\n- Accepted key, route and per-address policies are compared by lowest remaining, then longest reset.\n- A venue refusal without a known quota makes no rate-limit header claim.\n\n</details>",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_grant (no grant_type, or an unreadable form), unsupported_grant_type (a grant other than client_credentials), or unauthorized_client with error_uri naming SIGNED_KEY_NOT_EXCHANGEABLE (a key that requires request signing or holds venue trading signs each request instead)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "x-request-id": {
+                "description": "The request's id: the caller's valid `X-Request-Id`, or a generated UUID v4. Quote it when asking for support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit-Policy": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.5: quota and window in seconds, for example `100;w=60`.\n\n<details><summary>Rules</summary>\n\n- Sent on every status when a finite limiter counted the request.\n- A token-bucket limiter (the API key's, and per route such as `GET /prices`) reports its burst as the quota and the time to refill that burst at its sustained rate as the window, so `remaining` always counts against this quota: `GET /prices` (240 a minute, at most 40 at once) reads `40;w=10`, the same 4 a second.\n- The applicable policy closest to exhaustion is reported (section 3.2): lowest remaining, then longest reset.\n- On a limiter's 429 this is exactly the policy that refused; if a venue discloses no quota, the headers are absent.\n\n</details>",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.1 structured dictionary, for example `limit=100, remaining=41, reset=19`.\n\n<details><summary>Rules</summary>\n\n- Remaining is the admitted decision's headroom; reset is whole seconds until quota next becomes available, not an epoch or a promise of a full burst refill.\n- On a limiter's 429 remaining is 0 and reset equals Retry-After.\n- Accepted key, route and per-address policies are compared by lowest remaining, then longest reset.\n- A venue refusal without a known quota makes no rate-limit header claim.\n\n</details>",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "invalid_client: the client id or secret is wrong, or the key is not an active service account's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "Always sent with invalid_client (401): `Basic realm=\"oauth/token\"` (RFC 6749 section 5.2).",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "x-request-id": {
+                "description": "The request's id: the caller's valid `X-Request-Id`, or a generated UUID v4. Quote it when asking for support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit-Policy": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.5: quota and window in seconds, for example `100;w=60`.\n\n<details><summary>Rules</summary>\n\n- Sent on every status when a finite limiter counted the request.\n- A token-bucket limiter (the API key's, and per route such as `GET /prices`) reports its burst as the quota and the time to refill that burst at its sustained rate as the window, so `remaining` always counts against this quota: `GET /prices` (240 a minute, at most 40 at once) reads `40;w=10`, the same 4 a second.\n- The applicable policy closest to exhaustion is reported (section 3.2): lowest remaining, then longest reset.\n- On a limiter's 429 this is exactly the policy that refused; if a venue discloses no quota, the headers are absent.\n\n</details>",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.1 structured dictionary, for example `limit=100, remaining=41, reset=19`.\n\n<details><summary>Rules</summary>\n\n- Remaining is the admitted decision's headroom; reset is whole seconds until quota next becomes available, not an epoch or a promise of a full burst refill.\n- On a limiter's 429 remaining is 0 and reset equals Retry-After.\n- Accepted key, route and per-address policies are compared by lowest remaining, then longest reset.\n- A venue refusal without a known quota makes no rate-limit header claim.\n\n</details>",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "temporarily_unavailable: the client's current authority could not be read; retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "x-request-id": {
+                "description": "The request's id: the caller's valid `X-Request-Id`, or a generated UUID v4. Quote it when asking for support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit-Policy": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.5: quota and window in seconds, for example `100;w=60`.\n\n<details><summary>Rules</summary>\n\n- Sent on every status when a finite limiter counted the request.\n- A token-bucket limiter (the API key's, and per route such as `GET /prices`) reports its burst as the quota and the time to refill that burst at its sustained rate as the window, so `remaining` always counts against this quota: `GET /prices` (240 a minute, at most 40 at once) reads `40;w=10`, the same 4 a second.\n- The applicable policy closest to exhaustion is reported (section 3.2): lowest remaining, then longest reset.\n- On a limiter's 429 this is exactly the policy that refused; if a venue discloses no quota, the headers are absent.\n\n</details>",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.1 structured dictionary, for example `limit=100, remaining=41, reset=19`.\n\n<details><summary>Rules</summary>\n\n- Remaining is the admitted decision's headroom; reset is whole seconds until quota next becomes available, not an epoch or a promise of a full burst refill.\n- On a limiter's 429 remaining is 0 and reset equals Retry-After.\n- Accepted key, route and per-address policies are compared by lowest remaining, then longest reset.\n- A venue refusal without a known quota makes no rate-limit header claim.\n\n</details>",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ],
+        "parameters": []
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "OAuthErrorCode": {
+        "type": "string",
+        "enum": [
+          "invalid_client",
+          "invalid_grant",
+          "unsupported_grant_type",
+          "unauthorized_client",
+          "temporarily_unavailable"
+        ],
+        "x-extensible-enum": true,
+        "description": "RFC 6749 section 5.2 error identifiers, plus the standard temporary-unavailability code."
+      },
+      "OAuthErrorResponse": {
+        "type": "object",
+        "description": "An RFC 6749 error response: the token endpoint answers the standard's body, not `ApiError`.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/OAuthErrorCode",
+            "description": "The RFC 6749 error code: `invalid_client` (401), `invalid_grant`, `unsupported_grant_type` or `unauthorized_client` (400), or `temporarily_unavailable` (503)."
+          },
+          "error_description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the client was refused, when the RFC 6749 code alone does not say."
+          },
+          "error_uri": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The error-code reference for a TetraFi cause the RFC 6749 code does not name (`SIGNED_KEY_NOT_EXCHANGEABLE`)."
+          }
+        }
+      },
+      "OAuthTokenRequest": {
+        "type": "object",
+        "description": "An RFC 6749 client-credentials token request, form-encoded. Its field names are the standard's, so OAuth client libraries send it unchanged.",
+        "properties": {
+          "client_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The service account's id. Omit it when the credentials are sent with HTTP Basic."
+          },
+          "client_secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The service account's full API key (`tfk_live_…` or `tfk_test_…`). Omit it when the credentials are sent with HTTP Basic."
+          },
+          "grant_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Always `client_credentials`."
+          }
+        }
+      },
+      "OAuthTokenResponse": {
+        "type": "object",
+        "description": "An RFC 6749 access token response.",
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_in",
+          "scope"
+        ],
+        "properties": {
+          "expires_in": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds until the token expires (at most 900). Request a new one before then.",
+            "minimum": 0
+          },
+          "token_type": {
+            "type": "string",
+            "description": "Always `Bearer`."
+          },
+          "access_token": {
+            "type": "string",
+            "description": "The bearer token: send it as `Authorization: Bearer <access_token>`."
+          },
+          "scope": {
+            "type": "string",
+            "description": "The token's API scopes, space-separated."
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "api_key": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "Send the API key in `X-API-Key`. A key with signing enabled also signs every request: [Sign requests](https://tetrafi.mintlify.app/sign-requests).",
+        "x-request-signing": {
+          "algorithm": "HMAC-SHA256",
+          "secretEncoding": "hex",
+          "signatureEncoding": "hex-lower",
+          "timestampHeader": "X-Timestamp",
+          "nonceHeader": "X-Nonce",
+          "signatureHeader": "X-Signature",
+          "timestampWindowSeconds": 300,
+          "noncePattern": "^[A-Za-z0-9_-]{16,128}$",
+          "nonceRequiredMethods": [
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ],
+          "nonceFutureSkewSeconds": 10,
+          "canonicalRequest": [
+            "timestamp",
+            "nonce",
+            "method",
+            "pathWithQuery",
+            "bodySha256Hex"
+          ],
+          "canonicalRequestWithoutNonce": [
+            "timestamp",
+            "method",
+            "pathWithQuery",
+            "bodySha256Hex"
+          ],
+          "canonicalSeparator": "\n",
+          "refusal": {
+            "status": 401,
+            "error": "AUTH_REQUIRED",
+            "reasons": [
+              "signatureRequired",
+              "signatureInvalid",
+              "timestampOutOfRange",
+              "nonceRequired",
+              "nonceInvalid",
+              "signatureReplayed"
+            ]
+          },
+          "reserved": [
+            {
+              "status": 401,
+              "error": "AUTH_REQUIRED",
+              "reason": "signaturePredatesRestart"
+            },
+            {
+              "status": 429,
+              "error": "REPLAY_WINDOW_FULL"
+            }
+          ]
+        },
+        "x-tetrafi-scopes": {
+          "prices_read": {
+            "label": "Read prices",
+            "description": "Read prices and the asset catalogue."
+          },
+          "quotes_read": {
+            "label": "Read quotes",
+            "description": "Read quote requests and the quote stream."
+          },
+          "quotes_write": {
+            "label": "Write quotes",
+            "description": "Request quotes, fresh or as a requote. Needs orders_write on the same key."
+          },
+          "orders_read": {
+            "label": "Read orders",
+            "description": "Read orders and their status."
+          },
+          "orders_write": {
+            "label": "Write orders",
+            "description": "Place orders and run order preflights."
+          },
+          "venue_trades_write": {
+            "label": "Write venue trades",
+            "description": "Quote and trade on the workspace's own venue accounts. Needs a signing key with its venue switch on and a non-empty IP allowlist."
+          },
+          "trades_read": {
+            "label": "Read trades",
+            "description": "Read trades, their settlement and trade ledger events."
+          },
+          "analytics_read": {
+            "label": "Read analytics",
+            "description": "Read population analytics and workspace-wide flow totals."
+          },
+          "settlements_read": {
+            "label": "Read settlements",
+            "description": "Read settlement records, obligations, positions and OTC accounts."
+          },
+          "settlements_write": {
+            "label": "Write settlements",
+            "description": "Move OTC account funds and authorize their ledger entries, and the workspace's fiat settlement writes."
+          },
+          "settlement_pipeline_read": {
+            "label": "Read settlement pipeline",
+            "description": "Read an LP's settlement pipeline stage counts (trades:aggregate grouped by settlementStage)."
+          },
+          "settlement_reports_write": {
+            "label": "Write settlement reports",
+            "description": "Report a bank deposit or payout as an LP with no fiat API. LP workspaces only."
+          },
+          "treasury_read": {
+            "label": "Read treasury",
+            "description": "Read treasury wallets, balances, transfers and approvals."
+          },
+          "treasury_write": {
+            "label": "Write treasury",
+            "description": "Start treasury transfers. Custodian approvals still apply."
+          },
+          "compliance_read": {
+            "label": "Read compliance",
+            "description": "Read compliance events and policy, and the workspace capability snapshot (also read with capabilities_read)."
+          },
+          "compliance_write": {
+            "label": "Write compliance",
+            "description": "Change the compliance policy and act on compliance events."
+          },
+          "events_read": {
+            "label": "Read events",
+            "description": "Read the workspace activity log and highlights."
+          },
+          "exports_read": {
+            "label": "Read exports",
+            "description": "Start data and audit log exports, read their jobs and download their files."
+          },
+          "alerts_read": {
+            "label": "Read alerts",
+            "description": "Read expiry alerts (alerts with source=expiry)."
+          },
+          "capabilities_read": {
+            "label": "Read capabilities",
+            "description": "Read the workspace capability snapshot and each capability decision. The KYB record is withheld from every key."
+          },
+          "fee_schedule_read": {
+            "label": "Read fee schedule",
+            "description": "Read the workspace's effective fee schedule."
+          },
+          "profiles_read": {
+            "label": "Read profiles",
+            "description": "Read the workspace's and counterparties' public profiles."
+          },
+          "counterparties_read": {
+            "label": "Read counterparties",
+            "description": "Read the counterparty directory (counterparties with view=directory)."
+          },
+          "liquidity_provider_venues_read": {
+            "label": "Read liquidity provider venues",
+            "description": "Read the liquidity providers' venue listing."
+          },
+          "liquidity_providers_read": {
+            "label": "Read liquidity providers",
+            "description": "Read the workspace's liquidity providers, their figures and funding holds."
+          },
+          "liquidity_providers_write": {
+            "label": "Write liquidity providers",
+            "description": "Enable, disable and scope the workspace's liquidity providers."
+          },
+          "liquidity_provider_credentials_read": {
+            "label": "Read liquidity provider credentials",
+            "description": "Read the workspace's liquidity provider credential list."
+          },
+          "funding_holds_write": {
+            "label": "Write funding holds",
+            "description": "Change a liquidity provider's funding hold."
+          },
+          "provider_profile_write": {
+            "label": "Write provider profile",
+            "description": "Change the LP workspace's provider profile."
+          },
+          "relationships_read": {
+            "label": "Read relationships",
+            "description": "Read bilateral relationships, their documents and pauses."
+          },
+          "relationships_write": {
+            "label": "Write relationships",
+            "description": "Start, change, pause and resume bilateral relationships."
+          },
+          "affiliations_write": {
+            "label": "Write affiliations",
+            "description": "Read, create, update and detach broker affiliations."
+          },
+          "users_read": {
+            "label": "Read users",
+            "description": "Read the broker's users, direct users included."
+          },
+          "users_write": {
+            "label": "Write users",
+            "description": "Onboard direct users into the broker's umbrella."
+          },
+          "members_read": {
+            "label": "Read members",
+            "description": "Read workspace members and member compliance."
+          },
+          "companies_read": {
+            "label": "Read companies",
+            "description": "Read affiliated companies and sub-workspaces."
+          },
+          "companies_write": {
+            "label": "Write companies",
+            "description": "Create sub-workspaces and manage affiliations."
+          },
+          "solvers_read": {
+            "label": "Read solvers",
+            "description": "Read LP solver configuration and runtime status."
+          },
+          "solvers_write": {
+            "label": "Write solvers",
+            "description": "Change LP solver configuration."
+          },
+          "webhooks_write": {
+            "label": "Write webhooks",
+            "description": "Manage webhook endpoints, test them and read or retry their deliveries."
+          },
+          "access_requests_read": {
+            "label": "Read access requests",
+            "description": "Read your own permission requests, those waiting on you and their approvers."
+          },
+          "access_requests_write": {
+            "label": "Write access requests",
+            "description": "Ask for a permission and cancel your own request. Deciding stays with a person."
+          },
+          "admin": {
+            "label": "Admin",
+            "description": "Protocol administration routes."
+          },
+          "contract_registry_write": {
+            "label": "Write contract registry",
+            "description": "Publish, promote and reconcile the contract registry. Platform credentials only, held alone."
+          },
+          "venue_code_suggestions_write": {
+            "label": "Write venue code suggestions",
+            "description": "Replace the asset identity importer's venue code suggestions and read the venue code review list.\n\n<details><summary>Rules</summary>\n\n- Platform credentials only, held alone, always with an expiry of at most 90 days.\n- Like every key, it can also read its own identity (GET /api/v1/me).\n\n</details>"
+          }
+        }
+      },
+      "bearer_auth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "description": "A member's session token, as the app uses; integrations use an API key."
+      }
+    }
+  }
+}

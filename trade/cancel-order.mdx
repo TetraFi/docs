@@ -1,0 +1,124 @@
+---
+title: "Cancel an order"
+sidebarTitle: "Cancel"
+description: "Cancel one order or many, and decide what happens to a two-leg route that stopped halfway."
+keywords: ["cancel order", "cancel all", "orders:cancel", "clientOrderId", "pendingAction", "ORDER_NOT_CANCELLABLE", "ORDER_UNDER_REVIEW", "ORDER_IN_PROGRESS", "held route", "middleAssetHeld", "sell back", "retry order", "ROUTE_NOT_HELD"]
+---
+
+import RequestHelper from '/snippets/samples/request-helper.mdx';
+import OrderCancel from '/snippets/samples/order-cancel.mdx';
+import OrdersCancelMany from '/snippets/samples/orders-cancel-many.mdx';
+import OrderCancelRefused from '/snippets/samples/order-cancel-refused.mdx';
+import OrderCancelReplay from '/snippets/samples/order-cancel-replay.mdx';
+import OrderHeldRoute from '/snippets/samples/order-held-route.mdx';
+
+You stop an order you no longer want, or settle a two-leg route that stopped halfway.
+
+**Needs:** Submit orders ([permissions](/authentication#choose-key-permissions)), and a new `Idempotency-Key` per call, never the order's ([Retry and recover](/trade/orders)).
+
+**In short**
+
+- A working limit order stops once the venue confirms. A fill that arrives first wins.
+- An order already sent, moved or ended cannot be cancelled. TetraFi never refunds by cancelling.
+- To change an order instead, [adjust it](/trade/adjust-order).
+
+<View title="With the API" icon="code">
+
+## Cancel one order
+
+Send [`POST /api/v1/orders/{orderId}/cancel`](/api-reference/orders/cancel-order). The answer is the order. Before you send, the order's `actions.cancel` says whether a cancel works now ([Adjust an order](/trade/adjust-order#check-what-you-can-do)).
+
+| The order is | What happens |
+| --- | --- |
+| A working limit order | It answers at once with `pendingAction: "cancel"`, then reads `cancelled` once the venue confirms. A fill that arrives first wins. |
+| Never sent | It is withdrawn at once. A Basic venue trade is sent as soon as it is placed, so this is mostly an order waiting for a pay-in. |
+| Sent, moved or ended | You get `409 ORDER_NOT_CANCELLABLE`. TetraFi never refunds by cancelling. |
+
+A cancel works even on a frozen workspace, a paused account and an order under review ([`review`](/trade/order-status#while-it-is-not-final)).
+
+<RequestHelper />
+
+<OrderCancel />
+
+## Cancel several at once
+
+[`POST /api/v1/orders:cancel`](/api-reference/orders/cancel-orders) cancels each matching working order. The answer lists the `orderIds` being cancelled, and the `refused`.
+
+| Body | Cancels |
+| --- | --- |
+| `{}` | Every working order of your workspace, up to 500 per call |
+| `accountId` (`acct_…`), or `base` with `quote` | Those of one account or one pair |
+| `{"clientOrderId": "<ref>"}`, alone | The one order holding your reference, even one whose placement timed out |
+
+<OrdersCancelMany />
+
+<Accordion title="Orders placed outside TetraFi, and cancels waiting on a rate limit">
+
+- TetraFi never touches orders placed at the venue outside TetraFi.
+- A cancel waiting for the venue's rate limit is listed in `ordersNotStopped[]`, with `waitingForRateLimit` and `retryAt`. TetraFi keeps sending it.
+
+</Accordion>
+
+## Settle a held route
+
+A two-leg route whose second leg did not fill stays `working`, holding its middle asset. `next.middleAssetHeld` lists your three choices. On any other order, these calls answer `409 ROUTE_NOT_HELD`.
+
+| Choice | Call and SDK |
+| --- | --- |
+| Complete the route | [`POST /api/v1/orders/{orderId}/retry`](/api-reference/orders/retry-order), optionally `{minReceive}` or `{slippageBps}`; `retryOrder(orderId, bound?)` |
+| Sell it back | `POST …/cancel` with `{"heldAsset": "sellBack"}`; `unwindOrder(orderId, bound?)` |
+| Keep it | `POST …/cancel` (`heldAsset` `keep` is the default); `cancelOrder(orderId)` |
+
+<OrderHeldRoute />
+
+<Accordion title="More examples: a refused cancel, a cancel sent again">
+  A cancel of an order that already ended:
+  <OrderCancelRefused />
+  A cancel sent again under its own key replays its first answer; the SDK reads it as `replayed`:
+  <OrderCancelReplay />
+</Accordion>
+
+## Check it worked
+
+Read the order. It reads `cancelled` once the venue confirms. Until then, `pendingAction` says what is in flight, and `lastAction` says what you last asked ([Order lifecycle](/trade/order-status#while-it-is-not-final)).
+
+<span id="errors-you-may-see" />
+## If it fails
+
+| Code | Why, and what to do |
+| --- | --- |
+| `409 ORDER_NOT_CANCELLABLE` | The order was already sent or ended. `details.status` and `details.reason` say which. Nothing changed. |
+| `409 ORDER_IN_PROGRESS` | You cancelled by `clientOrderId` while its placement is still admitted. Cancel again after `Retry-After`. |
+
+Every other code: [Error codes](/reference/error-codes).
+
+</View>
+
+<View title="In the app" icon="browser">
+
+## Cancel in the app
+
+<Steps>
+  <Step title="Find the order">
+    Open orders list under the ticket on **Trade**'s **Order** tab and in **Trade history**.
+  </Step>
+  <Step title="Cancel it">
+    **Cancel** cancels one order. **Cancel all** cancels every open order, one pair's or one account's.
+  </Step>
+  <Step title="Check it worked">
+    **Trade history** shows the order as cancelled once the venue confirms.
+  </Step>
+</Steps>
+
+</View>
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Adjust an order" icon="pen" href="/trade/adjust-order">
+    Change a working or waiting order's terms.
+  </Card>
+  <Card title="Retry and recover an order" icon="rotate" href="/trade/orders">
+    When a placement times out.
+  </Card>
+</CardGroup>

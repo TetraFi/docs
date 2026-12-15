@@ -1,0 +1,142 @@
+---
+title: "Sign requests"
+sidebarTitle: "Request signing"
+description: "Sign each request an API key with venue trading sends, and check your signer against the published test values."
+keywords: ["HMAC", "HMAC-SHA256", "X-Signature", "X-Nonce", "X-Timestamp", "signing secret", "request signing", "test vectors", "signatureInvalid", "x-request-signing"]
+---
+
+import SignRequest from '/snippets/samples/sign-request.mdx';
+
+**In short**
+
+- Every [venue-trading key](/authentication#trade-on-your-venue-accounts) signs each request with its request-signing secret.
+- You send three headers beside your API key: a timestamp, a nonce and the signature.
+- An unsigned request answers `401 AUTH_REQUIRED`, with `details.reason` `signatureRequired`.
+- Check your signer against the [test values](#test-values) before you call the API.
+
+**Needs:** a signing key: its API key and its request-signing secret, both shown once when the key was created ([Authenticate](/authentication)). Keep your servers NTP-synced.
+
+<span id="the-headers" />
+## Add the three headers
+
+| Header | Value |
+| --- | --- |
+| `X-Timestamp` | Unix time in seconds, within 300 seconds of TetraFi's clock; a write at most 10 seconds ahead. |
+| `X-Nonce` | Writes only (`POST`, `PUT`, `PATCH`, `DELETE`): a fresh random value, 16 to 128 characters of `A-Z`, `a-z`, `0-9`, `-` and `_`. |
+| `X-Signature` | Lower-case hexadecimal HMAC-SHA256 of the string to sign, keyed with the secret's 32 bytes: decode its 64 hexadecimal characters first. |
+
+**The samples sign for you.** In the [cURL samples](https://github.com/TetraFi/docs/tree/main/samples/http), use `tetrafi` to sign and send the request. You don't need a separate `add_signature` step. The spec states this contract in the API-key scheme's `x-request-signing` extension.
+
+### The nonce
+
+Generate it from a cryptographic source, for example 18 random bytes in base64url. TetraFi accepts each nonce once per key, on every server, restarts included.
+
+<CodeGroup>
+```bash Bash
+nonce=$(openssl rand -base64 18 | tr '+/' '-_' | tr -d '=')
+```
+
+```javascript Node.js
+crypto.randomBytes(18).toString('base64url')
+```
+
+```python Python
+secrets.token_urlsafe(18)
+```
+</CodeGroup>
+
+<Accordion title="Retries and polling: when to sign again">
+
+A retried write signs again with a new nonce and timestamp. It keeps its `Idempotency-Key` and body ([Retries and recovery](/trade/orders#retries-and-recovery)).
+
+A read has no nonce, so TetraFi accepts the same signed read again within 300 seconds. Polling needs no new signature in that time.
+
+</Accordion>
+
+## Sign a request
+
+<Steps>
+  <Step title="Build the string to sign">
+    Join these lines with newlines, with no trailing newline. A read leaves out the nonce line. A request without a body hashes zero bytes.
+
+    ```text
+    <X-Timestamp>
+    <X-Nonce>
+    <HTTP method in upper case>
+    <path with its query string, exactly as sent>
+    <lower-case hexadecimal SHA-256 of the exact body bytes>
+    ```
+
+    Only an app's key can send `On-Behalf-Of`; if you send it, append `on-behalf-of:<value>` as the last line, using the header value exactly as sent.
+  </Step>
+  <Step title="Sign it and send the headers">
+    Send the [three headers](#add-the-three-headers) beside `X-API-Key`. This function returns them:
+
+    <SignRequest />
+  </Step>
+  <Step title="Check your signer offline">
+    Reproduce the [test values](#test-values) before you call the API.
+  </Step>
+</Steps>
+
+### Test values
+
+<Accordion title="Inputs and expected signatures">
+The secret is an example, never a real one:
+
+```text Signing secret (example only)
+000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+```
+
+| Input | Signed write | Signed read |
+| --- | --- | --- |
+| `X-Timestamp` | `1795000000` | `1795000000` |
+| `X-Nonce` | `Ex4mpleNonce_0123456789` | none |
+| Method and path | [`POST /api/v1/orders`](/api-reference/orders/place-order) | [`GET /api/v1/orders?limit=5`](/api-reference/orders/list-orders) |
+| Body | below | none (zero bytes) |
+
+```text Signed write: body, body SHA-256, X-Signature
+{"kind":"market","marketQuoteId":"mq_example","minReceive":{"asset":"USDT","amount":"9.95"}}
+4eb7fe23d1b0f5d2e382379927b2416eff0fd9b073ce6a8ab1a77ad0f93beb9d
+e4312b6ec4b1f791423d2d528ae37364e252d8afd9873401cfddeaace7ed72c0
+```
+
+```text Same write with On-Behalf-Of: customer_example (last line, X-Signature)
+on-behalf-of:customer_example
+6e93c50c23e69e1158b1fa011e7229c5d5a9b398e4db854bd8840934f4e3eb73
+```
+
+The body is a valid market order: `kind`, the market quote's id and a protection ([Place a market order](/trade/market-orders)).
+
+```text Signed read: body SHA-256 (zero bytes), X-Signature
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+29c51b5c2e63a4c97526add948df624234cc531952995ebb761bd1c50be47e54
+```
+</Accordion>
+
+## Rotate the signing secret
+
+Rotate it in the app, signed in; an API key or token cannot rotate it. The app shows the new secret once, and it replaces the old one at once.
+
+Only the key's owner can rotate it. For a service-account key, a member who manages credentials can.
+
+## If it fails
+
+A failed check answers `401 AUTH_REQUIRED`, and `details.reason` says why:
+
+| `details.reason` | What went wrong and what to do |
+| --- | --- |
+| `signatureRequired` | The key needs signing and a header is missing. Send all three. |
+| `signatureInvalid` | The signature is malformed or does not match. Sign with the request-signing secret, not the API key, over the exact path, query and body you send. |
+| `timestampOutOfRange` | `X-Timestamp` is more than 300 seconds off, or a write's is more than 10 seconds ahead. Sync your clock. |
+| `nonceRequired`, `nonceInvalid` | A write has no `X-Nonce`, or it is malformed or the header appears twice. |
+| `signatureReplayed` | This nonce was already accepted for the key. Use a new one. |
+
+`503 API_KEY_UNAVAILABLE` means TetraFi could not confirm the key or its signing state, and it may have recorded the nonce. Sign again with a new timestamp and nonce, then retry. Every other code: [Error codes](/reference/error-codes).
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Authenticate" icon="key" href="/authentication">Create a key and choose its permissions.</Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">Your first signed quote and order.</Card>
+</CardGroup>

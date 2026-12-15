@@ -4,6 +4,7 @@ description: "The rules every TetraFi API request and response follows: amounts,
 keywords: ["pagination", "cursor", "decimals", "CAIP-2", "camelCase", "batch", "time format", "idempotency", "request id", "changelog"]
 ---
 
+import RequestHelper from '/snippets/samples/request-helper.mdx';
 import ConventionsPaging from '/snippets/samples/conventions-paging.mdx';
 import ConventionsRequestId from '/snippets/samples/conventions-request-id.mdx';
 import ConventionsValues from '/snippets/samples/conventions-values.mdx';
@@ -28,10 +29,9 @@ Base URL `https://api.tetrafi.io`; every path starts with `/api/v1`.
 <Accordion title="Credentials, workspace and bodies">
 | Rule | Detail |
 | --- | --- |
-| Base URL | `https://api.tetrafi.io`. Every path starts with `/api/v1`. |
 | Credentials | `X-API-Key` on every request, plus a signature when request signing is on ([Authentication](/authentication)). |
 | Workspace | The key implies its workspace, so it needs no `X-Workspace-Id`; a path under `/api/v1/workspaces/{workspaceId}/` names it. A header you send anyway must be the key's own. |
-| Paths | A workspace's records sit under `/api/v1/workspaces/{workspaceId}/`. Orders are the exception, on purpose: `/api/v1/orders`, `/api/v1/orders/{orderId}`, `/api/v1/orders:cancel` and `/api/v1/orders:aggregate` stay at the top level, the short path every integration calls. A key already names its workspace; a signed-in session names it with `X-Workspace-Id`. Quotes and prices name no workspace either. |
+| Paths | A workspace's records sit under `/api/v1/workspaces/{workspaceId}/`. Orders are the exception, on purpose: `/api/v1/orders`, `/api/v1/orders/{orderId}` and `/api/v1/orders:cancel` stay at the top level, the short path every integration calls. A key already names its workspace; a signed-in session names it with `X-Workspace-Id`. Quotes and prices name no workspace either. |
 | Bodies | JSON, sent with `Content-Type: application/json`. |
 </Accordion>
 
@@ -48,7 +48,7 @@ Amounts are decimal strings, times RFC 3339 in UTC, networks CAIP-2 ids, and fie
 | Networks | CAIP-2 network ids such as `"eip155:8453"`, in fields and parameters named `network`. |
 | Field names | camelCase: `expiresAt`. |
 | Ids | Opaque strings with no promised format (not UUIDs): store and compare them whole. |
-| Enumerations | Open sets that can gain values, such as `"status": "answered"`. Treat a value you do not know as other ([Conventions](/reference/conventions#values)). |
+| Enumerations | Open sets that can gain values, such as `"status": "answered"`. Treat a value you do not know as other ([Designed to grow](#designed-to-grow)). |
 
 Example outputs across these docs were recorded on test networks, so some show test chain ids such as `eip155:84532` (Base Sepolia). Your answers carry the chains your venues reach ([Coverage](/supported-chains)).
 </Accordion>
@@ -56,18 +56,17 @@ Example outputs across these docs were recorded on test networks, so some show t
 <Accordion title="Precision, ids, variants and lifecycle">
 | Value | Rule |
 | --- | --- |
-| Amount precision | At most the asset's decimals. More is refused with `400 AMOUNT_PRECISION_EXCEEDED` (`details.field`, `details.decimals`, `details.allowed`) before any quote or funding check. |
+| Amount precision | At most the asset's decimals. A `sellAmount` or `buyAmount` with more is refused with `400 AMOUNT_PRECISION_EXCEEDED` (`details.field`, `details.decimals`, `details.allowed`, and `details.rounded`, the amount at the places allowed) before any quote or funding check. The exact amount is never rounded for you. |
+| Protection precision | On a market order without a quote, an explicit `minReceive` or `maxPay` with more decimals is rounded in your favour instead (a minimum up, a maximum down), and the order states the rounded protection; a `maxPay` that rounds to nothing answers `400 PROTECTION_REQUIRED` naming `maxPay`. An order by `marketQuoteId` keeps the precision refusal. |
 | Ids | Never parse or validate their shape. Example: `"q_01JAY7Q5M3ZK8V2N4R6T8W0XYB"`. |
-| Variants | A record whose shape depends on a tag (`kind`, `status`), such as `"kind": "market"`, can gain variants. Branch on the tag, read a known variant's fields only inside its branch, and keep a default branch for one you do not know. In the TypeScript SDK (not published yet; see [SDK and samples](/sdk)), narrow with `isVariant(value, tag, name)`: comparing the tag with `===` does not narrow to that variant's fields. |
+| Variants | A record whose shape depends on a tag (`kind`, `status`), such as `"kind": "market"`, can gain variants. Branch on the tag, read a known variant's fields only inside its branch, and keep a default branch for one you do not know. In the TypeScript SDK (not published yet; see [SDK and samples](/testing#run-the-samples)), narrow with `isVariant(value, tag, name)`: comparing the tag with `===` does not narrow to that variant's fields. |
 | Lifecycle | A record's lifecycle is always `status`, such as `"status": "settled"`; an observation of a figure read from a venue or ledger keeps `state` (`observed`, `notStarted`, …). |
 </Accordion>
 
 <Accordion title="Example: read amounts and times">
-  <ConventionsValues />
+  <RequestHelper />
 
-  ```json Example output
-  {"buy":"10.0147","buyIsString":true,"expiresAt":"2026-10-30T00:40:13.162Z","observedAt":"2026-10-30T00:40:04.126Z"}
-  ```
+  <ConventionsValues />
 </Accordion>
 
 ## Paging
@@ -82,15 +81,11 @@ A list that pages takes `limit` and answers `nextCursor`. Send it back unchanged
 | Expired or invalid token | Tokens may expire, including after a server-key rotation or private-format deployment. An invalid or expired authenticated cursor answers 400: restart without `cursor`. |
 | Snapshot lists | A list with a snapshot contract may answer `409 CURSOR_STALE` after the underlying selection changes: restart from its first page. |
 | `GET /api/v1/assets` | 1 to 200 assets a page. |
-| `GET /api/v1/orders` | Up to 20 orders a page; a page can hold fewer than `limit`, even none, while more follow. |
+| `GET /api/v1/orders` | 1 to 100 orders a page, 20 by default; a page can hold fewer than `limit`, even none, while more follow. |
 </Accordion>
 
 <Accordion title="Example: page through every asset">
   <ConventionsPaging />
-
-  ```json Example output
-  assets: 451 across 91 pages
-  ```
 </Accordion>
 
 ## Errors
@@ -113,10 +108,6 @@ Every response carries `X-Request-Id`; a refusal repeats it as `requestId`. Quot
   Send `X-Request-Id` (up to 64 letters, digits, `-` and `_`) to trace a request in your logs and ours; the response echoes it. An invalid id is replaced with a generated UUID, which the response carries instead.
 
   <ConventionsRequestId />
-
-  ```json Example output
-  {"requestId":"conventions-1793895638","rateLimitPolicy":"1;w=3","rateLimit":"limit=1, remaining=0, reset=3"}
-  ```
 </Accordion>
 
 ## Rate limits and idempotency
@@ -127,7 +118,7 @@ A limit answers `429` with `Retry-After`; an `Idempotency-Key` makes a retry ret
 | Rule | Detail |
 | --- | --- |
 | Rate limits | Every limit answers `429` with `Retry-After` ([Rate limits](/reference/rate-limits)). |
-| Idempotency | Send an `Idempotency-Key` with every `POST /api/v1/orders`, and with `POST /api/v1/quotes` to make a quote retry safe. A retry with the same key and body returns the first answer, with `Idempotent-Replayed: true` ([Retries and recovery](/trade/orders#retries-and-recovery), [Retry a quote](/search/how-it-works#request-and-read-quotes)). |
+| Idempotency | Send an `Idempotency-Key` with every `POST /api/v1/orders`, and with `POST /api/v1/quotes` to make a quote retry safe. A retry with the same key and body returns the first answer, with `Idempotent-Replayed: true` ([Retries and recovery](/trade/orders#retries-and-recovery), [Retry a quote](/search/how-it-works#read-the-quotes)). |
 </Accordion>
 
 ## Read several resources at once
@@ -141,9 +132,9 @@ A limit answers `429` with `Retry-After`; an `Idempotency-Key` makes a retry ret
 | Items | 1 to 20 `{id, method, url}`. `method` is `GET`; `url` is the path and query of a `GET` operation in this reference, such as `/api/v1/orders?limit=20`. |
 | Authority | Each item runs as its own `GET` by the same caller: same permissions, scopes, workspace checks, body and error body. |
 | Rate limit | Each item counts as one request, all taken before any item runs. A `429 RATE_LIMITED` refuses the whole batch. |
-| Answer | `200` once admitted, items in request order. Items are independent, not atomic. |
+| Answer | `200` once admitted, `Cache-Control: private, no-store`, items in request order. Items are independent, not atomic. |
 | Item answer | Each item returns `id`, `status`, `etag`, `body` and, when sent, `headers` (`Retry-After`, `Cache-Control`). An item that had not answered by the batch's deadline answers `504 SOURCE_TIMEOUT` inside the `200`: read it again on its own. |
-| Limits | Item bodies total at most 8 MiB (past it an item answers `413 BATCH_RESPONSE_TOO_LARGE`), and at most 200 reads with related reads (past it `429 SUB_REQUEST_BUDGET_EXHAUSTED`). |
+| Limits | Item bodies total at most 8 MiB (past it an item answers `413 BATCH_RESPONSE_TOO_LARGE`), and at most 200 reads with related reads (past it `429 SUB_REQUEST_BUDGET_EXHAUSTED`). An item whose own related reads cannot fit answers `429 BATCH_RELATED_READ_BUDGET_EXCEEDED`, never partial values. |
 | Refused as a whole | A malformed batch, more than 20 items, a non-`GET` item, an unknown operation, or a stream, export or file read. `details.itemId` names the item. |
 
 </Accordion>
@@ -153,12 +144,17 @@ A limit answers `429` with `Retry-After`; an `Idempotency-Key` makes a retry ret
 There is one API and one current shape: no dated versions, no version header and no version pin.
 
 <Accordion title="Changes and what to do">
-  Every change lands in place and is listed in the [Changelog](/changelog) on the day it ships. Most are additive: new operations, optional fields, headers, enumeration values, variants and error codes ([Designed to grow](#designed-to-grow)). A change that is not backward compatible is marked **Breaking** there, with what to change in your client. The [Compatibility](/compatibility) policy says what your client should tolerate.
+  - Every change lands in place and is listed in the [Changelog](/changelog) on the day it ships.
+  - Most are additive: new operations, optional fields, headers, enumeration values, variants and error codes ([Designed to grow](#designed-to-grow)).
+  - A change that is not backward compatible is marked **Breaking** there, with what to change in your client.
+  - The [Compatibility](/compatibility) policy says what your client should tolerate.
 </Accordion>
 
 ## Designed to grow
 
-Routes over several venues, mixed signers, non-EVM signing and broker trading are coming. **They arrive as additions to today's shapes**: new values, variants, list items and optional fields, never a changed meaning. Build your client to tolerate them now.
+Routes over several venues, mixed signers, non-EVM signing and broker trading are coming. **They arrive as additions to today's shapes**: new values, variants, list items and optional fields, never a changed meaning.
+
+Build your client to tolerate them now.
 
 <Accordion title="What your client tolerates">
 | What can grow | What your client does |

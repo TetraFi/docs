@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Save request-helper.sh in the same folder as this script.
 # Credit and settlement: monitor each venue account's credit, read its ledger, then follow what it owes
 # through the settlement plan, its windows, its obligations, the movements that pay them and one trade's
 # settlement. Reads only: agreeing, disputing, marking a payment sent and paying are done by signed-in
@@ -16,6 +17,13 @@
 # contract it checks; a refused read prints its body, with the code and the scope or fix it names.
 set -euo pipefail
 
+helper="$(dirname "$0")/request-helper.sh"
+if [[ ! -f $helper || ! -r $helper ]]; then
+  echo 'Save request-helper.sh beside this script: https://github.com/TetraFi/docs/blob/main/samples/http/request-helper.sh' >&2
+  exit 1
+fi
+source "$helper"
+
 : "${TETRAFI_BASE_URL:?Set TETRAFI_BASE_URL}"
 : "${TETRAFI_API_KEY:?Set TETRAFI_API_KEY}"
 : "${TETRAFI_WORKSPACE_ID:?Set TETRAFI_WORKSPACE_ID}"
@@ -24,41 +32,7 @@ set -euo pipefail
 # Sends one request and prints the response body. On an error status it also prints the body to
 # stderr and returns 1. With TETRAFI_SIGNING_SECRET set, it signs the request. With HEADERS_FILE,
 # the response headers are written there.
-tetrafi() {
-  local method=$1 path=$2 body=${3:-} extra=${4:-} dump=${5:-}
-  local headers=(
-    -H "X-API-Key: $TETRAFI_API_KEY"
-    -H "Accept: application/json"
-  )
-  if [[ -n $body ]]; then headers+=(-H "Content-Type: application/json"); fi
-  if [[ -n $extra ]]; then headers+=(-H "$extra"); fi
-  if [[ -n ${TETRAFI_SIGNING_SECRET:-} ]]; then
-    local timestamp digest signature canonical
-    timestamp=$(date +%s)
-    digest=$(printf '%s' "$body" | openssl dgst -sha256 -r | cut -d' ' -f1)
-    canonical=$timestamp
-    case $method in POST | PUT | PATCH | DELETE)
-      # A write carries a fresh X-Nonce (base64url, accepted once) as the second signed line.
-      local nonce
-      nonce=$(openssl rand -base64 18 | tr '+/' '-_' | tr -d '=')
-      canonical+=$'\n'$nonce
-      headers+=(-H "X-Nonce: $nonce") ;;
-    esac
-    signature=$(printf '%s\n%s\n%s\n%s' "$canonical" "$method" "$path" "$digest" \
-      | openssl dgst -sha256 -mac HMAC -macopt "hexkey:$TETRAFI_SIGNING_SECRET" -r | cut -d' ' -f1)
-    headers+=(-H "X-Timestamp: $timestamp" -H "X-Signature: $signature")
-  fi
-  local response status
-  response=$(curl -sS -X "$method" "$TETRAFI_BASE_URL$path" "${headers[@]}" \
-    ${body:+--data "$body"} ${dump:+-D "$dump"} -w $'\n%{http_code}')
-  status=${response##*$'\n'}
-  response=${response%$'\n'*}
-  printf '%s\n' "$response"
-  if (( status >= 400 )); then
-    printf '%s\n' "$response" >&2
-    return 1
-  fi
-}
+tetrafi() { tetrafi_checked "$@"; }
 
 fail() { echo "{\"error\":\"$1\"}" >&2; exit 1; }
 
@@ -70,63 +44,85 @@ workspace=$TETRAFI_WORKSPACE_ID
 # observation.status reported carries limit, used, available and overrun;
 # notReported and unavailable carry no figures, never zeros. positions are the
 # signed positions from the last recorded ledger read.
-accounts=$(tetrafi GET "/api/v1/workspaces/$workspace/accounts?kind=venueAccount&limit=50")
-for id in $(jq -r '.items[] | .ref.resourceId // empty' <<<"$accounts" | head -n 5); do
-  credit=$(tetrafi GET "/api/v1/workspaces/$workspace/venue-accounts/$id/credit")
-  jq -c '{venueAccountId, line: (.observation | if .status == "reported"
-      then {limit, used, available, overrun, asset, observedAt} else {status, code: .error} end),
-    facility: .facility.state, positions: (.positions | if .state == "observed"
-      then [.value[] | {asset, netPosition}] else {state} end), readAt}' <<<"$credit" >&2
+ws="/api/v1/workspaces/$workspace"
+accounts=$(tetrafi GET "$ws/accounts?kind=venueAccount&limit=50")
+ids=$(jq -r '.items[] | .ref.resourceId // empty' <<<"$accounts" | head -n 5)
+for id in $ids; do
+  credit=$(tetrafi GET "$ws/venue-accounts/$id/credit")
+  jq -c '{venueAccountId,
+    line: (.observation | if .status == "reported"
+      then {limit, used, available, overrun, asset, observedAt}
+      else {status, code: .error} end),
+    facility: .facility.state,
+    positions: (.positions | if .state == "observed"
+      then [.value[] | {asset, netPosition}] else {state} end),
+    readAt}' <<<"$credit" >&2
 done
 # endregion
 
-account=${TETRAFI_VENUE_ACCOUNT_ID:-$(jq -r '[.items[] | .ref.resourceId // empty][0] // empty' <<<"$accounts")}
+first_account=$(jq -r '[.items[] | .ref.resourceId // empty][0] // empty' \
+  <<<"$accounts")
+account=${TETRAFI_VENUE_ACCOUNT_ID:-$first_account}
 [[ -n $account ]] || fail NO_VENUE_ACCOUNT
 base="/api/v1/workspaces/$workspace/venue-accounts/$account"
 
 # region credit-ledger
-# The ledger: signed positions and the credit line from the last recorded observation. A key never starts
-# a venue read: source is recorded, and stale is true past an hour.
+# The ledger: signed positions and the credit line from the last recorded
+# observation. A key never starts a venue read: freshness says when the
+# copy was read (asOf) and when it passes its target (staleAt).
 # 409 VENUE_ACCOUNT_READ_NOT_OBSERVED: nothing is recorded yet;
 # a member opening the account in the app queues a read.
 if ledger=$(tetrafi GET "$base/ledger" 2>/dev/null); then
-  jq -c '{source, stale, observedAt, readAt, positions: [.positions[] | {asset, amount}]}' <<<"$ledger" >&2
+  jq -c '{observedAt,
+    freshness: (.freshness | {asOf, staleAt, refreshing}),
+    positions: [.positions[] | {asset, amount}]}' <<<"$ledger" >&2
 else
   jq -c '{refused: .error, message}' <<<"$ledger" >&2
 fi
 # endregion
 
 # region settlement-plan
-# What is due across every venue account (Read settlements). complete false lists in failedReads what
-# could not be read: the plan is partial then, not "nothing due". It is one snapshot, never paged: a plan of
-# more than 512 windows is refused whole with 422 SETTLEMENT_PLAN_TOO_LARGE, so read a shorter horizonDays.
-plan=$(tetrafi GET "/api/v1/workspaces/$workspace/settlement/plan?horizonDays=30")
-jq -c '{status, complete, accounts: (.accountSummaries | length), windows: (.windows | length),
+# What is due across every venue account (Read settlements). complete false
+# lists in failedReads what could not be read: the plan is partial then, not
+# "nothing due". It is one snapshot, never paged: a plan of more than 512
+# windows is refused whole with 422 SETTLEMENT_PLAN_TOO_LARGE, so read a
+# shorter horizonDays.
+plan=$(tetrafi GET \
+  "/api/v1/workspaces/$workspace/settlement/plan?horizonDays=30")
+jq -c '{status, complete, accounts: (.accountSummaries | length),
+  windows: (.windows | length),
   failedReads: [.failedReads[].error] | unique}' <<<"$plan" >&2
 # endregion
 
 # region settlement-windows
-# The account's windows, newest first; filter with status and follow nextCursor until it is null. A ready
-# window's statement says its provenance, whether each price was available, and whether the minimum
-# settlement makes it due.
+# The account's windows, newest first; filter with status and follow
+# nextCursor until it is null. A ready window's statement says its provenance,
+# whether each price was available, and whether the minimum settlement makes
+# it due.
 windows=$(tetrafi GET "$base/settlement/windows?limit=20")
-jq -c '.items[:3][] | {windowId, status, snapshotAt, paymentDeadlineAt, dueStatus}' <<<"$windows" >&2
+jq -c '.items[:3][]
+  | {windowId, status, snapshotAt, paymentDeadlineAt, dueStatus}' \
+  <<<"$windows" >&2
 window_id=$(jq -r '.items[0].windowId // empty' <<<"$windows")
 if [[ -n $window_id ]]; then
   window=$(tetrafi GET "$base/settlement/windows/$window_id")
-  jq -c '{windowId, status, provenance: .statement.provenance, prices: [.statement.prices[]?.status],
+  jq -c '{windowId, status, provenance: .statement.provenance,
+    prices: [.statement.prices[]?.status],
     minimum: .statement.minimumSettlement.outcome}' <<<"$window" >&2
 fi
 # endregion
 
 # region settlement-obligations
-# What each side owes and by when. Filter with windowId or tradeId; the detail adds its events and the
-# movements matched to it.
-obligations=$(tetrafi GET "$base/settlement/obligations${window_id:+?windowId=$window_id}")
-jq -c '.items[] | {obligationId, payer, asset, remainingAmount, dueAt, status, dueStatus}' <<<"$obligations" >&2
+# What each side owes and by when. Filter with windowId or tradeId; the
+# detail adds its events and the movements matched to it.
+obligations=$(tetrafi GET \
+  "$base/settlement/obligations${window_id:+?windowId=$window_id}")
+jq -c '.items[] | {obligationId, payer, asset, remainingAmount, dueAt,
+  status, dueStatus}' <<<"$obligations" >&2
 obligation_id=$(jq -r '.items[0].obligationId // empty' <<<"$obligations")
 if [[ -n $obligation_id ]]; then
-  tetrafi GET "$base/settlement/obligations/$obligation_id" | jq -c '{obligationId, events: [.events[].kind]}' >&2
+  tetrafi GET "$base/settlement/obligations/$obligation_id" \
+    | jq -c '{obligationId, events: [.events[].kind]}' >&2
 fi
 # endregion
 
@@ -138,7 +134,9 @@ fi
 # key that signs its requests is refused, so read it with a key that does not.
 movements=''
 if [[ -z ${TETRAFI_SIGNING_SECRET:-} ]]; then
-  movements=$(tetrafi GET "/api/v1/workspaces/$workspace/movements?kind=settlementTransfer&accountId=$account&limit=20&include=observation")
+  query="kind=settlementTransfer&accountId=$account&limit=20"
+  query+="&include=observation"
+  movements=$(tetrafi GET "/api/v1/workspaces/$workspace/movements?$query")
   jq -c --arg a "$account" '{observation: .included.observation[$a].value,
     count: (.items | length)}' <<<"$movements" >&2
 else
@@ -147,12 +145,16 @@ fi
 # endregion
 
 # region trade-settlement
-# One venue trade's settlement: the obligations that cover it, each with its venue account, window and
-# state. A venue trade settled only through its window has no separate settlement record: GET
-# …/trades/{tradeId}/settlement answers a named 404 for it.
+# One venue trade's settlement: the obligations that cover it, each with its
+# venue account, window and state. A venue trade settled only through its
+# window has no separate settlement record: GET …/trades/{tradeId}/settlement
+# answers a named 404 for it.
 if [[ -n ${TETRAFI_TRADE_ID:-} ]]; then
-  tetrafi GET "/api/v1/workspaces/$workspace/trades/$TETRAFI_TRADE_ID/settlement/obligations" \
-    | jq -c --arg trade "$TETRAFI_TRADE_ID" '{tradeId: $trade, obligations: [.items[] | {windowId, obligationId, status}]}' >&2
+  trade=$TETRAFI_TRADE_ID
+  trade_path="/api/v1/workspaces/$workspace/trades/$trade"
+  tetrafi GET "$trade_path/settlement/obligations" \
+    | jq -c --arg trade "$trade" '{tradeId: $trade,
+      obligations: [.items[] | {windowId, obligationId, status}]}' >&2
 fi
 # endregion
 

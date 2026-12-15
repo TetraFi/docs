@@ -1,0 +1,115 @@
+---
+title: "Trade on a credit account"
+sidebarTitle: "Credit accounts"
+description: "Quote and order on a venue account with credit, and consent to the window the trade settles in."
+keywords: ["credit account", "credit trade", "fundingModel", "creditPortion", "settlementWindowId", "SETTLEMENT_WINDOW_CHANGED", "CREDIT_LIMIT_BREACH", "creditRefusal", "fix.kind", "prefunded"]
+---
+
+import RequestHelper from '/snippets/samples/request-helper.mdx';
+import CreditQuoteFunding from '/snippets/samples/credit-quote-funding.mdx';
+import CreditQuoteRefusal from '/snippets/samples/credit-quote-refusal.mdx';
+import CreditOrderWindow from '/snippets/samples/credit-order-window.mdx';
+import CreditOrderRefusals from '/snippets/samples/credit-order-refusals.mdx';
+import CreditTradeReadback from '/snippets/samples/credit-trade-readback.mdx';
+
+**In short**
+
+- You quote and order on a credit account as on any venue account.
+- **Your order consents to a settlement window.** If the window changes first, you consent to the new one and send again.
+- A credit refusal says how much credit passes, and what to do.
+- Why it works this way: [Settlement and credit](/trade/settlement-and-credit).
+
+**Needs:** Read quotes and Submit orders, plus Read settlements and Treasury read to read it back ([permissions](/authentication#choose-key-permissions)). A [connected venue account](/before-you-trade#connect-a-venue-account) with a credit line, or positions to spend.
+
+<View title="With the API" icon="code">
+
+## Quote and order on credit
+
+<Steps>
+  <Step title="Quote it">
+    [Request quotes](/api-reference/quotes/request-quotes) as usual. Read each quote's `fundingModel` and, on a credit trade, its `creditPortion` ([what they mean](/trade/settlement-and-credit#funding-is-derived-not-chosen)). A delayed trade names its `settlement.window`.
+
+    <RequestHelper />
+
+    <CreditQuoteFunding />
+  </Step>
+  <Step title="Order it inside its window">
+    [Place the order](/api-reference/orders/place-order) and consent to the quote's `settlement.window`. Send its `windowId` as `settlementWindowId`, or leave it out.
+
+    <CreditOrderWindow />
+  </Step>
+  <Step title="Read it back">
+    After the fill, read the trade's settlement and the account's credit ([Read trade history and settlement](/trade/trade-history#read-one-trade)).
+
+    <CreditTradeReadback />
+  </Step>
+</Steps>
+
+## Check it worked
+
+The order fills like any other. The trade joins the account's open window and settles with it. Its obligations and the window's statement appear in the account's settlement reads.
+
+## If it fails
+
+### When a quote is refused for credit
+
+A card that cannot be ordered says why in `sourceRefusal`. On a credit account, `creditRefusal.fix` is the way forward:
+
+| `fix.kind` | What to do |
+| --- | --- |
+| `reduceAmount` | Ask again for at most `maxAmount` of `asset`. |
+| `reduceExposure` | The account is over its limit by `overBy` of `asset`. Only a trade that reduces what it owes passes. |
+| `retryRead` | The credit figures could not be read fresh enough. Ask again. |
+
+Treat an unknown `kind` as "request a new quote".
+
+<CreditQuoteRefusal />
+
+### If the window changed first
+
+If the window changes before your order, such as at a cut-off, the order is refused with `409 SETTLEMENT_WINDOW_CHANGED` and nothing is sent.
+
+1. Show `details.currentWindow` to whoever decides. It is the window now; `details.consentedWindow` is the one you consented to.
+2. Send the same quote with `settlementWindowId` set to `details.currentWindow.windowId`.
+
+<span id="errors-you-may-see" />
+### Other refusals
+
+Nothing is sent when you get any of these codes.
+
+| Code | What it means and what to do |
+| --- | --- |
+| `409 CREDIT_LIMIT_BREACH` | The order needs more credit than is left. `details.creditRefusal.fix` says what passes (`reduceAmount` or `reduceExposure`). Request a new quote within it. |
+| `503 CREDIT_READ_UNAVAILABLE` | Credit could not be read fresh enough to check the order. Retry shortly, with backoff. |
+| `409 VENUE_PREFUNDED_BALANCE_INSUFFICIENT` | Free cash does not cover a prefunded trade. `details.maxAmount` is the largest debit that fits now, in `details.maxAmountAsset`. Request a new quote for at most that. |
+| `422 LP_CREDIT_EXHAUSTED` | The liquidity provider has no credit left for this order. Lower the amount, or choose another quote. |
+| `422 SETTLEMENT_WINDOW_NOT_APPLICABLE` | You sent `settlementWindowId` on a quote that settles at once. Send the order without it. |
+| `422 SETTLEMENT_WINDOW_NOT_CONSENTED` | The trade needed credit at the send, but its quote settled at once and carried no window to consent to. Request a new quote. |
+
+<CreditOrderRefusals />
+
+Every other code: [Error codes](/reference/error-codes). Full script: [credit-settlement.sh](https://github.com/TetraFi/docs/blob/main/samples/http/credit-settlement.sh).
+
+</View>
+
+<View title="In the app" icon="browser">
+
+## Trade on credit in the app
+
+<Steps>
+  <Step title="Quote and order as usual">
+    In **Trade**, request quotes and place the order ([Place a market order](/trade/market-orders)). The trade joins the account's open window and settles with it.
+  </Step>
+  <Step title="Follow what is due">
+    In **Treasury**, **Settlement**, see what is due and each period's statement. Members agree or dispute a statement and pay a window there.
+  </Step>
+</Steps>
+
+</View>
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Read trade history and settlement" icon="clock-rotate-left" href="/trade/trade-history">What each account owes, credit and the ledger.</Card>
+  <Card title="Settlement and credit" icon="scale-balanced" href="/trade/settlement-and-credit">Windows, obligations and the credit line.</Card>
+</CardGroup>

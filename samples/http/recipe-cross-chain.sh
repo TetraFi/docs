@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Save request-helper.sh in the same folder as this script.
 # Recipe: move USDC from one chain to another with an API key. Find USDC's chains, quote a
 # cross-chain move, order a quote TetraFi executes from your organisation wallet, and follow
 # it until it ends.
@@ -20,47 +21,20 @@
 # error body and exits 1.
 set -euo pipefail
 
+helper="$(dirname "$0")/request-helper.sh"
+if [[ ! -f $helper || ! -r $helper ]]; then
+  echo 'Save request-helper.sh beside this script: https://github.com/TetraFi/docs/blob/main/samples/http/request-helper.sh' >&2
+  exit 1
+fi
+source "$helper"
+
 : "${TETRAFI_BASE_URL:?Set TETRAFI_BASE_URL}"
 : "${TETRAFI_API_KEY:?Set TETRAFI_API_KEY}"
 
 # tetrafi METHOD PATH [BODY] [HEADER]
 # Sends one request and prints the response body. On an error status it also prints
 # the body to stderr and returns 1. With TETRAFI_SIGNING_SECRET set, it signs the request.
-tetrafi() {
-  local method=$1 path=$2 body=${3:-} extra=${4:-}
-  local headers=(
-    -H "X-API-Key: $TETRAFI_API_KEY"
-    -H "Accept: application/json"
-  )
-  if [[ -n $body ]]; then headers+=(-H "Content-Type: application/json"); fi
-  if [[ -n $extra ]]; then headers+=(-H "$extra"); fi
-  if [[ -n ${TETRAFI_SIGNING_SECRET:-} ]]; then
-    local timestamp digest signature canonical
-    timestamp=$(date +%s)
-    digest=$(printf '%s' "$body" | openssl dgst -sha256 -r | cut -d' ' -f1)
-    canonical=$timestamp
-    case $method in POST | PUT | PATCH | DELETE)
-      # A write carries a fresh X-Nonce (base64url, accepted once) as the second signed line.
-      local nonce
-      nonce=$(openssl rand -base64 18 | tr '+/' '-_' | tr -d '=')
-      canonical+=$'\n'$nonce
-      headers+=(-H "X-Nonce: $nonce") ;;
-    esac
-    signature=$(printf '%s\n%s\n%s\n%s' "$canonical" "$method" "$path" "$digest" \
-      | openssl dgst -sha256 -mac HMAC -macopt "hexkey:$TETRAFI_SIGNING_SECRET" -r | cut -d' ' -f1)
-    headers+=(-H "X-Timestamp: $timestamp" -H "X-Signature: $signature")
-  fi
-  local response status
-  response=$(curl -sS -X "$method" "$TETRAFI_BASE_URL$path" "${headers[@]}" \
-    ${body:+--data "$body"} -w $'\n%{http_code}')
-  status=${response##*$'\n'}
-  response=${response%$'\n'*}
-  printf '%s\n' "$response"
-  if (( status >= 400 )); then
-    printf '%s\n' "$response" >&2
-    return 1
-  fi
-}
+tetrafi() { tetrafi_checked "$@"; }
 
 # quote BODY: POST /api/v1/quotes. You may send one live quote request every 3 seconds;
 # on 429 RATE_LIMITED it waits details.retryAfter (an ISO 8601 duration) and sends once more.
@@ -85,7 +59,7 @@ amount=${TETRAFI_AMOUNT:-10}
 pairs=$(tetrafi GET "/api/v1/pairs?sellAsset=$asset&buyAsset=$asset")
 routes=$(jq -c '[.items[].routes[]? | select(.location == "crossChain")
   | select(.sellNetwork and .buyNetwork)
-  | {venue: .venueId, from: .sellNetwork, to: .buyNetwork}]
+  | {venue: .venue.id, from: .sellNetwork, to: .buyNetwork}]
   | unique' <<<"$pairs")
 echo "{\"asset\":\"$asset\",\"routes\":$routes}" >&2
 want_from=${TETRAFI_FROM_CHAIN:-} want_to=${TETRAFI_TO_CHAIN:-}

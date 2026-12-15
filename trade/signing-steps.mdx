@@ -1,0 +1,141 @@
+---
+title: "Signing steps"
+sidebarTitle: "Signing steps"
+description: "How an order you sign with your own wallet works, one step at a time."
+keywords: ["signing step", "step object", "signing.mode", "signer", "firstStep", "next.step", "signBy", "nonce", "operation.steps", "clientSigned", "own wallet", "self-custody"]
+---
+
+**In short**
+
+- A **step** is a transaction or message TetraFi prepares for a wallet whose key only you hold.
+- You sign it, and TetraFi checks it against what it issued and relays it.
+- **Sign only a step whose `signer` is `you` and whose `type` you know.** Ignore any other.
+- Step 1 comes on the quote. Each later step comes on the order, until the order ends.
+
+<Warning>
+A refused submission relayed nothing, but earlier steps, or a transaction you broadcast yourself, may be on-chain. Read the order's step hashes before you retry.
+</Warning>
+
+## Who signs
+
+The paying wallet decides who signs, and the quote's `signing.mode` tells you:
+
+| `signing.mode` | Who signs |
+| --- | --- |
+| `you` | You, for an address TetraFi cannot sign for. |
+| `tetrafi` | TetraFi, for an organisation wallet granted to your key. |
+
+<Accordion title="Naming the wallet, and every signing party">
+- **Naming the wallet:** a `source.tradingWallets` entry is `{wallet, signer?}`. Leave `signer` out to follow the wallet. `signer: "you"` on a wallet TetraFi could sign answers `SIGNING_WALLET_UNSUPPORTED`.
+- **`signing.signers`:** each signing party as `{signer, address, network, legIds}` (one today). `signing.address` is the first paying signer's.
+</Accordion>
+
+## The step object
+
+Each on-chain quote is firm for your address. Step 1 is its `signing.firstStep`, and later steps arrive as the order's `next.step`.
+
+```json Output shape on each on-chain quote (shortened) expandable
+"signing": {
+  "mode": "you",
+  "address": "0xAbc…",
+  "signers": [
+    {"signer": "you", "address": "0xAbc…", "network": "eip155:8453",
+     "legIds": ["leg_0"]}
+  ],
+  "firstStep": {
+    "stepId": "3f2b9c1e-8d4a-4c7e-9b1f-…",
+    "sequence": 1,
+    "purpose": "approval",
+    "type": "transaction",
+    "signer": "you",
+    "legId": "leg_0",
+    "network": "eip155:8453",
+    "from": "0xAbc…",
+    "signBy": "2026-11-18T12:00:45Z",
+    "transaction": {"to": "0x…", "data": "0x…", "value": "0", "nonce": 17}
+  }
+}
+```
+
+| Field | Means |
+| --- | --- |
+| `type` | What to sign. On EVM today: `transaction`, signed on the chain of its `network` (`eip155:8453` is chain 8453) with its `nonce`, gas and fees yours to set; or `typedData`, an EIP-712 message you answer with `signature`, which costs no gas. |
+| `purpose` | `approval`, `trade`, `revoke`, `acceptance` or `funding`. |
+| `signer` | `you` or `tetrafi`, an open list. |
+| `legId` | The quote leg it belongs to (`leg_0` on a one-leg quote). |
+| `covers` | On a step you sign, the legs it authorises; absent when only its own `legId`. |
+| `signBy` | The deadline to sign and send the step. |
+
+**Sign each step exactly as issued, before `signBy`.** Send step 1 in the order as `firstStep`, and each later step to [`POST …/steps/{stepId}`](/api-reference/orders/send-order-step) ([what to send](/trade/sign-with-your-own-wallet#submit-a-step)).
+
+### Steps by venue
+
+<Accordion title="The steps each venue asks for, in order">
+On EVM, with `sellAmount`, measured live:
+
+| Venue | Steps in order |
+| --- | --- |
+| Uniswap, Across, Relay, Circle CCTP, Multiliquid | An approval `transaction` if the allowance is short, then the trade `transaction`. Multiliquid's quote lasts 30 seconds. |
+| Bebop | Allowance short: Bebop's stream price less 150 bp, held 30 seconds, with the approval as `firstStep`; once mined, one firm quote (PMM only), then the swap `transaction`. |
+| Circle StableFX | The acceptance `typedData` (`firstStep`), a Permit2 approval if the allowance is short, then Circle's funding `typedData`. Its quote lasts about 4 seconds, so only an automated signer keeps up with step 1. |
+
+With `buyAmount` they read `unavailable` (`exactOutputDeliveryUnsupported`). Other venues read `clientSignedVenueUnsupported`.
+</Accordion>
+
+## Your wallet in TetraFi
+
+- **Screening:** TetraFi screens the wallet before it relays anything.
+- **Proof of ownership:** your first checked signature proves the wallet is yours. It then shows in Treasury as an external wallet.
+- **Delivery:** output returns to the signing wallet. TetraFi refuses any other `deliverTo`.
+- **Venue activation:** at an on-chain Basic venue with no key, your first quote signed this way makes it the activation wallet.
+- **One order at a time per network:** a second order on the same network is refused while the first one holds the wallet.
+
+<Accordion title="Why a wallet takes one order at a time">
+Each step pins the wallet's next nonce, so another order is refused 409 `SIGNING_WALLET_BUSY` (`details.orderId` names the holder) and its quotes read `walletBusy`. After an unsigned step's `signBy`, the hold lasts until finality shows the nonce did not move (on Base Sepolia, about 20 minutes).
+</Accordion>
+
+<Accordion title="Which wallets a key or a member may sign with">
+- **A key** need not register the wallet, unless the workspace turns off `apiKeysTradeUnapprovedWallets` (on by default). Then an unproven address is refused 403 `SIGNING_WALLET_NOT_ALLOWED`.
+- **A member** quotes with `{"wallet": "<id or address>", "signer": "you"}` and needs the Trade right on it (`SIGNER_LACKS_RIGHT`).
+- **A personal wallet** trades only in its member's session (`PERSONAL_TARGET_NOT_ALLOWED`).
+</Accordion>
+
+## How it ends
+
+TetraFi relays nothing when your nonce or allowance changed since the quote, or your `minReceive` changes the transaction. The order then opens with a fresh first step in `next`.
+
+<Accordion title="How the order reads after each outcome">
+| What happened | How the order reads |
+| --- | --- |
+| Unsigned by `signBy`, nonce unmoved at finality | `unfilled`, `operation.dispatch.outcomeCode: not_sent`; a mined approval stays |
+| Transaction reverted | Step `reverted`; order `unfilled` or `failed`, with the venue's reason |
+| Network refused it (fee too low, no gas) | Step reopens with a new `stepId` in `next`: sign again |
+| Another transaction took the pinned nonce | `unfilled`, `outcomeCode: nonce_used_elsewhere` |
+| Workspace stopped unapproved-wallet trading mid-order | Next step refused `SIGNING_WALLET_NOT_ALLOWED`; `unfilled`, `outcomeCode: not_sent` |
+</Accordion>
+
+<Accordion title="Step history, confirmations and late answers">
+  - **History:** the order reads `clientSigned` and lists every step in `operation.steps`, whoever signs it, with its `status` (`pending`, `sent`, `mined`, `reverted`, `refused` or `lapsed`) and `txHash` (always with `network`). `order.updated` fires whenever `next` changes ([Webhooks](/trade/webhooks)).
+  - **Open values:** every set is open; treat an unknown value as other. Examples: `summary.purpose` `tokenApproval`, `venueFill` or `bridgeDeposit`; `authority.kind` `browserWallet`, `headlessGrant` or `ownerCeremony`; a `GRANT_CAP_EXCEEDED` refusal's `cap` `perTrade` or `daily`.
+  - **Confirmations:** the next step opens once the previous one has 1 confirmation with a status-1 receipt.
+  - **Finality:** a terminal outcome is never delayed for finality nor rewritten; a receipt that later changes raises a review item.
+  - **Late answers:** after `signBy`, a matching transaction mined at the pinned nonce is adopted as the step.
+</Accordion>
+
+## What comes next
+
+These are planned, not available yet. **Build for them now:** ignore a value you do not know, expect several entries in `signing.signers` and `operation.steps`, and follow the order until `terminal` is `true` ([Designed to grow](/reference/conventions#designed-to-grow)).
+
+<Accordion title="What is planned">
+- **People approve one trade:** `signing.mode` `owners` or `custodian`; the order's `next.kind` is then `approve`, with an `approvalUrl`.
+- **More step types:** Solana, Tron and Bitcoin (PSBT) steps, smart-account user operations and batches.
+- **Custody accounts** TetraFi signs for, and broker trading for a client (`onBehalfOf`).
+- **Multi-leg routes:** steps signed by different parties (`signer` `venue` too), one signature covering several legs (`covers`).
+</Accordion>
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Sign with your own wallet" icon="signature" href="/trade/sign-with-your-own-wallet">Quote, sign, order and answer each step.</Card>
+  <Card title="Move stablecoins from your own wallet" icon="terminal" href="/recipes/own-wallet-trade">A recipe with a local key.</Card>
+</CardGroup>

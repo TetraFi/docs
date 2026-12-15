@@ -1,6 +1,8 @@
 ---
 title: "Move stablecoins across chains"
-description: "Move USDC from one chain to another with an API key, from an organisation wallet (not in the app yet). Find its chains, quote the move, order it and confirm it arrived."
+sidebarTitle: "Cross-chain stablecoins"
+keywords: ["cross-chain", "bridge", "USDC", "move stablecoins", "organisation wallet"]
+description: "Move USDC from one chain to another through a bridge, with an API key and an organisation wallet."
 ---
 
 import CrossChainChains from '/snippets/samples/recipe-cross-chain-chains.mdx';
@@ -9,22 +11,9 @@ import CrossChainOrder from '/snippets/samples/recipe-cross-chain-order.mdx';
 import CrossChainStatus from '/snippets/samples/recipe-cross-chain-status.mdx';
 import CrossChainArrival from '/snippets/samples/recipe-cross-chain-arrival.mdx';
 
-Move USDC to another chain through a bridge.
-
-<View title="In the app" icon="browser">
-
-Moving USDC across chains is not open in the app yet. Creating an organisation wallet, which TetraFi signs for, is coming soon, and signing each step with [your own wallet](/recipes/own-wallet-trade) is not live yet. Today a move runs through the API, from an organisation wallet granted to your key.
-
-</View>
+At the end, your USDC sits on the other chain, and the order reads `filled` and `settled`. Each step links the guide that explains it.
 
 <View title="With the API" icon="code">
-
-## At a glance
-
-| | |
-| --- | --- |
-| You trade | USDC on one chain for USDC on another, from an organisation wallet: you sign nothing |
-| Result | A settled Basic trade; paid and received under `operation` |
 
 ```mermaid
 flowchart LR
@@ -34,25 +23,22 @@ flowchart LR
   D --> E[Confirm arrival]
 ```
 
-## Before you begin
+**Needs:**
 
-- **Tools:** `bash`, `curl`, `jq` and `openssl`.
-- **An API key** with Read quotes, Submit orders, Read orders, [venue trading](/authentication#trade-on-your-venue-accounts) and [signed requests](/authentication#sign-requests).
-- **An organisation wallet** [granted to the key](/before-you-trade#give-a-key-organisation-wallets), holding USDC and gas on the sell chain.
+- `bash`, `curl`, `jq` and `openssl`.
+- An API key with Read quotes, Submit orders, Read orders, [venue trading](/authentication#trade-on-your-venue-accounts) and [signed requests](/sign-requests).
+- An organisation wallet [granted to the key](/before-you-trade#give-a-key-organisation-wallets), holding USDC and gas on the sell chain.
+- A few minutes: the test move below took about two and a half minutes.
 
-<AccordionGroup>
-  <Accordion title="Environment variables">
-    Export your environment, as in the [Quickstart](/quickstart):
+Export your environment, as in the [Quickstart](/quickstart):
 
-    ```bash
-    export TETRAFI_BASE_URL=https://api.tetrafi.io
-    export TETRAFI_API_KEY=...            # from your secret manager
-    export TETRAFI_SIGNING_SECRET=...     # the key's signing secret
-    export TETRAFI_FROM_CHAIN=...         # the CAIP-2 chain you sell on, from step 1
-    export TETRAFI_TO_CHAIN=...           # the CAIP-2 chain you buy on, from step 1
-    ```
-  </Accordion>
-</AccordionGroup>
+```bash
+export TETRAFI_BASE_URL=https://api.tetrafi.io
+export TETRAFI_API_KEY=...            # from your secret manager
+export TETRAFI_SIGNING_SECRET=...     # the key's signing secret
+export TETRAFI_FROM_CHAIN=...         # the CAIP-2 chain you sell on, from step 1
+export TETRAFI_TO_CHAIN=...           # the CAIP-2 chain you buy on, from step 1
+```
 
 <Warning>
 This recipe places a real order that moves funds out of your organisation wallet.
@@ -60,21 +46,27 @@ This recipe places a real order that moves funds out of your organisation wallet
 
 <Steps>
   <Step title="Find the chains you can move USDC between">
-    [`GET /api/v1/pairs`](/api-reference/trading/list-pairs) with USDC on both sides lists your venues' routes. Each `crossChain` route names its `sellNetwork` and `buyNetwork`. **Check:** your direction is listed; A to B does not imply B to A.
+    [`GET /api/v1/pairs`](/api-reference/trading/list-pairs) with USDC on both sides lists your venues' routes ([Find pairs and assets](/search/pairs-and-assets)). Each `crossChain` route names its `sellNetwork` and `buyNetwork`.
+
+    **Check:** your direction is listed. A to B does not imply B to A.
+
+    Outputs here come from test networks, Ethereum Sepolia (`eip155:11155111`) and Base Sepolia (`eip155:84532`). Production routes name main networks ([Coverage](/supported-chains#networks)).
 
     <CrossChainChains />
 
     ```json Example output (shortened)
     {"asset":"USDC","routes":[{"venue":"across","from":"eip155:11155111","to":"eip155:84532"},{"venue":"cctp","from":"eip155:11155111","to":"eip155:84532"}]}
     ```
-
-    <Accordion title="Test and production networks">
-      Outputs here come from test networks: Ethereum Sepolia (`eip155:11155111`) and Base Sepolia (`eip155:84532`). Production routes name main networks ([Coverage](/supported-chains#networks)).
-    </Accordion>
   </Step>
 
   <Step title="Quote the move">
-    [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with USDC on both sides, each pinned to its chain, and `filters.locations: ["crossChain"]` ([Chains and routes](/search/how-it-works#filters-and-sort)). **Check:** pick a quote whose `next` is `order`.
+    [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with USDC on both sides, each pinned to its chain. Add `filters.locations: ["crossChain"]` ([Chains and routes](/search/filter-and-sort#chains-and-routes)).
+
+    **Check:** pick a quote whose `next` is `order`. A bridge's move is a market quote:
+
+    - `minReceive` is the least it delivers.
+    - `tradingSource` is the wallet it trades from ([Choose what a trade spends](/trade/choose-source-and-destination)).
+    - `settles` says when it is expected to arrive.
 
     <CrossChainQuote />
 
@@ -84,31 +76,23 @@ This recipe places a real order that moves funds out of your organisation wallet
     {"quoteId":null,"marketQuoteId":"mq_01M8HD…","venue":"across","next":"order","sell":"1 on eip155:84532","buy":"0.999501 on eip155:11155111","minReceive":{"asset":"USDC","amount":"0.994504"},"settles":{"kind":"immediate","expected":"PT166S"},"tradingSource":{"kind":"wallet","financialAccountId":"4d4670ab-…","network":"eip155:84532"},"fundingModel":"prefunded"}
     ```
 
-    <Accordion title="Reading the quote, and wallets with pinned destinations">
-      A bridge's move is a market quote: `minReceive` is the least it delivers. `tradingSource` names the wallet it trades from (`financialAccountId`, `network`), `fundingModel` how it is funded ([Wallets and accounts](/trade/wallets-and-accounts)), and `settles` when it is expected to arrive.
-
-      Relay picks a deposit address per order, so a wallet whose signing policy pins where it may send funds cannot use it. Use Circle CCTP from those wallets.
-    </Accordion>
+    <Note>Relay picks a deposit address per order, so a wallet whose signing policy pins where it may send funds cannot use it. Use Circle CCTP from those wallets.</Note>
   </Step>
 
   <Step title="Place the order">
-    [`POST /api/v1/orders`](/api-reference/orders/place-order) with `kind: "market"`, the `marketQuoteId`, one protection and an `Idempotency-Key` ([Retries and recovery](/trade/orders#retries-and-recovery)).
+    [`POST /api/v1/orders`](/api-reference/orders/place-order) with `kind: "market"`, the `marketQuoteId`, a protection (here `slippageBps` 50, or `minReceive`: [Choose your protection](/trade/market-orders#choose-your-protection)) and an `Idempotency-Key` ([Retries and recovery](/trade/orders#retries-and-recovery)). `operation` identifies the venue trade for support.
 
     <CrossChainOrder />
 
     ```json Output (shortened)
     {"kind":"market","mode":"basic","orderId":"f1103a3a-…","marketQuoteId":"mq_01M8HD…","status":"working","terminal":false,"statusUrl":"/api/v1/orders/f1103a3a-…"}
     ```
-
-    <Accordion title="The protection on a bridge">
-      A market order takes exactly one protection: `slippageBps` below the estimate (here 50 basis points), or `minReceive` ([Your bound](/trade/market-orders#your-bound)). Without one, the order is refused with `400 PROTECTION_REQUIRED` and nothing is sent.
-
-      `operation` identifies the venue trade for support.
-    </Accordion>
   </Step>
 
   <Step title="Follow it until it ends">
-    Read `statusUrl` until `terminal` is `true` ([Order status](/trade/order-status)). **Check:** `status` is `filled` and `settlementStatus` is `settled`.
+    Read `statusUrl` until `terminal` is `true` ([Order lifecycle](/trade/order-status)).
+
+    **Check:** `status` is `filled` and `settlementStatus` is `settled`. On test networks, Base Sepolia to Ethereum Sepolia finished about two and a half minutes after the order.
 
     <CrossChainStatus />
 
@@ -116,14 +100,12 @@ This recipe places a real order that moves funds out of your organisation wallet
     {"kind":"market","mode":"basic","status":"working","terminal":false,"filledQuantity":"0","next":null}
     {"kind":"market","mode":"basic","status":"filled","terminal":true,"settlementStatus":"settled","filledQuantity":"1","next":null}
     ```
-
-    <Accordion title="Timing">
-      On test networks, Base Sepolia to Ethereum Sepolia finished about two and a half minutes after the order.
-    </Accordion>
   </Step>
 
   <Step title="Confirm it arrived">
-    **Check:** `dispatch.outputReceived` under `operation`. To confirm independently, read the receiving wallet's [balance](/trade/balances).
+    **Check:** `dispatch.outputReceived` under `operation` is what arrived. `bounds` are your accepted limits, not settled amounts ([What the order did](/trade/order-status#what-the-order-did)).
+
+    Each on-chain fill's transaction hash is in the order's `fills[].txHash`, with its `network`. To confirm independently, read the receiving wallet's [balance](/trade/balances).
 
     <CrossChainArrival />
 
@@ -137,48 +119,53 @@ This recipe places a real order that moves funds out of your organisation wallet
       "dispatch": { "inputSpent": { "amount": "1", "asset": "USDC" }, "outputReceived": { "amount": "0.999501", "asset": "USDC" } }
     }
     ```
-
-    <Accordion title="Fields under operation">
-
-| Field | Meaning |
-| --- | --- |
-| `executionStatus` | The trade's state. |
-| `legsSettlementStatus` | Any later money movement. |
-| `dispatch.inputSpent`, `dispatch.outputReceived` | What you paid and received, each `{amount, asset}`, when reported. Missing or `null` is unknown, not zero. |
-| `dispatch.venueOrderId` | The venue's native order id, when present. |
-| `bounds.sell.amount`, `bounds.buy.amount` | Your accepted limits, not settled amounts: the most it spends, fees charged in it included, and the least it delivers. |
-
-      Each on-chain fill's transaction hash is in the order's `fills[].txHash`, with its `network` ([What the order did](/trade/order-status#what-the-order-did)).
-    </Accordion>
   </Step>
 </Steps>
 
-## If something goes wrong
+## Move it back
+
+Run the same steps with the two chains swapped. Check in step 1 that the return direction is listed first.
+
+## If it fails
+
+<Accordion title="What to do when a step is refused">
 
 | You see | What to do |
 | --- | --- |
 | `apiKeyOrganisationWalletScopeRequired` or `onchainWalletNotUsable` | [Grant the key a suitable organisation wallet](/before-you-trade#give-a-key-organisation-wallets). |
-| `amountBelowMinimum` | Request at least `fix.amount`; `detail` says it in words. |
-| `next` is `preflight` | Advanced, not open yet: use a quote whose `next` is `order`. |
-| `restricted` with `venueTradeScopeRequired` | Set up [venue trading](/authentication#trade-on-your-venue-accounts). |
-| `400 PROTECTION_REQUIRED` | Send one protection. Nothing was sent. |
+| `amountBelowMinimum` | Request at least `fix.amount`. `detail` says it in words ([Quote sources and limits](/search/quote-sources)). |
+| `next` is `preflight` | That route is Advanced, which is not open yet. Use a quote whose `next` is `order`. |
+| `indicative` with `venueTradeScopeRequired` | Set up [venue trading](/authentication#trade-on-your-venue-accounts). |
+| `400 PROTECTION_REQUIRED` | You sent no protection, or more than one, where the route needs one. Send one, as `details.field` names. Nothing was sent. |
 | `429 RATE_LIMITED` | Wait `details.retryAfter` ([Rate limits](/reference/rate-limits)). |
 
+</Accordion>
+
 <Accordion title="A bridge minimum blocks the quote">
-  The minimum follows the bridge's fees, so it moves. Quote again with `fix.amount`:
+  The minimum follows the bridge's fees, so it moves. Quote again with `fix.amount` ([Quote sources and limits](/search/quote-sources)):
 
   ```json Example output (shortened)
   {"venue":{"id":"cctp"},"status":"unavailable","reason":"amountBelowMinimum","asked":"consulted","fix":{"kind":"changeAmount","amount":"5.943624"},"detail":"Request at least 5.943624 USDC to get a price."}
   ```
 </Accordion>
 
+Save [`request-helper.sh`](https://github.com/TetraFi/docs/blob/main/samples/http/request-helper.sh) in the same folder as the script.
+
 <Card title="Run the full script" icon="terminal" href="https://github.com/TetraFi/docs/blob/main/samples/http/recipe-cross-chain.sh">
   Runs every step above end to end; it places the order only with `TETRAFI_PLACE_ORDER=1`.
 </Card>
 
-<CardGroup cols={2}>
-  <Card title="Wallets and accounts" icon="wallet" href="/trade/wallets-and-accounts">Choose which wallet trades or receives.</Card>
-  <Card title="Order status" icon="list-check" href="/trade/order-status">Every status, and how often to poll.</Card>
-</CardGroup>
+</View>
+
+<View title="In the app" icon="browser">
+
+Moving USDC across chains is not open in the app yet. You can [create the hosted wallet](/trade/create-wallet) in the app today. The move itself runs through the API, from that organisation wallet once it is granted to your key. Signing each step with [your own wallet](/recipes/own-wallet-trade) is not live yet.
 
 </View>
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Choose what a trade spends" icon="wallet" href="/trade/choose-source-and-destination">Choose which wallet trades or receives.</Card>
+  <Card title="Order lifecycle" icon="list-check" href="/trade/order-status">Every status, and when an order is final.</Card>
+</CardGroup>

@@ -12,7 +12,7 @@ const root = path.resolve(import.meta.dirname, '..');
 const output = 'api-reference/tetrafi.postman_collection.json';
 const methods = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace'];
 
-// Canonical form mirrors samples/http/quickstart.sh: timestamp, then for a write
+// Canonical form mirrors samples/http/request-helper.sh: timestamp, then for a write
 // (POST, PUT, PATCH, DELETE) a fresh X-Nonce, uppercase method, path INCLUDING query,
 // SHA-256 of exact UTF-8 body bytes; secret decoded from hex. A read signs no nonce.
 export const signingScript = `const cryptoJs = require('crypto-js');
@@ -196,7 +196,7 @@ export function main({ siteRoot = root, env = process.env, check = process.argv.
     return drift ? 1 : 0;
   }
   mkdirSync(path.dirname(destination), { recursive: true });
-  writeFileSync(destination, content);
+  if (!existsSync(destination) || readFileSync(destination, 'utf8') !== content) writeFileSync(destination, content);
   log(`sync-postman: wrote ${output}`);
   return 0;
 }

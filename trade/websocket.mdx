@@ -1,0 +1,124 @@
+---
+title: "The WebSocket"
+sidebarTitle: "WebSocket"
+description: "How the one WebSocket carries order changes, quotes and prices, and the limits it sets."
+keywords: ["WebSocket", "GET /api/v1/ws", "topics", "orders topic", "quotes topic", "prices topic", "WsClientMessage", "WsServerMessage", "WsEventFrame", "renewal", "connection limits", "CONNECTION_LIMIT", "SUBSCRIPTION_LIMIT"]
+---
+
+One WebSocket carries your workspace's order changes, quotes and prices, each as a topic you subscribe to.
+
+**In short**
+
+- Connect to `GET /api/v1/ws`, then subscribe to topics on that one connection.
+- Every frame is a JSON text message with a `type`. Skip a frame `type` or a field you do not know.
+- An order stream resumes after a drop. A quote or price topic never replays: subscribe again.
+- Reuse one connection. Each has limits on subscriptions and idle time.
+
+| To hear of order changes | Use |
+| --- | --- |
+| After a restart, or any time | [Polling](/trade/read-orders) |
+| Pushed, retried up to a day | [Webhooks](/trade/webhooks) |
+| Live while you are connected | [Order stream](/trade/streaming) |
+
+## Topics
+
+| Topic | API key scope | Reads |
+| :--- | :--- | :--- |
+| `orders:<orderId>` | `orders_read` | Each change of one order, as the whole order. For a working order, also its venue display frames. |
+| `orders:*` | `orders_read` | Each change of every order of the workspace, as the whole order. |
+| `quotes` | `quotes_write` | The event stream of one `POST /api/v1/quotes` body, a subscription included. |
+| `prices:BASE-QUOTE` | `prices_read` | The event stream of `GET /api/v1/prices/stream` for one pair. |
+
+Following orders step by step: [Stream order changes](/trade/streaming).
+
+<Accordion title="Which workspace, and which permissions">
+
+- **One workspace.** An API key reads its own workspace. A signed-in session names one with `?workspaceId=<id>`.
+- A key naming another workspace is refused at the handshake with `WORKSPACE_SCOPE_MISMATCH`.
+- **Permissions.** Order topics need the Read orders permission ([permissions](/authentication#choose-key-permissions)). The `quotes` and `prices:` topics need what their routes need.
+- An anonymous connection is accepted, but it cannot subscribe.
+- Each frame you send is a `WsClientMessage`, and each frame the server sends is a `WsServerMessage`.
+
+</Accordion>
+
+## Streams and numbering
+
+Each subscription is a stream with an opaque `stream` id and a `seq` number. The `seq` grows by one with each frame on this connection.
+
+| Topic | After a drop |
+| --- | --- |
+| `orders:` | Resume it within 5 minutes ([how](/trade/streaming#resume-after-a-drop)). |
+| `quotes`, `prices:` | It never replays. Subscribe again. Its first frames are the whole state: the opening round, or the current snapshot. |
+
+If you send a `resumeFrom` on a quote or price topic, you get a new stream with `resumed: false`.
+
+## Quotes and prices on the socket
+
+Each topic runs one route for you, and each `event` frame carries that route's event, byte for byte.
+
+| Topic | Runs | You send |
+| --- | --- | --- |
+| `quotes` | One `POST /api/v1/quotes` body | the body, as `request` |
+| `prices:BASE-QUOTE` | `GET /api/v1/prices/stream` for that pair | its other query parameters, as `query` |
+
+In each `event` frame, `event` is the event's name and `data` its data.
+
+```json Request frames
+{"type": "subscribe", "topic": "quotes", "request": {"sell": {"asset": "USDT"}, "buy": {"asset": "USDC"}, "sellAmount": "5.1", "subscribe": "PT60S"}}
+{"type": "subscribe", "topic": "prices:BTC-USDT", "query": {"throttleMs": "1000", "depth": "5"}}
+```
+
+<Accordion title="Event names, gates, refusals, renewal and lost access">
+
+**Event names.** The events are `subscribed`, `quote`, `marketQuote`, `source`, `complete`, `pushedMarketQuote`, `marketQuoteWithdrawn`, `subscriptionEnded`, `snapshot`, `delta`, `end` and `error`. The list is an open set. `WsEventFrame` types `data` for each `event`. Skip an `event` you do not know.
+
+**Same gates as the routes.**
+
+- A quote subscription's window is at most 120 seconds, with at most one push per second per card.
+- Each `prices:` topic takes one of the open price-stream places of `GET /api/v1/prices/stream`. You get 4 per API key or signed-in session, and 16 per workspace, across every server.
+
+**Refusal before the topic opens.** You get one `event` frame named `error`, and no `subscribed` frame. It carries the error body the route answers: its code and `details`. For example, `RATE_LIMITED` with `details.limit` `priceStreams`.
+
+**Renewal.** Send the same `request` again on the same socket, after `subscriptionEnded` or before it. The renewal replaces the running subscription. It asks for market quotes only, so no LP is asked for a firm price twice.
+
+**Access is checked again** while a topic is open, whether prices move or not. Within 15 seconds of any of these, the topic ends:
+
+- the socket's key is revoked or expires;
+- its session ends;
+- its membership or permission is removed.
+
+A `quotes` topic then ends with `subscriptionEnded`, reason `authorityLost`. A `prices:` topic ends with an `error` event naming the refusal's code.
+
+</Accordion>
+
+<Accordion title="Example quote and price frames">
+
+Two `event` frames of `GET /api/v1/ws`:
+
+```json
+{"type": "event", "topic": "quotes", "stream": "qs_5b0e…", "seq": 7, "event": "pushedMarketQuote", "data": {"marketQuoteId": "mq_…", "replaces": "mq_…", "pushedAt": "2026-12-04T19:09:05.118Z", "…": "…"}}
+{"type": "event", "topic": "prices:BTC-USDT", "stream": "ps_91c2…", "seq": 3, "event": "snapshot", "data": {"base": {"asset": "BTC"}, "quote": {"asset": "USDT"}, "seq": 3, "…": "…"}}
+```
+
+</Accordion>
+
+## Limits
+
+| Limit | What to do |
+| :--- | :--- |
+| 5 open connections per user per server process. Each API server process has its own cap. | Reuse a connection. Over the cap, the upgrade answers 429 `CONNECTION_LIMIT`. |
+| 50 subscriptions per connection | Open another connection. Over the cap, a subscribe answers `SUBSCRIPTION_LIMIT`. |
+| Idle for 5 minutes | The server closes it. The server pings every 30 seconds: reply with pong. |
+
+Close codes and error frames: [Stream order changes](/trade/streaming#if-it-fails).
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Stream order changes" icon="tower-broadcast" href="/trade/streaming">
+    Follow every order change and resume without a gap.
+  </Card>
+  <Card title="Stream live quotes" icon="bolt" href="/trade/quote-subscriptions">
+    Keep quotes refreshing while you decide.
+  </Card>
+</CardGroup>

@@ -1,67 +1,206 @@
 ---
 title: "Quickstart"
-description: "Sign up, connect your venue and place your first trade, in the app or with the API."
-keywords: ["getting started", "curl", "first trade", "hello world"]
+sidebarTitle: "Quickstart"
+description: "Check your API key, ask every venue for a quote, place one small order and follow it until it is final."
+keywords: ["getting started", "curl", "python", "node.js", "first trade", "first call", "hello world", "GET /api/v1/me"]
 ---
 
-import QuickstartClient from '/snippets/samples/quickstart-client.mdx'
-import QuickstartAssets from '/snippets/samples/quickstart-assets.mdx'
-import QuickstartPairs from '/snippets/samples/quickstart-pairs.mdx'
-import QuickstartQuote from '/snippets/samples/quickstart-quote.mdx'
-import QuickstartOrder from '/snippets/samples/quickstart-order.mdx'
-import QuickstartStatus from '/snippets/samples/quickstart-status.mdx'
-import QuickstartTrade from '/snippets/samples/quickstart-trade.mdx'
-import TestSafelyMinimums from '/snippets/samples/test-safely-minimums.mdx'
+import FirstCallMe from '/snippets/samples/first-call-me.mdx'
+import FirstCallQuotes from '/snippets/samples/first-call-quotes.mdx'
+import FirstCallOrder from '/snippets/samples/first-call-order.mdx'
+import FirstCallStatus from '/snippets/samples/first-call-status.mdx'
 
-Sell 10 USDC for USDT: quote, order the best, follow it. Quoting needs your company details; ordering, a funded venue account or wallet ([setup](/before-you-trade)).
+By the end, you have sold 10 USDC for USDT through TetraFi and seen the order reach its final state.
+
+<Warning>
+**Every order moves real assets, and you cannot undo it.** There is no test environment, so start with the [smallest amount a venue takes](/testing#find-the-smallest-amount-a-venue-takes).
+</Warning>
+
+<View title="With the API" icon="code">
+
+## Before your first call
+
+Each line says what you need, who provides it and where.
+
+1. **A TetraFi account and workspace, with two-factor on.** You, at [app.tetrafi.io](https://app.tetrafi.io), then **Settings › Security** ([how](/authentication#turn-on-two-factor)).
+2. **Your company's four details.** Quotes wait for all four. A member of your workspace, in **Entity profile › Company** ([how](/before-you-trade#complete-your-company-details)).
+3. **An account at the LP, and the venue API key it gave you.** Your company, with the LP, outside TetraFi.
+4. **That venue key connected, with TetraFi's IP addresses added to it at the venue.** A member who manages venues, in **Counterparties**, then **Connect with your API key** ([how](/before-you-trade#connect-a-venue-account)).
+5. **Funds at the venue for what you sell.** You, at the venue ([fund it](/before-you-trade#fund-it)).
+6. **A TetraFi API key with Read quotes, Submit orders, Read orders, Venue trading and an IP allowlist.** You, with two-factor on, in **Settings › Personal API keys** ([how](/authentication#create-a-key)).
+7. **The key and its signing secret as `TETRAFI_API_KEY` and `TETRAFI_SIGNING_SECRET`, on a server with a synced clock that calls from an allowlisted address.** Your engineers, in your secret manager. Both values show once.
+
+## Make four calls
+
+Every request is signed, because a key with venue trading must sign each one ([Sign requests](/sign-requests)).
+
+<Steps>
+  <Step title="Check your API key">
+    Confirm that the key works and can trade, before anything costs money. [`GET /api/v1/me`](/api-reference/auth/get-current-credential) needs no permission and changes nothing.
+
+    <FirstCallMe />
+
+    ```json Answer (shortened)
+    {
+      "authKind": "apiKey",
+      "keyId": "500e6ce1",
+      "workspaceId": "11111111-1111-4111-8111-111111111111",
+      "scopes": ["orders_read", "orders_write", "quotes_write",
+                 "venue_trades_write", …],
+      "rateLimits": { "requestsPerMinute": 1000, "burstSize": 100 },
+      "organisationWallets": {
+        "venueTradeEnabled": true,
+        "requestSigningRequired": true,
+        …
+      },
+      …
+    }
+    ```
+
+    **Check it worked:** `scopes` holds `orders_write` and `venue_trades_write`.
+  </Step>
+
+  <Step title="Ask every venue for quotes">
+    Ask every venue you can use what it gives for 10 USDC in USDT. Quotes are free and place nothing. Send at most one every 3 seconds.
+
+    <FirstCallQuotes />
+
+    ```json Answer (shortened)
+    {
+      "quoteRequestId": "rq_01M9V59K3AQWYFYM56N7YZCXTG",
+      "quotes": [],
+      "marketQuotes": [
+        {
+          "marketQuoteId": "mq_01M9V59K3AAKAMS5NAG3AP1YZY",
+          "sell": { "asset": "USDC", "amount": "10", … },
+          "buy": { "asset": "USDT", "amount": "10.006", … },
+          "minReceive": { "asset": "USDT", "amount": "9.95597" },
+          "slippageBps": 50,
+          "orderableUntil": "2026-12-14T20:54:18.970Z",
+          "next": { "kind": "order" },
+          …
+        },
+        …
+      ],
+      "sources": [
+        {
+          "status": "answered",
+          "offer": "market",
+          "venue": { "id": "bybit-orderbook", "name": "Bybit Exchange", … },
+          …
+        },
+        …
+      ]
+    }
+    ```
+
+    `quotes` holds firm prices and `marketQuotes` holds estimates, each list best first. **Check it worked:** at least one quote reads `"next": {"kind": "order"}`.
+  </Step>
+
+  <Step title="Place the order">
+    Order the first quote you can order now. The sample saves its idempotency key and body before it sends, so a retry never places a second order.
+
+    | You chose | The sample sends |
+    | --- | --- |
+    | A firm quote | `{"kind": "quote", "quoteId": "q_…"}` |
+    | A market quote | `{"kind": "market", "marketQuoteId": "mq_…", "minReceive": {…}}` |
+
+    <FirstCallOrder />
+
+    ```json Answer (shortened)
+    {
+      "orderId": "abababab-abab-4bab-8bab-abababababab",
+      "kind": "market",
+      "mode": "basic",
+      "marketQuoteId": "mq_01M9V59K3AAKAMS5NAG3AP1YZY",
+      "status": "working",
+      "terminal": false,
+      "statusUrl": "/api/v1/orders/abababab-abab-4bab-8bab-abababababab",
+      …
+    }
+    ```
+
+    The market order carries the quote's own `minReceive` as its [protection](/trade/slippage). **Check it worked:** the answer has an `orderId`.
+  </Step>
+
+  <Step title="Follow it until it is final">
+    Read the order until `terminal` is `true`; the sample reads every 2 seconds. A filled order can still be settling, so never stop on `status` alone ([Order lifecycle](/trade/order-status)).
+
+    <FirstCallStatus />
+
+    ```json Answer (shortened)
+    {
+      "orderId": "abababab-abab-4bab-8bab-abababababab",
+      "kind": "market",
+      "status": "filled",
+      "terminal": true,
+      "sellAmount": "10",
+      "minReceive": { "asset": "USDT", "amount": "9.95597" },
+      "endReason": "ORDER_FILLED",
+      …
+    }
+    ```
+
+    **Check it worked:** `terminal` is `true`. `outcomeUnknown` is not a failure: keep reading, and never order again ([why](/trade/order-status)).
+  </Step>
+</Steps>
+
+## Check it worked
+
+Your order reads `"terminal": true` with `status` `filled`, and **Trade history** in the app shows the same order.
+
+## If it fails
+
+| What you see | What to do |
+| --- | --- |
+| `401 AUTH_REQUIRED` with `signatureInvalid` | Sign with the request-signing secret, not the API key ([how](/sign-requests)). |
+| A venue in `sources` reads `indicative`, `venueTradeScopeRequired` | Use a key with [venue trading](/authentication#trade-on-your-venue-accounts). |
+| `unavailable`, `notConnected` | [Connect the venue](/before-you-trade#connect-a-venue-account), or skip it. |
+| `unavailable`, `apiKeyOrganisationWalletScopeRequired` or `onchainWalletNotUsable` | [Grant the key wallets](/before-you-trade#give-a-key-organisation-wallets). |
+| `unsupported`, `pairNotServed` | Try another pair. |
+| `next.kind` is `fund` | [Fund the account](/before-you-trade#fund-it) by `readiness.amount` ([other values](/trade/errors#what-next-tells-you)). |
+| No answer, or a `5xx`, when you place the order | The order may exist. Send the same request with the same key, or recover it by its quote. Never use a new key ([Retry and recover](/trade/orders)). |
+
+Every reason: [source reasons](/reference/source-reasons).
+
+<Accordion title="What the samples need, and the full scripts">
+- cURL needs `bash`, `curl`, `jq` and `openssl`. Python 3.8 or later and Node.js 18 or later need no packages.
+- `TETRAFI_BASE_URL` is optional and defaults to `https://api.tetrafi.io`. Steps 2 to 4 use the helper from step 1: `tetrafi` in cURL and `call` in Python and Node.js.
+- The four calls run as one script in [cURL](https://github.com/TetraFi/docs/blob/main/samples/http/first-calls.sh), [Python](https://github.com/TetraFi/docs/blob/main/samples/python/first_calls.py) and [Node.js](https://github.com/TetraFi/docs/blob/main/samples/node/first-calls.mjs). It stops before ordering unless `TETRAFI_PLACE_ORDER=1`.
+- The longer [quickstart scripts](/testing#run-the-samples) also check the pair, read its [price](/search/prices), keep the order record in `./tetrafi-order-<quoteId>.json` and read the trade back ([settings](/testing#set-the-script-variables)).
+</Accordion>
+
+</View>
 
 <View title="In the app" icon="browser">
 
 <Steps>
   <Step title="Create your account">
-    At [app.tetrafi.io](https://app.tetrafi.io), select **Create one**, then **Create account**. Open the emailed link within 60 minutes.
-
-    <Accordion title="Google, a wallet or an invite">
-      **Sign up with Google** and **Sign up with Wallet** work too. With an invite code, choose **I have an invite**; with an invite link, open it and select **Create account and join**.
-    </Accordion>
+    At [app.tetrafi.io](https://app.tetrafi.io), select **Create one**, then **Create account** (or **Sign up with Google** or **Sign up with Wallet**). Open the emailed link within 60 minutes. With an invite code, choose **I have an invite**; with an invite link, open it and select **Create account and join**.
   </Step>
-
   <Step title="Create or join your workspace">
     Select **Create a workspace** and enter your **Organization name**, or **Ask to join** a colleague's. A business workspace needs a work email.
   </Step>
-
   <Step title="Add your company details">
     In **Entity profile**, **Company**, add your **Legal name**, **Country of incorporation**, **Registration number** and **Registered address**. Quotes wait for all four.
   </Step>
-
   <Step title="Turn on two-factor">
     In **Settings**, **Security**, add an **Authenticator App** or a **Security Key**.
   </Step>
-
   <Step title="Connect your venue">
-    In **Counterparties**, open your venue and select **Connect with your API key**. Paste the venue's key, add TetraFi's IP addresses to it at the venue, then **Save and verify key**. **Active** means its quotes reach you ([details](/before-you-trade#connect-a-venue-account)).
+    In **Counterparties**, open your venue, select **Connect with your API key**, paste the venue's key, add TetraFi's IP addresses to it at the venue, then **Save and verify key**. **Active** means its quotes reach you ([details](/before-you-trade#connect-a-venue-account)).
   </Step>
-
-  <Step title="Request quotes">
-    In **Trade**, set **You pay** to 10 USDC, **You receive** to USDT, and select **Request quotes**. Each venue shows one card.
+  <Step title="Request quotes and order">
+    In **Trade**, set **You pay** to 10 USDC and **You receive** to USDT, then **Request quotes**. Select the best card, then **Accept quote** or **Place market order**. The account must hold what you sell ([fund it](/before-you-trade#fund-it)).
   </Step>
-
-  <Step title="Place the order">
-    Select the best card, then **Accept quote** or **Place market order**. The account must hold what you sell ([fund it](/before-you-trade#fund-it)).
-
-    <Warning>
-    An order cannot be undone and trades real assets. Start small.
-    </Warning>
-  </Step>
-
   <Step title="Follow it">
-    **Trade history** shows it **In progress**, then **Completed**, with each step from **Trade placed** to **Delivered**.
+    **Trade history** shows it **In progress**, then **Completed**, with each step from **Trade placed** to **Delivered**. **Unknown** has not failed: wait for its final state before trading again ([statuses](/trade/order-status)).
   </Step>
 </Steps>
 
-## If something goes wrong
+<span id="if-something-goes-wrong" />
+## If the app stops you
 
-<Accordion title="What the app says and what to do">
 | The app says | What to do |
 | --- | --- |
 | **Verify your email to sign in** | Open the link we emailed you, or select **Send a new link**. |
@@ -71,214 +210,13 @@ Sell 10 USDC for USDT: quote, order the best, follow it. Quoting needs your comp
 | **Your company details are not complete** | Fill in the four facts under **Entity profile**, **Company**. |
 | **No venue serves** the pair **for this workspace** | Connect a venue that trades it, or pick another pair. |
 | The quote reads expired | Select **Get new price**. Nothing was ordered. |
-</Accordion>
-
-A trade that shows **Unknown** has not failed: wait for its final state before trading again.
 
 </View>
 
-<View title="With the API" icon="code">
+## Next
 
-Five calls, from key to filled order.
-
-<Accordion title="Tools and code samples">
-  Each tab shows the calls of one [full script](#run-the-full-script): run it whole, since it also signs requests, checks inputs and saves the order record. cURL needs `bash`, `curl`, `jq` and `openssl`; the Node.js (18 or later) and Python (3.8 or later) scripts need no third-party packages. The outputs show a sample run with shortened IDs; your venues and amounts will differ. The TypeScript SDK tab (not published yet; see [SDK and samples](/sdk)) uses a different pair, USDC for ETH, and waits for the order to end.
-</Accordion>
-
-<Steps>
-  <Step title="Get a key">
-    At `https://app.tetrafi.io`, create a personal API key with **Read quotes**, **Submit orders**, **Read orders**, **Read trades** and **Venue trading**. Both secrets show once.
-
-    ```bash
-    export TETRAFI_BASE_URL=https://api.tetrafi.io
-    export TETRAFI_API_KEY=...         # from your secret manager
-    export TETRAFI_SIGNING_SECRET=...  # the key's signing secret
-    export TETRAFI_WORKSPACE_ID=...    # only the SDK example needs it
-    ```
-
-    <Accordion title="Where to click">
-      Sign in with a second factor, in a role that can request quotes and place orders ([who can turn on venue trading](/authentication#trade-on-your-venue-accounts)).
-
-      1. Open **Settings**, find **Personal API keys** under **Your account**, then select **Open API keys** and **Create key**.
-      2. Enter a **Name**, and under **Permissions** tick **Read quotes**, **Submit orders**, **Read orders** and **Read trades**.
-      3. Under **IP allowlist**, add the addresses your code calls from (such as `203.0.113.10/32`). A key with venue trading needs one.
-      4. Switch **Venue trading** on and select **Create key**. It lets TetraFi trade on your venue accounts with this key, and turns on request signing.
-      5. Copy **API Key** and **Request-signing secret** to your secret manager, separately: both are shown once.
-
-      [Authentication](/authentication) explains each permission.
-    </Accordion>
-
-    <Accordion title="For a bot">
-      A bot cannot create its own trading key: creating one needs a person signed in with a second factor (a login without one is refused `403 MFA_REQUIRED`). The person creates the key as above and hands the bot:
-
-      - **The API key and its request-signing secret**, with the permissions the bot uses: Read quotes (prices included), Submit orders and Read orders, Read trades if it reads trades, and Venue trading to trade on your exchange accounts.
-      - **The addresses it calls from**, already on the key's IP allowlist.
-      - **The account to trade from**: its `acct_…` id, for limit orders and market orders without a quote (`venues`). The person finds it in [`GET …/accounts?kind=venueAccount`](/trade/balances#list-your-exchange-accounts); the bot can also read it from a source's `venueAccountId` on [`GET /api/v1/prices`](/search/prices).
-      - **For on-chain trades**, the organisation wallets [granted to the key](/before-you-trade#give-a-key-organisation-wallets).
-    </Accordion>
-
-    <Accordion title="The request helper">
-      The cURL, Node.js and Python scripts read the workspace ID from `GET /api/v1/me`. The SDK example needs you to set it: find it under workspace settings, **General**, **Workspace ID**.
-
-      The code below sends each request with your key and [signs it](/authentication#sign-requests). It stops on a transport error or non-2xx status, printing the body. Requests time out after 60 seconds.
-
-      <QuickstartClient />
-    </Accordion>
-  </Step>
-
-  <Step title="Check the pair trades">
-    It lists the venues routing `SELL~BUY`. Reference: [`GET /api/v1/pairs`](/api-reference/trading/list-pairs).
-
-    <QuickstartPairs />
-
-    ```text Output
-    {"pair":"USDC~USDT","venues":["binance-orderbook"]}
-    ```
-
-    <Accordion title="If your pair is not listed">
-      It cannot be quoted yet: `hint` says what to connect, `unreachable` names a source the read could not reach, and one still being read (`notReadYet`) lists its pairs a few seconds later.
-    </Accordion>
-
-    <Accordion title="Pairs and assets">
-      `GET /api/v1/pairs` answers what you can trade; [`GET /api/v1/assets`](/api-reference/trading/list-assets) is the asset catalogue: each asset's variants, networks and decimals. Without `buyAsset`, `GET /api/v1/pairs?sellAsset=USDC&limit=1000` lists the assets your venues buy for USDC.
-
-      <QuickstartAssets />
-    </Accordion>
-  </Step>
-
-  <Step title="Request quotes">
-    One quote per venue, market or firm ([`types`](/search/firmness-and-lifetime#ask-for-firm-quotes)), best first. **Take the first whose `next.kind` is `order`**, else read `sources` ([below](#if-a-call-is-refused)). Reference: [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes).
-
-    <QuickstartQuote />
-
-    ```json Output
-    {
-      "quoteId": null,
-      "marketQuoteId": "mq_01M8H…",
-      "venue": "binance-orderbook",
-      "mode": "basic",
-      "sell": "10",
-      "buy": "10.0088",
-      "minReceive": { "asset": "USDT", "amount": "9.9588" },
-      "next": "order",
-      "until": "2026-11-28T15:35:38.431Z"
-    }
-    ```
-  </Step>
-
-  <Step title="Place the order">
-    Send the quote id with a new `Idempotency-Key`, **saved first** ([why](/trade/orders#retries-and-recovery)). Reference: [`POST /api/v1/orders`](/api-reference/orders/place-order).
-
-    <Warning>
-    An order cannot be undone and trades real assets. The scripts order only with `TETRAFI_PLACE_ORDER=1`; start at the [smallest amount](#find-the-smallest-amount-a-venue-takes).
-    </Warning>
-
-    <Accordion title="The saved record and the market order's protection">
-      Each script saves `{quoteId, idempotencyKey, exactBody}` to `./tetrafi-order-<quoteId>.json`, readable only by you, and reuses it for every retry.
-
-      A firm quote is ordered as `{kind: "quote", quoteId}`. A market quote is ordered as `{kind: "market", marketQuoteId}` with exactly one [bound](/trade/market-orders#your-bound): the market quote's own `minReceive`, or `slippageBps` when you set `TETRAFI_SLIPPAGE_BPS`.
-
-      Other ways to execute, side by side: [Three ways to execute](/trade/ways-to-execute).
-    </Accordion>
-
-    <QuickstartOrder />
-
-    ```json Output
-    {"kind":"market","mode":"basic","quoteId":null,"marketQuoteId":"mq_01M8H…"}
-    ```
-  </Step>
-
-  <Step title="Follow the order">
-    Read `statusUrl` until `terminal` is `true` (the scripts read once). `outcomeUnknown` is not a failure ([Order status](/trade/order-status)). Reference: [`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order).
-
-    <QuickstartStatus />
-
-    ```json Output
-    {"kind":"market","mode":"basic","status":"filled","terminal":true,"settlementStatus":"settled","filledQuantity":"10","averagePrice":{"amount":"0.99912","base":"USDT","quote":"USDC"},"next":null,"idempotencyKey":"eba7…"}
-    ```
-  </Step>
-
-  <Step title="Read the trade">
-    [Trade history](/trade/trade-history) holds it under its `orderId`: `executionStatus` is the venue's result, `settlementStatus` the settlement's. Reference: [`GET …/trades/{tradeId}`](/api-reference/trades/get-trade).
-
-    <QuickstartTrade />
-
-    ```json Output
-    {"tradeId":"0103…","kind":"venueTrade","executionStatus":"filled","outputReceived":{"amount":"10.0088","asset":"USDT"},"settlementStatus":"settled"}
-    ```
-  </Step>
-</Steps>
-
-## Find the smallest amount a venue takes
-
-Quotes are free: try a few sizes first.
-
-<Accordion title="Probe 1, 5, 10 and 25 USDC">
-  Quote 1, 5, 10 and 25 USDC, one request every 3 seconds, and note the smallest amount each venue answers. Nothing is ordered.
-
-  <TestSafelyMinimums />
-
-  These were the results for the three test venues in this run:
-
-  ```json Example output (shortened)
-  {"venue":"binance-orderbook","smallest":"5"}
-  {"venue":"b2c2-rfq","smallest":null,"triedUpTo":"25","status":"unsupported","reason":"pairNotServed"}
-  {"venue":"keyrock-rfq","smallest":null,"triedUpTo":"25","status":"unsupported","reason":"pairNotServed"}
-  ```
-
-  A venue that needs more may report `belowVenueMinimum`, `sizeNotEligible` or `amountBelowMinimum`. Start with the smallest amount that returns an orderable quote.
-
-  On your first real trade, also set `TETRAFI_VENUES` to the venue you connected, and check the quote's venue, amounts and expiry.
-</Accordion>
-
-## If a call is refused
-
-| Code, or `status` and `reason` in `sources` | What to do |
-| --- | --- |
-| `401 AUTH_REQUIRED` (`signatureInvalid`) | Sign with the request-signing secret, not the API key ([how](/authentication#sign-requests)). |
-| `restricted`, `venueTradeScopeRequired` | Use a key with [venue trading](/authentication#trade-on-your-venue-accounts). |
-| `unavailable`, `notConnected` | [Connect the venue](/before-you-trade#connect-a-venue-account) or skip it. |
-| `unavailable`, `apiKeyOrganisationWalletScopeRequired` or `onchainWalletNotUsable` | [Grant the key wallets](/before-you-trade#give-a-key-organisation-wallets). |
-| `unavailable`, `advancedModeDisabled` | Nothing: Advanced is not open. |
-| `unsupported`, `pairNotServed` | Try another pair. |
-| `next.kind` `fund` | [Fund it](/before-you-trade#fund-it) by `readiness.amount`. |
-
-Every reason: [Error codes](/reference/error-codes#source-reasons).
-
-<Warning>
-A timeout, `5xx`, `409 IDEMPOTENCY_*` or unreadable answer does not prove the order failed: [recover it](/trade/orders#retries-and-recovery), never reorder.
-</Warning>
-
-<Accordion title="A signature error, as returned">
-  Check that `TETRAFI_SIGNING_SECRET` belongs to `TETRAFI_API_KEY`, and that you sign the exact path, query and body you send.
-
-  ```json Output (shortened)
-  {"error":"AUTH_REQUIRED","message":"request signature is invalid","details":{"reason":"signatureInvalid"}}
-  ```
-</Accordion>
-
-## Run the full script
-
-Run the [cURL](https://github.com/TetraFi/docs/blob/main/samples/http/quickstart.sh), [Node.js 18+](https://github.com/TetraFi/docs/blob/main/samples/node/quickstart.mjs) or [Python 3.8+](https://github.com/TetraFi/docs/blob/main/samples/python/quickstart.py) script. Without `TETRAFI_PLACE_ORDER=1` it stops after quoting. There is no test environment.
-
-<Accordion title="Other values">
-  Every script reads these optional variables:
-
-| Variable | Default | Sets |
-| --- | --- | --- |
-| `TETRAFI_SELL`, `TETRAFI_BUY` | `USDC`, `USDT` | The pair. |
-| `TETRAFI_AMOUNT` | `10` | The amount you sell. |
-| `TETRAFI_VENUES` | every venue | Comma-separated venue ids to ask, from `sources[].venue.id`. |
-| `TETRAFI_SLIPPAGE_BPS` | `50` | How far below the quoted amount you accept when the quote needs `minReceive`. |
-| `TETRAFI_PLACE_ORDER` | not set | `1` places the order. |
-
-</Accordion>
-
-## Next steps
-
-<CardGroup cols={2}>
+<CardGroup cols={3}>
+  <Card title="How it fits together" icon="sitemap" href="/how-it-fits-together">The objects you just used, and how they relate.</Card>
+  <Card title="Read the trade" icon="receipt" href="/trade/trade-history">What executed and settled, under its `orderId`.</Card>
   <Card title="Go-live checklist" icon="list-check" href="/recipes/go-live-checklist">Before production.</Card>
-  <Card title="Order status" icon="bell" href="/trade/order-status">Every state an order passes.</Card>
 </CardGroup>
-
-</View>

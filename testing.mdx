@@ -1,50 +1,107 @@
 ---
-title: "Test before you trade"
-description: "The API has one environment, production. What you can build and check without moving assets, and how to place a first small order."
-keywords: ["sandbox", "test environment", "staging", "testnet", "dry run", "test mode"]
+title: "Test and samples"
+sidebarTitle: "Test and samples"
+description: "Check everything up to the order without moving assets, then place one small order; plus the runnable samples."
+keywords: ["sandbox", "test environment", "staging", "testnet", "dry run", "test mode", "minimum amount", "TETRAFI_PLACE_ORDER", "SDK", "client library", "TypeScript", "Node.js", "Python", "code samples", "Postman"]
 ---
 
-Only an order moves assets, so check everything up to the order first, then place the smallest order a venue takes.
+import TestSafelyMinimums from '/snippets/samples/test-safely-minimums.mdx';
 
-<View title="In the app" icon="browser">
+**In short**
 
-**The app has no sandbox mode.** Your venue accounts are production accounts and every order trades real assets, so check quotes, amounts and venue accounts first.
+- Only an order moves assets, so check everything up to the order first.
+- Quotes are free. Use them to find the smallest amount each venue takes.
+- Then place one order at that size, and follow it until it is final.
+- The runnable [samples](#run-the-samples) cover every step.
 
-</View>
+**Needs:** a key with **Read quotes** ([create one](/authentication#create-a-key)). Only the last step needs **Submit orders** and a [funded account](/before-you-trade#fund-it).
 
 <View title="With the API" icon="code">
 
-**The API has one environment: production** at `https://api.tetrafi.io`. Keys, assets, quotes, error handling and webhook signatures can all be checked without moving assets; a fill, its settlement and order events need a real order.
+**Production is `https://api.tetrafi.io`.** Keys, assets, quotes, error handling and webhook signatures can all be checked without moving assets; a fill, its settlement and order events need a real order.
 
-## What moves assets
+A [sandbox app](/integrate/ways-to-integrate#sandbox-and-production-apps) trades only on venues' sandbox and testnet sites, so an integration can place real orders without real funds.
 
-| Check | Moves assets? |
-| --- | --- |
-| [Sign requests against the test values](/authentication#sign-requests) | No: runs offline |
-| [List assets, quote and requote](/quickstart) | No |
-| [Find the smallest amount a venue takes](/quickstart#find-the-smallest-amount-a-venue-takes) | No |
-| [Send a test webhook delivery](/trade/webhooks#set-up-an-endpoint) | No |
-| [Handle refusals](/trade/errors) | No |
-| [Place a first order](/quickstart) | Yes: the smallest amount |
+Production lists mainnet venues only. An example in these guides that shows a venue id ending in `-testnet` was captured outside production.
+
+## Test everything before the order
 
 <Steps>
   <Step title="Check your signer offline">
-    Reproduce the published test values with your own request signer before you call the API ([Sign requests](/authentication#sign-requests)).
+    Reproduce the published [test values](/sign-requests#test-values) with your own request signer before you call the API.
   </Step>
   <Step title="Quote as much as you like, within the rate limit">
-    Quotes cost nothing: one live [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) every 3 seconds per key ([Rate limits](/reference/rate-limits)). Read every venue's outcome in `sources`.
+    Quotes cost nothing. You may send one live [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) every 3 seconds per key ([Rate limits](/reference/rate-limits)). Read every venue's outcome in `sources`, and [handle refusals](/trade/errors).
+  </Step>
+  <Step title="Find the smallest amount">
+    Probe a few sizes ([below](#find-the-smallest-amount-a-venue-takes)). Nothing is ordered.
   </Step>
   <Step title="Test your webhook endpoint">
-    [`POST …/webhooks/{webhookId}/deliveries`](/api-reference/webhooks/send-test-delivery) with `{"kind":"test"}` and a new `Idempotency-Key`. The delivery reads `success: true` with your status code once your receiver acknowledged it ([Webhooks](/trade/webhooks#set-up-an-endpoint)).
+    [Send a test delivery](/trade/webhooks#set-up-an-endpoint) and check your receiver acknowledged it.
   </Step>
   <Step title="Place one small order">
-    Order the [smallest amount a venue takes](/quickstart#find-the-smallest-amount-a-venue-takes), follow it until `terminal` is `true`, and check every item of the [go-live checklist](/recipes/go-live-checklist).
+    Order the smallest amount, and follow it until `terminal` is `true`. Check every item of the [go-live checklist](/recipes/go-live-checklist). This is the only step that moves assets.
   </Step>
 </Steps>
 
-<Note>
-  The samples stop before ordering unless you set `TETRAFI_PLACE_ORDER=1` ([SDK and samples](/sdk)).
-</Note>
+## Find the smallest amount a venue takes
+
+Quote 1, 5, 10 and 25 USDC, one request every 3 seconds, and note the smallest amount each venue answers.
+
+<TestSafelyMinimums />
+
+```json Example output (shortened)
+{"venue":"binance-orderbook","smallest":"5"}
+{"venue":"b2c2-rfq","smallest":null,"triedUpTo":"25","status":"unsupported","reason":"pairNotServed"}
+{"venue":"keyrock-rfq","smallest":null,"triedUpTo":"25","status":"unsupported","reason":"pairNotServed"}
+```
+
+Start with the smallest amount that returns an orderable quote. On your first real trade, set `TETRAFI_VENUES` to the venue you connected. Check the quote's venue, amounts and expiry before you order.
+
+A venue that needs more may report `belowVenueMinimum`, `sizeNotEligible` or `amountBelowMinimum` ([Size limits and minimums](/search/quote-sources#size-limits-and-minimums)).
+
+<span id="samples" />
+## Run the samples
+
+**The API needs no SDK**: it is plain HTTPS and JSON. The TypeScript SDK is not published yet. Build on the runnable [samples](https://github.com/TetraFi/docs/tree/main/samples) instead; the guides' snippets are cut from them.
+
+| Language | What runs |
+| --- | --- |
+| cURL (Bash) | Every guide's calls, and each recipe end to end |
+| Node.js 18+ | Quickstart, the guides' steps, request signing, webhook verification |
+| Python 3.8+ | Quickstart, the guides' steps, request signing, webhook verification |
+| Postman | Every operation ([Postman collection](/reference/introduction#postman-collection)) |
+
+<Accordion title="What each sample does, and how every script behaves">
+
+- **Quickstart:** `first-calls` in cURL, Node.js and Python reads your identity, quotes, orders and follows the order.
+- **Guides:** `place-orders`, `manage-orders`, `quotes`, `balances`, `credit`, `webhooks`, `conventions` and `errors` in cURL, Node.js and Python run each guide's steps through `request-helper`, which checks itself against the published [test values](/sign-requests#test-values).
+- **Request signing:** `request-signing` in Node.js and Python, checked against the published [test values](/sign-requests#test-values).
+- **Webhook verification:** `webhook-verify` in cURL, Node.js and Python verifies a [delivery](/trade/webhooks) and refuses a changed body or a stale timestamp. It also runs offline against a built-in test vector.
+- **No packages:** the Node.js and Python samples use only the standard library.
+- **Signed, one summary:** requests are signed when the key signs, and the last line printed is one JSON summary.
+- **Stops before ordering:** a script that can place an order stops unless you set `TETRAFI_PLACE_ORDER=1`, and saves the order record it needs to [recover the order](/trade/orders#retries-and-recovery) before it sends.
+
+</Accordion>
+
+<span id="script-settings" />
+## Set the script variables
+
+Every sample reads `TETRAFI_BASE_URL`, `TETRAFI_API_KEY`, `TETRAFI_SIGNING_SECRET`, and the options listed at the script's top. The [quickstart](/quickstart) scripts also read:
+
+| Variable | Default | Sets |
+| --- | --- | --- |
+| `TETRAFI_SELL`, `TETRAFI_BUY` | `USDC`, `USDT` | The pair. |
+| `TETRAFI_AMOUNT` | `10` | The amount you sell. |
+| `TETRAFI_VENUES` | every venue | Comma-separated venue ids to ask, from `sources[].venue.id`. |
+| `TETRAFI_SLIPPAGE_BPS` | not set: the order sends the market quote's own `minReceive` (or `maxPay`), set at your [workspace default slippage](/trade/slippage) | A protection of your own instead, in basis points from the quote's estimate. |
+| `TETRAFI_PLACE_ORDER` | not set | `1` places the order. |
+
+</View>
+
+<View title="In the app" icon="browser">
+
+**Trading in the app is never a sandbox.** Your venue accounts are production accounts and every order trades real assets, so check quotes, amounts and venue accounts first. Quotes are free: request quotes at a few sizes in **Trade** and order the smallest one a venue answers. A sandbox app, created under **Integrations**, is where an integration is tested without real funds.
 
 </View>
 

@@ -1,0 +1,86 @@
+---
+title: "Integrations overview"
+sidebarTitle: "Overview"
+description: "The objects an app works with, the calls it makes, and the refusals you will meet."
+keywords: ["integration", "app", "customer app", "member app", "On-Behalf-Of", "reference", "POST /api/v1/workspaces", "integration key", "permissions", "sandbox", "production", "tfk_test_", "tfk_live_", "dataScope", "WORKSPACE_NOT_FOUND"]
+---
+
+An integration, shown as an app in TetraFi's app, has its own keys and permissions and acts for your team or your customers. A customer app's key creates each customer's workspace under your own reference.
+
+**Needs:** a person signed in with two-factor and **Manage credentials** to create the app and its keys, and a business workspace for a customer app.
+
+## The objects
+
+Six objects make up every integration.
+
+| Object | What it is | In the API |
+| --- | --- | --- |
+| **Workspace** | Your company, and the owner of everything below | `/api/v1/workspaces/{workspaceId}` |
+| **Integration** (app) | Keys and permissions that act for others. Its type is `customers` or `members`, its mode `sandbox` or `production`; both are fixed at creation | `…/integrations/{integrationId}` |
+| **App key** | A key that acts as the app, never as the person who created it | `owner: {kind: "integration", integrationId}` |
+| **Ability** | What your workspace may do: `take`, `make`, `serve`, `issue`. A customer app needs `serve` | `…/abilities/{ability}` |
+| **Customer** | A workspace your customer app created. It carries an `integration` block with your `reference` and its `management`: `managed` or `full` | `/api/v1/workspaces/{workspaceId}` |
+| **Reference** | Your own id for a customer, unique inside one app. Creating with a reference that exists returns that customer | `reference` |
+
+A member app acts for members of your own workspace instead; a service account is not an app, but software acting as itself ([Service account tokens](/service-account-tokens)).
+
+## The calls in order
+
+A person sets the app up once; from then on your server makes every call with the app's key.
+
+| # | Call | Made by | What it does |
+| --- | --- | --- | --- |
+| 1 | `POST /api/v1/workspaces/{workspaceId}/integrations` | A person | Creates the app with its `type` and `mode`. A customer app also accepts the `serve` terms (`acceptedServeTermsVersion`) |
+| 2 | `PUT …/integrations/{integrationId}/permissions` | A person | Sets the permission table, row by row, with `If-Match` |
+| 3 | `POST …/credentials?owner=integration:{integrationId}` | A person | Creates an app key. `expiresAt` is required |
+| 4 | [`GET /api/v1/me`](/api-reference/auth/get-current-credential) | The app's key | Shows `caller.signer: integrationKey`, the app's `status` and `needs`, and `dataScope`: `production`, or `sandbox` for a sandbox app's key |
+| 5 | `POST /api/v1/workspaces` | The app's key | Creates a customer with your `reference`, or returns it: `201` when new, `200` when every field sent matches |
+| 6 | `GET /api/v1/workspaces/{workspaceId}`, `GET /api/v1/workspaces` | The app's key | Reads one customer by our id, or lists the app's customers page by page |
+
+Calls 1 to 3 need a signed-in person and are also in the app under **Integrations**. To go live, create a production app from your sandbox app with `copyFromIntegrationId`, then repeat calls 3 and 5: keys and customers are never copied.
+
+## The On-Behalf-Of header
+
+`On-Behalf-Of` names whom a request is for, and only an app's key may send it.
+
+- **Other credentials are refused.** A session, a member's own key or a service account that sends it gets `403 ON_BEHALF_OF_NEEDS_INTEGRATION`.
+- **One value, 1 to 128 characters.** A repeated, empty or longer value gets `400 ON_BEHALF_OF_INVALID`, with `details.reason` `repeated`, `empty` or `tooLong`.
+- **It is signed.** A signed request that carries it adds the line `on-behalf-of:<value>` at the end of the text it signs ([Request signing](/sign-requests)).
+- **Customer calls take no header.** Creating a customer takes the reference in the body, and reading one takes our id in the path; the header on either gets `400 ON_BEHALF_OF_INVALID` with `notAccepted`.
+- **An app's key does not trade for others.** Place orders with a member's own key or in the app.
+
+## Permissions and keys
+
+An app's permissions are a table: one row per resource, each at none, read or write, and write includes read.
+
+| App | Rows |
+| --- | --- |
+| Customer app | `customers`, `customerWallets`, `quotes`, `orders`, `trades`, `delivery`, `pricing`, `pause`, `webhooks` |
+| Member app | `members`, `quotes`, `orders`, `webhooks` |
+
+- **A key is the app's current table, cut to the key's own.** It loses a permission the moment the app does, and gains one only when a person edits the key.
+- **App keys always expire,** at most twelve months ahead. A sandbox app's keys start `tfk_test_`, a production app's `tfk_live_`.
+
+## Sandbox and production
+
+An app's mode is fixed when it is created.
+
+A sandbox app has its own keys and its own customers, and its key reads `dataScope: sandbox` on `/me`. Customers of one app are invisible to every other app, so a key that reads another app's customer gets `404 WORKSPACE_NOT_FOUND`.
+
+## Errors you may see
+
+| Code | What it means and what to do |
+| --- | --- |
+| `404 WORKSPACE_NOT_FOUND` | The id names none of this app's customers. Check the id, or list your customers. |
+| `403 INSUFFICIENT_SCOPE` | The app's table or the key is below what this call needs. Raise the app's row, then edit the key. |
+| `403 JWT_REQUIRED` | Only a signed-in person may make this call, such as creating an app or a key. Do it in the app. |
+| `401 AUTH_REQUIRED` | The request changed after it was signed, `On-Behalf-Of` included. Sign every line, the header too. |
+
+Every other code: [Error codes](/reference/error-codes).
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Request signing" icon="signature" href="/sign-requests">Sign every request, `On-Behalf-Of` included.</Card>
+  <Card title="Webhooks" icon="bell" href="/trade/webhooks">Follow every order without polling.</Card>
+</CardGroup>

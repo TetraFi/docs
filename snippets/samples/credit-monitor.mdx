@@ -8,50 +8,73 @@
 # observation.status reported carries limit, used, available and overrun;
 # notReported and unavailable carry no figures, never zeros. positions are the
 # signed positions from the last recorded ledger read.
-accounts=$(tetrafi GET "/api/v1/workspaces/$workspace/accounts?kind=venueAccount&limit=50")
-for id in $(jq -r '.items[] | .ref.resourceId // empty' <<<"$accounts" | head -n 5); do
-  credit=$(tetrafi GET "/api/v1/workspaces/$workspace/venue-accounts/$id/credit")
-  jq -c '{venueAccountId, line: (.observation | if .status == "reported"
-      then {limit, used, available, overrun, asset, observedAt} else {status, code: .error} end),
-    facility: .facility.state, positions: (.positions | if .state == "observed"
-      then [.value[] | {asset, netPosition}] else {state} end), readAt}' <<<"$credit" >&2
+ws="/api/v1/workspaces/$workspace"
+accounts=$(tetrafi GET "$ws/accounts?kind=venueAccount&limit=50")
+ids=$(jq -r '.items[] | .ref.resourceId // empty' <<<"$accounts" | head -n 5)
+for id in $ids; do
+  credit=$(tetrafi GET "$ws/venue-accounts/$id/credit")
+  jq -c '{venueAccountId,
+    line: (.observation | if .status == "reported"
+      then {limit, used, available, overrun, asset, observedAt}
+      else {status, code: .error} end),
+    facility: .facility.state,
+    positions: (.positions | if .state == "observed"
+      then [.value[] | {asset, netPosition}] else {state} end),
+    readAt}' <<<"$credit" >&2
 done
 ```
 
 ```typescript TypeScript SDK
 /**
- * One account's credit line. `observation` is the provider's own report: `reported` carries limit, used,
- * available and overrun; `notReported` and `unavailable` carry no figures, never zeros. `positions` are the
- * signed positions from the last recorded ledger read, with the time they were observed.
+ * One account's credit line. `observation` is the provider's own report:
+ * `reported` carries limit, used, available and overrun; `notReported` and
+ * `unavailable` carry no figures, never zeros. `positions` are the signed
+ * positions from the last recorded ledger read, with the time they were
+ * observed.
  */
-function creditSummary(credit: VenueAccountCredit): Record<string, unknown> {
+function creditSummary(
+  credit: VenueAccountCredit,
+): Record<string, unknown> {
   const observation = credit.observation;
-  // The tags are open: isVariant narrows to a known variant, and a value a newer server adds falls through.
+  // The tags are open: isVariant narrows to a known variant, and a value a
+  // newer server adds falls through.
   const line = isVariant(observation, 'status', 'reported')
-    ? { limit: observation.limit, used: observation.used, available: observation.available,
-        overrun: observation.overrun, asset: observation.asset ?? null, observedAt: observation.observedAt }
-    : { status: observation.status, code: 'error' in observation ? observation.error : null };
+    ? { limit: observation.limit, used: observation.used,
+        available: observation.available, overrun: observation.overrun,
+        asset: observation.asset ?? null,
+        observedAt: observation.observedAt }
+    : { status: observation.status,
+        code: 'error' in observation ? observation.error : null };
   const positions = isVariant(credit.positions, 'state', 'observed')
-    ? credit.positions.value.map((position) => ({ asset: position.asset, netPosition: position.netPosition }))
+    ? credit.positions.value.map((position) => ({
+        asset: position.asset, netPosition: position.netPosition }))
     : { state: credit.positions.state };
-  return { venueAccountId: credit.venueAccountId, line, facility: credit.facility.state, positions, readAt: credit.readAt };
+  return { venueAccountId: credit.venueAccountId, line,
+    facility: credit.facility.state, positions, readAt: credit.readAt };
 }
 
 /**
- * Every venue account's credit. The accounts resource lists the venue accounts (`kind: 'venueAccount'`); each one's
- * `ref.resourceId` is the venue account id the venue-account reads take. An account it could not read is in
- * `unreachable`, never left out silently.
+ * Every venue account's credit. The accounts resource lists the venue
+ * accounts (`kind: 'venueAccount'`); each one's `ref.resourceId` is the venue
+ * account id the venue-account reads take. An account it could not read is
+ * in `unreachable`, never left out silently.
  */
-async function monitorCredit(client: TetrafiClient): Promise<Array<Record<string, unknown>>> {
+async function monitorCredit(
+  client: TetrafiClient,
+): Promise<Array<Record<string, unknown>>> {
   const lines: Array<Record<string, unknown>> = [];
   const accounts = await client.listAccounts({ kind: 'venueAccount' });
   for (const account of accounts.items) {
     const venueAccountId = account.ref?.resourceId;
     if (!venueAccountId) continue;
-    const credit = await readOrRefusal(() => client.getVenueAccountCredit(venueAccountId));
-    lines.push(isRefused(credit) ? { venueAccountId, ...credit } : creditSummary(credit));
+    const credit = await readOrRefusal(
+      () => client.getVenueAccountCredit(venueAccountId));
+    lines.push(isRefused(credit)
+      ? { venueAccountId, ...credit } : creditSummary(credit));
   }
-  for (const missing of accounts.unreachable ?? []) lines.push({ unreachable: missing });
+  for (const missing of accounts.unreachable ?? []) {
+    lines.push({ unreachable: missing });
+  }
   return lines;
 }
 ```

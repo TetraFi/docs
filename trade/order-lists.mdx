@@ -1,0 +1,121 @@
+---
+title: "Place an order list"
+sidebarTitle: "Order lists (OCO, OTO, bracket)"
+description: "How to place two or three linked orders that cancel or place each other: OCO, OTO and bracket."
+keywords: ["order list", "oco", "one cancels the other", "oto", "one triggers the other", "bracket", "legs", "first", "then", "thenSizing", "matchFill", "fixed", "entry", "takeProfit", "stopLoss", "LIST_LEGS_INVALID"]
+---
+
+import RequestHelper from '/snippets/samples/request-helper.mdx';
+import Offers from '/snippets/samples/pair-order-types.mdx';
+import Place from '/snippets/samples/order-list-place.mdx';
+
+**In short**
+
+- An order list links two or three orders, so that one order cancels or places another.
+- The list is one parent order. Its `legs` are full orders, each with its own id.
+- You check the route offers the kind, place the list, then follow the parent and its legs.
+- You can change a leg's price later, never its size.
+
+| Kind | What you send | What happens |
+| --- | --- | --- |
+| `oco`, one-cancels-the-other (OCO) | `legs`: two `limit`, `stop`, `takeProfit` or `trailingStop` bodies | The first leg to fill cancels the other. |
+| `oto`, one-triggers-the-other (OTO) | `first`, `then` and `thenSizing` | When `first` fills, TetraFi places `then`. |
+| `bracket` | `entry`, `takeProfit` and `stopLoss` | When the entry fills, TetraFi places both exits. The first exit to fill cancels the other. |
+
+**Needs:** Submit orders ([permissions](/authentication#choose-key-permissions)), on a route that offers the kind ([where each is offered](/trade/order-types#where-each-is-offered)). Who holds it is in [`handledBy`](/trade/order-types#characteristics).
+
+## Place the list
+
+<Steps>
+  <Step title="Check the route offers the kind">
+    Read the route on [`GET /api/v1/pairs`](/api-reference/trading/list-pairs). Its `orderTypes.offers` must list the kind.
+
+    <RequestHelper />
+
+    <Offers />
+  </Step>
+  <Step title="Place it">
+    Send [`POST /api/v1/orders`](/api-reference/orders/place-order) with the list's body: [`oco`](/api-reference/orders/place-oco), [`oto`](/api-reference/orders/place-oto) or [`bracket`](/api-reference/orders/place-bracket).
+
+    | Field | What to send |
+    | --- | --- |
+    | `thenSizing` (OTO) | `matchFill`: the follow-up sells what `first` filled. Use it only when the follow-up sells what `first` buys. Or `fixed`: the follow-up has its own amount. |
+    | `entry` (bracket) | A `limit`, `market`, `stop`, `takeProfit` or `trailingStop` body. A waiting entry's `then` is a `limit` with `timeInForce` `gtc`. |
+    | `stopLoss` (bracket) | A `stop` or `trailingStop`, with its `kind`. |
+
+    <Place />
+  </Step>
+  <Step title="Follow it">
+    Read [`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order) with the list's id. It returns the parent and its legs ([Order lifecycle](/trade/order-status)).
+  </Step>
+</Steps>
+
+## Check the list and its legs
+
+The answer is the parent order.
+
+| Field | What it holds |
+| --- | --- |
+| `orderId` | The list's id. |
+| `kind` | The list's rule. |
+| `legs` | Its orders. |
+| Each leg's `list` | The parent, and the leg's `role`. |
+
+- **To cancel the list,** send `POST /orders/{orderId}/cancel` with the list's id. It cancels every leg ([Cancel an order](/trade/cancel-order)).
+- **To list orders,** read `GET /orders`. It lists the legs, never the parent, so no total counts a list twice. Group legs by `list.id`.
+
+<Accordion title="When a leg fills only in part">
+**OCO.** The other leg may fill part of the amount before TetraFi's cancel lands. Then TetraFi sends the leg that fired for the unfilled rest.
+
+| Case | What happens | Code |
+| --- | --- | --- |
+| The rest is below the venue's minimum | TetraFi does not send it. | `RESTING_RELEASE_LIST_REMAINDER_UNSENDABLE` |
+| A leg filled in full | It stops the other. | `RESTING_RELEASE_LIST_SIBLING_FILLED` |
+| A leg is still larger than the rest when it is sent | TetraFi does not send it. | `RESTING_RELEASE_LIST_WINNER_OVER_REST` |
+
+**Bracket.** An entry that fills in part and then ends resizes both exits to what it filled. If that is below the venue's minimum, TetraFi cancels the exits (`ORDER_LIST_ENTRY_FILL_UNSENDABLE`). You close that small position yourself.
+
+**Who holds the exits.** Once TetraFi watches one exit of a bracket, it holds both.
+
+**A cancel TetraFi cannot confirm.** TetraFi puts the list under review (`siblingCancelUnresolved`) rather than risk filling twice. Read `review` on the leg.
+</Accordion>
+
+<span id="changing-a-list" />
+## Change a list
+
+A list's legs share one amount, so a change moves a price, never the size. [`actions.adjust`](/trade/adjust-order#check-what-you-can-do) says what each leg takes.
+
+<Accordion title="What you can and cannot change">
+- **You can change** a waiting leg TetraFi holds, including a bracket's exits before the entry fills. The fields are `trigger.price`, `then.limitPrice` and `trigger.trailing.*`.
+- **You cannot change `quantity`.** The refusal reason is `listQuantity`.
+- **You cannot change some legs at all,** with reason `listLeg`: a venue-held list, an OTO part, or a leg resting at the venue.
+- **You cannot change a firing leg or an ended list.** Cancel the list and place a new one.
+- **Exits stay on their side** of the entry's average fill. Without a fill, of its limit. Without a limit, of its trigger. Otherwise you get `422 LIST_LEGS_INVALID`.
+- **A venue that replaces lists whole** needs the amount free in the account. Otherwise you get `409 LIST_REPLACE_FUNDS_SHORT`, with `details.asset`, `needed` and `free`.
+</Accordion>
+
+<span id="errors-you-may-see" />
+## If it fails
+
+TetraFi places nothing when it answers one of these.
+
+| Code | What it means and what to do |
+| --- | --- |
+| `400 ORDER_TYPE_UNSUPPORTED` | This list kind is not offered on the route. `details.offeredVenues` names the venues that offer it. |
+| `422 LIST_LEGS_INVALID` | You sent another leg count or kind. Or you sent `matchFill` where the follow-up does not sell what the first buys, and the error names `thenSizing`. |
+
+See [Order error codes](/reference/errors/orders) for every other code.
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Stop and take-profit" icon="arrow-down" href="/trade/stop-orders">
+    The legs a bracket protects with.
+  </Card>
+  <Card title="TWAP" icon="clock" href="/trade/twap">
+    Equal slices over a set time.
+  </Card>
+  <Card title="Cancel an order" icon="ban" href="/trade/cancel-order">
+    Cancel a list or one leg.
+  </Card>
+</CardGroup>

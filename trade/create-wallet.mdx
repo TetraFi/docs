@@ -1,83 +1,95 @@
 ---
-title: "Create a wallet"
-description: "Start an organisation wallet, or a member's own personal wallet, with the owners who approve it, follow its creation and withdraw it."
-keywords: ["create wallet", "organisation wallet", "owners", "threshold", "Turnkey"]
+title: "Create a hosted wallet"
+sidebarTitle: "Hosted wallets"
+description: "Start a hosted wallet, have its owners approve it, and follow it until it is active."
+keywords: ["create wallet", "hosted wallet", "organisation wallet", "personal wallet", "owners", "threshold", "Turnkey", "Privy", "approvalUrl"]
 ---
 
 import CreateHostedWalletSample from '/snippets/samples/create-hosted-wallet.mdx';
 import FollowHostedWalletSample from '/snippets/samples/follow-hosted-wallet.mdx';
 
-Start a wallet, then send its owners to approve it. Each owner chooses their own sign-in methods on their own signing page; no wallet exists at the provider until they have approved.
+**In short**
 
-<View title="In the app" icon="browser">
+- You start a [hosted wallet](/trade/wallets-and-accounts#hosted-wallets), then send its owners to approve it.
+- Each owner chooses their own sign-in methods, on their own signing page.
+- No wallet exists at the provider until the owners have approved.
+- You can start an organisation wallet, or a member's own personal wallet. You can also follow a creation and withdraw it.
 
-Creating an organisation wallet is coming to the app; today, use the API. To trade from a wallet you already hold, add it as an **External wallet** ([Sign with your own wallet](/trade/sign-with-your-own-wallet)).
-
-</View>
+**Needs:** Manage wallets for an organisation wallet ([permissions](/authentication#choose-key-permissions)), and a provider connection. Privy provided by TetraFi needs none; Turnkey today runs in your own organisation ([Connect a wallet provider](/trade/connect-wallet-provider)).
 
 <View title="With the API" icon="code">
 
-A member's own API key can start an organisation wallet (with `treasury_write`) or the member's own personal wallet (with `orders_write`, where Advanced is enabled).
+A member's own key starts an organisation wallet with Treasury write (`treasury_write`). Paths are under `/api/v1/workspaces/{workspaceId}`.
 
-## At a glance
-
-Paths are under `/api/v1/workspaces/{workspaceId}`.
-
-| Call (scope) | Does |
-| --- | --- |
-| [`POST …/wallets`](/api-reference/wallets/create-a-wallet) (`orders_write` or `treasury_write`) | Starts a wallet |
-| [`GET …/wallets/{walletId}`](/api-reference/wallets/get-wallet-creation) (`treasury_read`) | Follows one creation |
-| [`GET …/wallets?status=pending`](/api-reference/wallets/list-wallet-creations) (`treasury_read`) | Lists pending creations |
-| [`POST …/wallets/{walletId}/cancel`](/api-reference/wallets/cancel-wallet-creation) (as its create) | Withdraws a creation |
-
-The key's member also needs View wallets for a personal wallet, or Manage wallets for an organisation wallet.
+## Start the wallet and get it approved
 
 <Steps>
-  <Step title="Start it">
-    `POST /api/v1/workspaces/{workspaceId}/wallets` with an `Idempotency-Key` and:
+  <Step title="Start the wallet">
+    Send [`POST …/wallets`](/api-reference/wallets/create-wallet) with an `Idempotency-Key` and these fields:
 
-    - **`scope`:** `organisation`, or `personal` for the key's own member.
-    - **`connectionId`:** a workspace wallet connection (your own account) or TetraFi's `platform-privy` (Privy provided by TetraFi). `platform-turnkey` (Turnkey provided by TetraFi) is rolling out; until then it answers `409 PLATFORM_PROVIDER_NOT_CONFIGURED`.
-    - **`family`, `networks`, `displayName`.**
-    - **`ownerGroup`:** the people who approve, each with an empty `factors` list and no `walletId`, and the `threshold`. A personal wallet's group is the key's member alone, threshold 1.
-
-    The answer is `202` with the pending wallet and `signingRequest.approvalUrl`.
+    - **`scope`:** `organisation`. A `personal` wallet needs Advanced, which is not open yet (`403 ADVANCED_MODE_DISABLED`).
+    - **`connectionId`:** your own wallet connection, or `platform-privy` (Privy provided by TetraFi).
+    - **`family`, `networks`, `displayName`:** the wallet's network type, its networks and its name.
+    - **`ownerGroup`:** the people who approve, each with an empty `factors` list, and the `threshold`.
 
 <CreateHostedWalletSample />
   </Step>
   <Step title="Send the owners to approve">
-    Each owner, the key's member included, opens `approvalUrl`, signs in, chooses their sign-in methods and proves them. For an organisation wallet the key's member first confirms it was them with an authenticator app or security key. With `returnUrl`, on one of the workspace's registered wallet callback origins, the page sends them back with `signingRequestId` and `outcome`.
+    The `202` answer carries `signingRequest.approvalUrl`. Send it to each owner, you included. Each one opens it, signs in and chooses how they approve.
+
+    To bring owners back to your app, send a `returnUrl` on a registered callback origin. The page then returns them with `signingRequestId` and `outcome`.
   </Step>
-  <Step title="Follow it">
-    `GET …/wallets/{walletId}` until `status` is `active`, or `failed`, `expired`, `cancelled` or `declined`; after any of the last four, start again. `missing` names who has not approved yet. `GET …/wallets?status=pending` lists the pending ones.
+  <Step title="Wait until it is active">
+    Read [`GET …/wallets/{walletId}`](/api-reference/wallets/get-wallet-creation) until `status` is `active`. Its `missing` field names who has not approved yet. To list open creations, read [`GET …/wallets?status=pending`](/api-reference/wallets/list-wallet-creations).
 
 <FollowHostedWalletSample />
   </Step>
 </Steps>
 
-<AccordionGroup>
-  <Accordion title="Refusals: what a key may not do">
+## Check it worked
 
-A key never names how a person approves, and an API key never approves: each person picks their own sign-in methods or wallet on the approval page. Nothing is recorded on any of these.
+The wallet reads `active`.
 
-| Code | When | What to do |
-| --- | --- | --- |
-| `403 API_KEY_WALLET_FACTORS_REFUSED` | An owner was sent with factors or a `walletId`. | Send each owner with an empty `factors` list. |
-| `403 INSUFFICIENT_SCOPE` | The key lacks the scope its body needs: `orders_write` for a personal wallet, `treasury_write` for an organisation wallet; `details.requiredScope` names it. A key holding neither is refused before its body is read, naming `orders_write`. | Use a key with that scope. |
-| `403 ADVANCED_MODE_DISABLED` | A personal wallet where Advanced is not enabled. | Create an organisation wallet. |
-| `403 API_KEY_WALLET_CREATOR_NOT_A_PERSON` | A service account's key. | Use a member's own key. |
-| `403 API_KEY_WALLET_GRANT_REFUSED` | The key sent `stepUpProof` or `initialAccess`. | Set access and grants in the app. |
-| `409 PLATFORM_PROVIDER_NOT_CONFIGURED` | `platform-turnkey` before it opens. | Use `platform-privy` or your own connection. |
-| `409 WALLET_CREATION_NOT_CANCELLABLE` | Cancel on a creation that is not `pending` or `uncertain`. | Read its status. |
+<Accordion title="If the creation ends another way, or you want to withdraw it">
+- After `failed`, `expired`, `cancelled` or `declined`, start again.
+- Read a status you do not know as not usable yet.
+- To withdraw a `pending` creation, send [`POST …/wallets/{walletId}/cancel`](/api-reference/wallets/cancel-wallet-creation).
+</Accordion>
 
-  </Accordion>
-  <Accordion title="Withdraw a creation">
-    `POST …/wallets/{walletId}/cancel` with an `Idempotency-Key`, and the scope the creation needed. A `pending` creation is withdrawn at once and reads `cancelled`. An `uncertain` one is checked at the provider first and refused by name when the wallet may exist there. Any other status is `409 WALLET_CREATION_NOT_CANCELLABLE`.
-  </Accordion>
-  <Accordion title="Status values">
-    `pending`, `creating`, `uncertain`, `created`, `active`, `readbackMismatch`, `failed`, `expired`, `cancelled`, `declined`. The list can grow: read a value you do not know as not usable yet.
-  </Accordion>
-</AccordionGroup>
+## If it fails
+
+A key never says how a person approves: each owner chooses on the approval page. TetraFi records nothing when it returns any of these codes.
+
+| Code | What it means and what to do |
+| --- | --- |
+| `403 API_KEY_WALLET_FACTORS_REFUSED` | An owner was sent with factors or a `walletId`. Send an empty `factors` list. |
+| `403 INSUFFICIENT_SCOPE` | The key lacks `treasury_write`. Use a key that holds it. |
+| `403 API_KEY_WALLET_CREATOR_NOT_A_PERSON` | A service account's key. Use a member's own key. |
+| `403 API_KEY_WALLET_GRANT_REFUSED` | The key sent `stepUpProof` or `initialAccess`. Set access and grants in the app. |
+| `409 PLATFORM_PROVIDER_NOT_CONFIGURED` | `platform-turnkey` (Turnkey provided by TetraFi) is not open yet. Use `platform-privy` or your own connection. |
+| `409 WALLET_CREATION_NOT_CANCELLABLE` | Cancel on a creation that is no longer `pending` or `uncertain`. Read its status. |
+
+Every other code: [Error codes](/reference/error-codes).
+
+</View>
+
+<View title="In the app" icon="browser">
+
+## Create it in the app
+
+<Steps>
+  <Step title="Name the wallet and pick its networks">
+    In **Treasury › Accounts**, choose **Add account**, then **Add a wallet**, then the hosted wallet and its provider. Pick the connection, name the wallet and choose its networks.
+  </Step>
+  <Step title="Add the owners">
+    Add the people who approve its payments and how many must approve. Each person gets their own invitation and chooses how they approve: their own sign-in methods, or one of their own wallets.
+  </Step>
+  <Step title="Send it for approval">
+    Send it. Each owner opens the signing page, sets up how they approve and approves. The wallet shows as active once the signing page finishes.
+  </Step>
+</Steps>
+
+To trade from a wallet you already hold, add it as an **External wallet** ([Sign with your own wallet](/trade/sign-with-your-own-wallet)).
 
 </View>
 
@@ -85,5 +97,5 @@ A key never names how a person approves, and an API key never approves: each per
 
 <CardGroup cols={2}>
   <Card title="Give a key organisation wallets" icon="key" href="/before-you-trade#give-a-key-organisation-wallets">Let a key trade from the new wallet.</Card>
-  <Card title="Choose wallets and accounts" icon="wallet" href="/trade/wallets-and-accounts">Name the wallet a quote trades from.</Card>
+  <Card title="Choose what a trade spends" icon="wallet" href="/trade/choose-source-and-destination">Name the wallet a quote trades from.</Card>
 </CardGroup>

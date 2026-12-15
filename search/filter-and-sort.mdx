@@ -1,0 +1,191 @@
+---
+title: "Filter and sort quotes"
+sidebarTitle: "Quote filters"
+description: "Narrow a quote request to the chains, venues and quote types you want, and choose how the answer is ordered."
+keywords: ["filters", "sort", "fastest", "netReceived", "locations", "modalities", "venues", "include", "exclude", "nativeOnly", "variants", "slippageBps", "network", "chain", "cross-chain", "GET /api/v1/venues"]
+---
+
+import RequestHelper from '/snippets/samples/request-helper.mdx';
+import SearchSingleChain from '/snippets/samples/search-single-chain.mdx';
+import VenuesList from '/snippets/samples/venues-list.mdx';
+import SearchCrossChain from '/snippets/samples/search-cross-chain.mdx';
+import SearchOffChain from '/snippets/samples/search-off-chain.mdx';
+import SearchModalities from '/snippets/samples/search-modalities.mdx';
+import SearchVenueInclude from '/snippets/samples/search-venue-include.mdx';
+import SearchVenueExclude from '/snippets/samples/search-venue-exclude.mdx';
+import SearchNativeOnly from '/snippets/samples/search-native-only.mdx';
+import SearchSortFastest from '/snippets/samples/search-sort-fastest.mdx';
+import SearchPriceProtection from '/snippets/samples/search-price-protection.mdx';
+
+You add filters to a [quote request](/search/how-it-works) so only the venues and quotes you want come back, in the order you want.
+
+**In short**
+
+- A filter you leave out keeps everything.
+- A venue that fails a filter is not asked, and its `sources` row says so.
+- `sort` orders the answer, and `slippageBps` sets the protection on market quotes.
+
+**Needs:** Read quotes and Submit orders ([permissions](/authentication#choose-key-permissions)). Take assets and chains from [Find pairs and assets](/search/pairs-and-assets), and venues from `sources[].venue.id`.
+
+<View title="With the API" icon="code">
+
+## Filter the venues you ask
+
+<Steps>
+  <Step title="Add what you need to the request">
+    Call [`POST /api/v1/quotes`](/api-reference/quotes/request-quotes) with any of these fields:
+
+    | Send | Keeps |
+    | --- | --- |
+    | `sell.network`, `buy.network` | That side on that CAIP-2 network: `"sell": {"asset": "USDC", "network": "eip155:8453"}` |
+    | `filters.locations` | Quotes that execute there (`singleChain`, `crossChain`, `offChain`): `"locations": ["singleChain"]` |
+    | `filters.modalities` | Venues of those types (`amm`, `solver`, `bridge`, `rfq`, `orderBook`, `fiat`): `"modalities": ["rfq", "orderBook"]` |
+    | `filters.venues` | Only those (`include`) or all but them (`exclude`): `"venues": {"exclude": ["binance-orderbook"]}` |
+    | `filters.variants` | The native form of a side's asset: `"variants": {"buy": "nativeOnly"}` |
+    | `types` (at the root) | Firm or market quotes only: `"types": ["firm"]` ([each value](/search/how-it-works#ask-for-firm-quotes)) |
+    | `sort` | `netReceived` (default) or `"sort": "fastest"` |
+    | `slippageBps` | A market quote's protection from its estimate: `"slippageBps": 100` ([below](#slippage)) |
+  </Step>
+  <Step title="Read who was asked">
+    In `sources`, a venue that fails any filter reads `status: "filteredOut"` and `asked: "notConsulted"`.
+  </Step>
+</Steps>
+
+## Check it worked
+
+The quote lists hold only the quotes you kept, in your `sort` order. Every venue you filtered out has a `filteredOut` row in `sources`.
+
+## Each filter in detail
+
+### Chains and routes
+
+A side you leave open trades on any chain its asset is deployed on, or on your venue accounts ([where a quote executes](/search/quote-sources#where-a-quote-executes)).
+
+| Route | What to send |
+| --- | --- |
+| Single-chain | Pin both sides to the same chain and keep `singleChain`. |
+| Cross-chain | Pin the sides to different chains. |
+| Off-chain | Keep `offChain` and pin no chain. Only your venue accounts answer. |
+
+<Accordion title="Cross-chain arrival times, and changing a route">
+
+- On a cross-chain quote, `settles` says when it should arrive, such as `{"kind": "immediate", "expected": "PT10S"}`.
+- `mixed` is not a filter value. To move a card to another chain route, [requote it](/search/requote).
+
+</Accordion>
+
+<RequestHelper />
+
+<SearchSingleChain />
+<SearchCrossChain />
+<SearchOffChain />
+
+### Venues
+
+`filters.modalities` matches each venue's `venue.modality`. `filters.venues` takes any id that a response gives a venue.
+
+<Accordion title="Which venue id to use, and how to list them">
+
+| Id | Covers |
+| --- | --- |
+| `venue.id` (`binance-orderbook-testnet`) | One venue on one network class |
+| `venue.executionTypeId` (`binance-orderbook`) | The route that executes, on every class (on mainnet, the `id` itself) |
+| `venue.venueId` (`binance`) | Every route of the named venue, on every class |
+
+[`GET /api/v1/venues`](/api-reference/venues/list-venues) (needs `treasury_read`) lists every id.
+
+<VenuesList />
+
+</Accordion>
+
+<SearchModalities />
+
+<Accordion title="Include and exclude, as code">
+  <SearchVenueInclude />
+  <SearchVenueExclude />
+</Accordion>
+
+### Native only
+
+`nativeOnly` keeps only the native form of an asset. With `buy: "nativeOnly"` on ETH, a pool paying out WETH drops out.
+
+<Accordion title="Variant kinds, and what a filtered venue reads">
+
+- A variant's `kind` is `native`, `bridged` (`USDC.e`), `wrapped` (`WETH`), `omnichain` or `test`.
+- Treat a kind you do not know as not native.
+- A venue whose only route uses another variant reads `unavailable`, with reason `onchainAssetVariantFiltered`.
+
+</Accordion>
+
+<SearchNativeOnly />
+
+### Sort
+
+Each array sorts on its own:
+
+| `sort` | First in the list |
+| --- | --- |
+| `netReceived` (default) | The most `netReceived`. For a `buyAmount`, the least `sell.amount`. |
+| `fastest` | The soonest `settles`. |
+
+<Accordion title="Unreadable values and ties">
+
+- An unreadable value goes last. That is an `unavailable` `netReceived`, or a `settles` whose kind is `unstated`.
+- Ties go to fully known fees first, then to venue id.
+
+</Accordion>
+
+<SearchSortFastest />
+
+### Slippage
+
+`slippageBps` (100 is 1%) sets each market quote's protection, else your workspace's default (0.5% unless an Owner changed it): 50 basis points on an estimate of `40.052381` USDC gives a `minReceive` of `39.85212` ([how protection works](/trade/slippage)).
+
+<SearchPriceProtection />
+
+<span id="errors-you-may-see" />
+## If it fails
+
+| Code | What it means | What to do |
+| --- | --- | --- |
+| `400 SAME_ASSET_NEEDS_NETWORK` | Both sides hold the same asset with no chain pinned. Or both sides are on the same chain with `nativeOnly`. | Pin a chain on one side, or two different chains. |
+| `400 NETWORK_UNKNOWN`, `VENUE_UNKNOWN` | TetraFi does not know the chain or venue id. `details.value` names it. | Use an id from the lists above. |
+| `400 INVALID_REQUEST` | Another filter value is wrong: `mixed`, an empty or repeated `types`, an unknown `sort`, or `slippageBps` out of range. | Fix the field that `message` names. |
+
+<Accordion title="Refusals about a pinned chain">
+
+| Code | What it means | What to do |
+| --- | --- | --- |
+| `400 NETWORK_PIN_NEEDS_ONCHAIN_ASSET` | A side is pinned, but `filters.locations` allows only `offChain`. | Unpin the side, or allow an on-chain location. |
+| `400 ASSET_NOT_ON_NETWORK` | The pinned chain has no deployment of that asset. `details.value` is the chain. | Pin a chain the asset is deployed on. |
+
+</Accordion>
+
+For any other code, see [Error codes](/reference/error-codes). The [filters script](https://github.com/TetraFi/docs/blob/main/samples/http/quotes.sh) runs each filter.
+
+</View>
+
+<View title="In the app" icon="browser">
+
+## Filter quotes in the app
+
+<Steps>
+  <Step title="Narrow the search">
+    **More filters** in **Trade** narrows the search before you ask. Venues chosen there or in the book's **Sources** apply to the book, quotes and order ticket alike.
+  </Step>
+  <Step title="Narrow the list">
+    Above the quotes, **All**, **Firm**, **Market**, **Needs a step** and **Expired** narrow the list ([what each means](/search/firmness-and-lifetime)).
+  </Step>
+  <Step title="Pick a route">
+    A card with several chain routes reads **Best route** on the one expected to return the most, gas included. Select it to pick another route. Only that card is asked again, and it then reads **Your choice**.
+  </Step>
+</Steps>
+
+</View>
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Request quotes" icon="magnifying-glass" href="/search/how-it-works">The request these filters narrow.</Card>
+  <Card title="Quote sources and limits" icon="list" href="/search/quote-sources">Why a venue did or did not quote.</Card>
+</CardGroup>

@@ -16,6 +16,12 @@ test('reasons are read only in reason contexts', () => {
   assert.deepEqual(reasonsIn(page, OUTCOMES).map((r) => r.token), ['pairNotServed', 'advancedModeDisabled', 'apiKeyOrganisationWalletScopeRequired']);
 });
 
+test("the changelog's generated entries are not read; its hand-curated ones are", async () => {
+  const { START, END } = await import('./changelog-page.mjs');
+  const page = [START, '- payouts serve `{"kind": "waiting", "reason": "feeAboveApproved"}`', END, '{ "reason": "pairNotServed" }'].join('\n');
+  assert.deepEqual(reasonsIn(page, OUTCOMES).map((r) => [r.line, r.token]), [[4, 'pairNotServed']]);
+});
+
 test('a source outcome is never mistaken for a reason', () => {
   assert.deepEqual(reasonsIn('{ "reason": "unavailable" }', OUTCOMES), []);
 });
@@ -24,6 +30,19 @@ test('an empty or missing catalogue is refused, never read as empty', () => {
   assert.throws(() => declaredReasons({ sourceReasons: [] }), /REASON_CATALOGUE_UNREADABLE/);
   assert.throws(() => declaredReasons({}), /REASON_CATALOGUE_UNREADABLE/);
   assert.ok(declaredReasons({ sourceReasons: [{ reason: 'pairNotServed' }] }).has('pairNotServed'));
+});
+
+test("an error code's declared details.reason values count; its code, meaning and other fields do not", () => {
+  const reasons = declaredReasons({
+    sourceReasons: [{ reason: 'pairNotServed' }],
+    codes: [
+      { code: 'AUTH_REQUIRED', meaning: 'reason `notListed`', reasons: ['invalidApiKey', 7] },
+      { code: 'NO_ELIGIBLE_VENUE' },
+    ],
+  });
+  assert.ok(reasons.has('invalidApiKey') && reasons.has('pairNotServed'));
+  assert.ok(!reasons.has('notListed') && !reasons.has('AUTH_REQUIRED') && !reasons.has(7));
+  assert.throws(() => declaredReasons({ sourceReasons: [{ reason: 'pairNotServed' }], codes: {} }), /REASON_CATALOGUE_UNREADABLE/);
 });
 
 test('outcomes are read from the spec, and a spec without them is refused', () => {

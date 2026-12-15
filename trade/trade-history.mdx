@@ -1,136 +1,139 @@
 ---
-title: "Trade history"
-description: "Read every order and exchange-account trade your workspace made, newest first, one cursor page at a time, or one trade with how it ended."
-keywords: ["trades", "trade history", "CSV export", "fills", "reconciliation"]
+title: "Read trade history and settlement"
+sidebarTitle: "Trade history"
+description: "Read every trade your workspace made, one trade with how it ended and settled, what each venue account owes and when, its credit and its ledger."
+keywords: ["trades", "trade history", "CSV export", "fills", "reconciliation", "settlement plan", "settlement windows", "obligations", "movements", "credit", "ledger", "venue-account-credit"]
 ---
 
 import TradesList from '/snippets/samples/trades-list.mdx';
 import TradeDetail from '/snippets/samples/trade-detail.mdx';
+import SettlementPlan from '/snippets/samples/settlement-plan.mdx';
+import SettlementWindows from '/snippets/samples/settlement-windows.mdx';
+import SettlementObligations from '/snippets/samples/settlement-obligations.mdx';
+import SettlementMovements from '/snippets/samples/settlement-movements.mdx';
+import TradeSettlement from '/snippets/samples/trade-settlement.mdx';
+import CreditMonitor from '/snippets/samples/credit-monitor.mdx';
+import CreditLedger from '/snippets/samples/credit-ledger.mdx';
 
-Trade history holds every order and exchange-account trade your workspace made, newest first.
+Trade history holds every order and exchange-account trade your workspace made, newest first; the settlement reads say what a credit account owes and when. How settlement works: [Settlement and credit](/trade/settlement-and-credit).
+
+**Needs:** Read trades; Read settlements for settlement; Treasury read for credit and the ledger ([permissions](/authentication#permissions)). Your `workspaceId` from [`GET /api/v1/me`](/api-reference/auth/get-current-credential), and a `venueAccountId` from [the account list](/trade/balances#list-your-exchange-accounts).
+
+<View title="With the API" icon="code">
+
+Paths are under `/api/v1/workspaces/{workspaceId}`. To follow one order, read its `statusUrl` instead ([Read and list orders](/trade/read-orders)).
+
+## Read a page
+
+[`GET …/trades`](/api-reference/trades/list-trades) lists your orders (`kind` `order`), orders worked at a venue's book (`venueOrder`) and trades on your exchange accounts (`venueTrade`). Filter by `kind`, `venueId`, `status`, `fillOutcome`, `from` and `to`; page with `cursor` until `nextCursor` is `null`. `fillOutcome` takes one value or a comma list (`filled,pending`).
+
+<TradesList />
+
+**A page can be partial.** `unreachable` names each `source` it could not hold and why; the missing rows are not absent. Without View compliance records, a key reads only its own trades (`permissionRequired`).
+
+### Export a CSV
+
+`GET …/trades?format=csv` answers the same filters as a page (`scope`, `kind`, `venueId`, `status`, `lifecycle`, `from`, `to`, `sort`) as one `text/csv` file, newest first, with no `cursor`. One file holds at most 10,000 trades and is never cut short: when more match, the answer is `422 TRADE_EXPORT_TOO_LARGE` and nothing is exported. A file is a signed-in member's read: an API key gets `403 JWT_REQUIRED`, so a script reads the pages instead.
+
+One row per trade; a column a trade has no value for is empty. `Kind` is `order` for an order worked at a venue's book too (the page's `venueOrder`), and `venueTrade` for a trade on an exchange account.
+
+```text Columns, in order
+Kind, Order ID, Operation ID, Created At, Corridor, Amount USD, LP, LP Source, Routing Path,
+Order Kind, Status, Lifecycle, Order Status, Next Actor, Speed (ms), Placed By,
+Input Amount, Input Asset, Output Amount, Output Asset, Execution Price (output per input),
+Fees Paid, Fees Asset, Stated Execution Price, Price Base Asset, Price Quote Asset, Price Basis,
+Maximum Debit, Minimum Receipt, Quoted Output, Venue Fee Treatment, Venue Fee Amount,
+Venue Fee Asset, Bank Rail, Bank Withdrawn, Bank Fee, Bank Received Min, Bank Received Max,
+TetraFi fee, TetraFi fee asset
+```
+
+## Read one trade
+
+[`GET …/trades/{tradeId}`](/api-reference/trades/get-trade) reads one trade. Branch on `settlement.status` (`pending`, `settled`, `failed`, `refunded` or `unknown`); show `settlement.failureReason` to people.
+
+<TradeDetail />
+
+[`GET …/trades/{tradeId}/settlement`](/api-reference/trades/get-trade-settlement) is how it settled: stages, transactions and the LP's response.
+
+<TradeSettlement />
+
+## Follow what an account owes
+
+An account's reads are `GET …/venue-accounts/{venueAccountId}/settlement/…`:
+
+| Read | Answers |
+| --- | --- |
+| [`GET …/workspaces/{workspaceId}/settlement/plan`](/api-reference/settlements/get-settlement-plan) | What is due across your venue accounts, up to `horizonDays` ahead |
+| [`…/settlement/windows`](/api-reference/settlements/list-settlement-windows), `…/windows/{windowId}`, `…/windows/{windowId}/matches` | The account's windows, statements and matched movements |
+| [`…/settlement/obligations`](/api-reference/settlements/list-account-obligations), `…/obligations/{obligationId}` | What each side owes, and by when |
+| [`GET …/movements?kind=settlementTransfer&accountId={venueAccountId}`](/api-reference/treasury/list-movements) | The transfers that settled them |
+| [`…/settlement/schedule-selection`](/api-reference/settlements/get-schedule-selection) | The schedule in effect and the next window |
+
+**Read the plan again at `nextTransitionAt`**, the earliest time the clock alone changes it, instead of polling. Or be told: the [settlement webhooks](/trade/settlement-and-credit#webhooks).
+
+<Tabs>
+  <Tab title="Plan">
+    <SettlementPlan />
+  </Tab>
+  <Tab title="Windows">
+    <SettlementWindows />
+  </Tab>
+  <Tab title="Obligations">
+    <SettlementObligations />
+  </Tab>
+  <Tab title="Movements">
+    <SettlementMovements />
+  </Tab>
+</Tabs>
+
+## Monitor credit per account
+
+[`GET …/venue-account-credit`](/api-reference/venue-accounts/list-account-credit) lists every venue account's credit line and positions; an account that could not be read is one `unreachable` entry. [`credit.updated`](/trade/settlement-and-credit#webhooks) tells you when one changes. What each figure means: [Credit and the ledger](/trade/settlement-and-credit#credit-and-the-ledger).
+
+<CreditMonitor />
+
+### Read the ledger
+
+[`GET …/venue-accounts/{venueAccountId}/ledger`](/api-reference/venue-accounts/get-account-ledger) answers the account's signed positions and credit line from its last recorded reading.
+
+<CreditLedger />
+
+## Errors you may see
+
+| Code | What it means and what to do |
+| --- | --- |
+| `400 INVALID_REQUEST` | A bad parameter, or a filter that cannot apply; the answer names it. |
+| `404 WORKSPACE_NOT_FOUND` | The path's workspace is not your key's. Use the id from `GET /api/v1/me`. |
+| `409 VENUE_ACCOUNT_READ_NOT_OBSERVED` | No ledger reading yet. Read again after a few seconds. |
+| `409 LEDGER_SETUP_MISSING`, `409 VENUE_ACCOUNT_LEDGER_PENDING` | The connection needs setup. A member with Manage credentials fixes it. |
+| `422 TRADE_EXPORT_TOO_LARGE` | More trades match than one CSV holds (10,000); nothing was exported. Export shorter dates or narrower filters. |
+| `422 SETTLEMENT_PLAN_TOO_LARGE` | The plan holds more than 512 windows. Ask for a shorter `horizonDays`. |
+
+Every other code: [Settlement, credit and trades](/reference/errors/settlement-credit-and-trades). Scripts: [trades](https://github.com/TetraFi/docs/blob/main/samples/http/trades.sh), [credit and settlement](https://github.com/TetraFi/docs/blob/main/samples/http/credit-settlement.sh).
+
+</View>
 
 <View title="In the app" icon="browser">
 
 ## Read a page
 
-Open **Trade history**. Choose **Mine** or **Workspace**, then filter by status: **All**, **In progress**, **Completed**, **Failed**, **Refunded**, **Unknown** or **Needs you**.
+Open **Trade history**. Choose **Mine** or **Workspace**, then filter by status, **All** or one of the [app's status words](/trade/order-status#in-the-app).
+
+**Export CSV** downloads every trade of the view and its filters, not only the rows on screen, with the columns listed under the API.
 
 ## Read one trade
 
-Open a trade to see each step, from **Quote requested** to **Delivered** ([what each status means](/trade/order-status#statuses)).
+Open a trade to see each step, from **Quote requested** to **Delivered** ([what each status means](/trade/order-status#in-the-app)).
 
-</View>
+## Follow what an account owes
 
-<View title="With the API" icon="code">
-
-[`GET …/trades`](/api-reference/trades/list-trades) lists orders and exchange-account trades, newest first. To follow one order, read its `statusUrl` ([Order status](/trade/order-status)).
-
-## At a glance
-
-Paths are under `/api/v1/workspaces/{workspaceId}`.
-
-| Call (permission) | Reads |
-| --- | --- |
-| `GET …/trades` (Read trades) | [A page of trades](#read-a-page) |
-| [`GET …/trades/{tradeId}`](/api-reference/trades/get-trade) (Read trades) | [One trade, with how it ended](#read-one-trade) |
-| [`GET …/trades/{tradeId}/settlement`](/api-reference/trades/get-trade-settlement) (Read settlements) | [How one trade settled](/trade/settlement-and-credit#settlement) |
-
-<AccordionGroup>
-  <Accordion title="What each read needs">
-    Your `workspaceId` comes from [`GET /api/v1/me`](/api-reference/auth/get-current-credential); another answers `404 WORKSPACE_NOT_FOUND`. The key needs Read trades. The key owner needs no workspace permission; without View compliance records, the key reads only its own trades. Permissions are in [Permissions](/authentication#permissions) and [Before your first trade](/before-you-trade).
-  </Accordion>
-</AccordionGroup>
-
-## Read a page
-
-Filter by `kind`, `status`, `from` and `to`; page with `cursor` until `nextCursor` is `null`.
-
-<AccordionGroup>
-  <Accordion title="Fields and parameters">
-
-<ResponseField name="tradeId" type="string">The trade's id.</ResponseField>
-<ResponseField name="kind" type="string">`order` (placed through TetraFi) or `venueTrade` (on your exchange account). Show an unknown kind generically.</ResponseField>
-<ResponseField name="projection" type="string">The view read through: `workspace` for an API key.</ResponseField>
-<ResponseField name="createdAt" type="string">When the trade was placed.</ResponseField>
-
-The page also carries `totalCount` (rows matching your filters), `nextCursor`, and `unreachable` for any source that could not be read.
-
-<ParamField query="kind" type="string">`all`, `order` or `venueTrade`.</ParamField>
-<ParamField query="status" type="string">Rows in this status.</ParamField>
-<ParamField query="from" type="string">An RFC 3339 time: placed at or after.</ParamField>
-<ParamField query="to" type="string">An RFC 3339 time: placed at or before.</ParamField>
-<ParamField query="limit" type="integer">The page size, 25 by default.</ParamField>
-<ParamField query="cursor" type="string">The last `nextCursor`, same filters, until `null`.</ParamField>
-<ParamField query="format" type="string">`format=csv`: the same rows as CSV, for a signed-in member only; an API key pages through the JSON.</ParamField>
-
-  </Accordion>
-  <Accordion title="Request and output">
-
-<TradesList />
-
-```json Script output: a summary line per page and per trade, not the response body
-{"totalCount":628,"nextCursor":true,"unreachable":[]}
-{"tradeId":"9410e38e-…","kind":"venueTrade","projection":"workspace","createdAt":"2026-11-02T01:36:46.856947Z"}
-{"tradeId":"3ba8fe03…","kind":"order","projection":"workspace","createdAt":"2026-11-01T23:51:28Z"}
-{"tradeId":"de0a1b4b-…","kind":"venueTrade","projection":"workspace","createdAt":"2026-11-01T22:55:48.448012Z"}
-{"page":2,"rows":5}
-```
-
-  </Accordion>
-  <Accordion title="The page is partial">
-    `unreachable` lists what the page could not hold, one entry per `source` (a trade kind such as `order` or `venueTrade`, or `workspaceTrades`):
-
-    - reason `unavailable`: that kind's rows could not be read. The page is partial, not shorter: read again later; the missing rows are not absent.
-    - reason `filterNotApplicable`: a filter or sort left that kind out; `filter` names it. Drop that filter to see it.
-    - reason `permissionRequired` (source `workspaceTrades`): you were served only your own trades.
-
-    New sources and reasons can appear: treat one you do not know as "the page is partial".
-  </Accordion>
-</AccordionGroup>
-
-## Read one trade
-
-`GET /api/v1/workspaces/{workspaceId}/trades/{tradeId}` reads one trade; an order's `settlement.status` says how it ended.
-
-<AccordionGroup>
-  <Accordion title="Settlement fields, request and output">
-
-| Field | Meaning |
-| --- | --- |
-| `settlement.status` | `pending`, `settled`, `failed`, `refunded` or `unknown`. Treat an unknown value as `unknown`. |
-| `settlement.failureReason` | Why, when `status` is `failed` or `refunded`; else `null`. Show it to people; branch on `status`, never this text. |
-
-<TradeDetail />
-
-```json Example output
-{"tradeId":"673828c6…","kind":"order","settlement":{"status":"failed","failureReason":"…"}}
-```
-
-  </Accordion>
-</AccordionGroup>
-
-## Refusals
-
-<AccordionGroup>
-  <Accordion title="Trade history">
-
-| Code | When | What to do |
-| --- | --- | --- |
-| `400 INVALID_REQUEST` | An unknown parameter or value, or an unappliable filter; the answer names the parameter. | Fix that parameter. |
-| `404 WORKSPACE_NOT_FOUND` | The path's workspace is not your key's. | Use the id from `GET /api/v1/me`. |
-| `404` on one trade | The `tradeId` is unknown, or belongs to another workspace. | Take the id from a page of trades. |
-| `503 SERVICE_UNAVAILABLE`, `details.reason` `tradeViewUnavailable` | Trade history is unreadable on this deployment right now. | Retry later. |
-
-  </Accordion>
-</AccordionGroup>
-
-Every other code is in [Error codes](/reference/error-codes). Full script: [trades](https://github.com/TetraFi/docs/blob/main/samples/http/trades.sh).
+**Treasury › Settlement** shows what is due across accounts. Open one account in **Treasury** for its **Settlement** and **Credit** tabs.
 
 </View>
 
 ## Next
 
 <CardGroup cols={2}>
-  <Card title="Credit and settlement" icon="scale-balanced" href="/trade/settlement-and-credit">How each trade settles, and credit.</Card>
-  <Card title="Order status" icon="signal" href="/trade/order-status">Follow one order.</Card>
+  <Card title="Trade on a credit account" icon="file-signature" href="/trade/credit-orders">Consent to the window, handle a credit refusal.</Card>
+  <Card title="Read balances" icon="scale-balanced" href="/trade/balances">What each account holds.</Card>
 </CardGroup>

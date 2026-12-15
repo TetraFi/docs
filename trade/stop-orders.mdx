@@ -1,0 +1,157 @@
+---
+title: "Place a stop, take-profit or trailing stop"
+sidebarTitle: "Stop and trailing (SL/TP)"
+description: "How to place an order that waits for a trigger price, then sends a market or a limit order."
+keywords: ["stop order", "stop loss", "take profit", "trailing stop", "kind stop", "kind takeProfit", "kind trailingStop", "trigger", "trigger.price", "trigger.reference", "trigger.trailing", "offsetBps", "offsetPrice", "activationPrice", "then", "askedThen", "protection", "slippageBps", "expireAt", "currentLevel", "firedMid", "TRIGGER_PRICE_INVALID", "TRIGGER_REFERENCE_UNSUPPORTED", "TRAILING_OFFSET_INVALID", "PRICE_OUTSIDE_VENUE_BAND", "price band"]
+---
+
+import RequestHelper from '/snippets/samples/request-helper.mdx';
+import Offers from '/snippets/samples/pair-order-types.mdx';
+import Place from '/snippets/samples/stop-order-place.mdx';
+import Read from '/snippets/samples/stop-order-read.mdx';
+import TrailingPlace from '/snippets/samples/trailing-stop-place.mdx';
+
+**In short**
+
+- A stop-loss (SL) limits a loss. A take-profit (TP) locks in a gain.
+- Each waits for its trigger price, then sends its order: a market or a limit order.
+- A [trailing stop](#trailing-stop) moves its trigger with the price.
+- A route takes these orders only where it offers them.
+
+| Kind | A sell triggers | A buy triggers |
+| --- | --- | --- |
+| `stop` | Below the market | Above the market |
+| `takeProfit` | Above the market | Below the market |
+
+**Needs:** Submit orders ([permissions](/authentication#choose-key-permissions)), on a route that offers the kind ([where each is offered](/trade/order-types#where-each-is-offered)).
+
+## Place a stop or take-profit
+
+<Steps>
+  <Step title="Check the route offers it">
+    On [`GET /api/v1/pairs`](/api-reference/trading/list-pairs), check that the route's `orderTypes.offers` lists `stop` or `takeProfit`.
+
+    <RequestHelper />
+
+    <Offers />
+  </Step>
+  <Step title="Place it">
+    Send [`POST /api/v1/orders`](/api-reference/orders/place-stop) with `{kind: "stop", sell, buy, sellAmount, venues, trigger, then}`. For a take-profit, send `kind: "takeProfit"` ([reference](/api-reference/orders/place-take-profit)).
+
+    | Field | What to send |
+    | --- | --- |
+    | `trigger` | Its `price`, quote per base of the route ([Prices](/trade/order-types#prices)). Its `reference`: `bid`, `ask`, `mid` or `last`. Without one, TetraFi uses the route's first. |
+    | `then` | `{kind: "market"}` or `{kind: "limit", limitPrice, timeInForce}`. |
+    | `expireAt` | When the order ends if it has not triggered. |
+
+    <Accordion title="How a market then is protected">
+    A market `then` is protected by your workspace's default slippage from the trigger.
+
+    - `slippageBps` sets your own slippage.
+    - `protection: "none"` sends none.
+
+    [Slippage](/trade/slippage) explains how slippage becomes a price.
+    </Accordion>
+
+    <Place />
+  </Step>
+  <Step title="Follow it">
+    Read it with [`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order). It reads `waiting` until it triggers ([Order lifecycle](/trade/order-status)).
+
+    <Read />
+  </Step>
+</Steps>
+
+<span id="result" />
+## Read the waiting stop
+
+This is a sell stop on 10 USDC for USDT, triggered at 0.999:
+
+```json
+{
+  "kind": "stop",
+  "status": "waiting",
+  "handledBy": "venue",
+  "trigger": { "price": "0.999", "reference": "last", "status": "waiting" },
+  "then": { "kind": "limit", "limitPrice": "0.998", "timeInForce": "ioc" },
+  "askedThen": { "kind": "market", "slippageBps": 10 }
+}
+```
+
+Once triggered, a market order never rests. It fills within its protection now, or ends `expired` with what filled.
+
+<Accordion title="then and askedThen: what the venue holds and what you asked">
+`then` is what the venue holds. `askedThen` is what you asked.
+
+- A venue whose triggered order takes no protection holds a protected market `then` as an IOC limit at that price, as above.
+- Tell the two apart by `askedThen.kind`, never by the IOC.
+- `askedThen` is absent on a TetraFi-watched order ([`handledBy`](/trade/order-types#characteristics)), and on one placed before 2026-12-12.
+</Accordion>
+
+<Accordion title="How far it is from triggering, its worst price and when it fired">
+| Field | What it holds |
+| --- | --- |
+| `trigger.currentLevel` | On an order TetraFi watches, the reference price now. |
+| `currentLevelAt` | When TetraFi read that book. |
+| `trigger.asOf` | Only when `status` was read. |
+| `then.bound` | The worst price, on a protected market `then` TetraFi watches: the trigger moved by your slippage, on the venue's tick. |
+| `trigger.firedMid` | The mid when the order fired, as `{price, asOf}`. Never a later price. |
+
+`trigger.currentLevel` and `currentLevelAt` are both absent in four cases: the feed is stale, the reference is `last`, the venue holds the order, or the order has fired. `trigger.firedMid` is absent when no book within 2 s gave a mid.
+</Accordion>
+
+<Accordion title="How TetraFi checks a trigger">
+The trigger check uses the venue's live book, read within 10 s, with no tolerance. To test your own pre-check, [`order-checks.vectors.json`](/api-reference/order-checks.vectors.json) lists the cases and the answer each gets.
+</Accordion>
+
+## Trailing stop
+
+A trailing stop protects a gain as the price moves your way. Its trigger moves only in your favour. It fires when the price turns by your distance.
+
+Check that the route's `orderTypes.offers` lists `trailingStop`. Then send [`{kind: "trailingStop", sell, buy, sellAmount, venues, trigger, then}`](/api-reference/orders/place-trailing-stop).
+
+| Field | What to send |
+| --- | --- |
+| `trigger.trailing` | Exactly one of `offsetBps`, 1 to 9999 of the best price, or `offsetPrice` ([quote per base](/trade/order-types#prices)). |
+| `trigger.activationPrice` | Where it starts trailing. Without one, it starts at placement. |
+| `trigger.reference`, `then`, `expireAt` | As on a stop, above. |
+
+While the order reads `waiting`, its `trigger.price` is where the trigger stands now. Say you sell 10 USDC for USDT with `offsetBps: 20`. A best price of 1.0005 puts the trigger at about 0.9985.
+
+<TrailingPlace />
+
+<span id="errors-you-may-see" />
+## If it fails
+
+None of these errors places an order.
+
+| Code | What it means and what to do |
+| --- | --- |
+| `400 ORDER_TYPE_UNSUPPORTED` | This route does not offer the kind. `details.offeredVenues` lists the venues that do. |
+| `422 TRIGGER_PRICE_INVALID` | The trigger is already past the market. `details.currentLevel` is where it stands. |
+| `422 TRIGGER_REFERENCE_UNSUPPORTED` | The route does not watch that reference. `details.anyOf` lists those it does. |
+| `422 TRAILING_OFFSET_INVALID` | You sent neither offset, both, or one out of range. The error names the field. |
+| `422 PRICE_OUTSIDE_VENUE_BAND` | The order would be sent outside the venue's price band. `details.field` names what to change. |
+
+<Accordion title="How the venue's price band applies to a stop">
+- A stop TetraFi watches is not refused for being far from the market.
+- It is refused when your slippage would send its order outside the venue's band. `details.field` reads `then.slippageBps`: send a smaller one.
+- A stop the venue holds is refused when its `then.limitPrice` is outside the band. `details.field` reads `then.limitPrice`.
+- `details.band` gives the band's `min` and `max`. `details.remedy` says what to do.
+- When a watched stop fires, TetraFi checks the band again. An order outside it is not sent.
+
+[`handledBy`](/trade/order-types#characteristics) says who holds the order.
+</Accordion>
+
+Other codes are in [Order error codes](/reference/errors/orders).
+
+## Next
+
+<CardGroup cols={2}>
+  <Card title="Order lists" icon="list-ol" href="/trade/order-lists">
+    Pair a stop-loss with a take-profit.
+  </Card>
+  <Card title="Adjust an order" icon="pen" href="/trade/adjust-order">
+    Move its trigger, limit or distance, or cancel it.
+  </Card>
+</CardGroup>

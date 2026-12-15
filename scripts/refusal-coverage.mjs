@@ -1,9 +1,11 @@
 #!/usr/bin/env node
-// Every refusal code the API declares has a row on reference/error-codes.mdx. The hand-written
+// Every refusal code the API declares has an entry on its area's page, reference/errors/<area>.mdx
+// (generated; reference/error-codes.mdx is their overview and names any withheld rows). The hand-written
 // refusal tables on the guide pages may select a subset, but never name undeclared codes.
 // The declared list is the API's own file, never a list kept here:
 //   - tetrafi-rfq/docs/api/integrator/error-codes.json   (TETRAFI_RFQ_API_DOCS overrides docs/api)
-// A row is a table row under a "## Refusals…" or "### Refusals…" heading of any guide page (every
+// A row is a table row under a "## Refusals…", "## Errors you may see" or "## If it fails" (or ### of any) heading, or in a
+// toggle titled "Refusals…" or "If it fails…", of any guide page (every
 // published .mdx except the generated reference pages); its codes are the backticked SCREAMING_SNAKE
 // tokens in its first cell (`400 ASSET_UNKNOWN` or 400 `ASSET_UNKNOWN`). Source reason tokens are an
 // open list on that page and are not checked here.
@@ -19,11 +21,13 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(import.meta.dirname, '..');
 const CODE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
 const ROW_CODE = /`(?:\d{3} )?([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)`/g;
-const SECTION = /^(#{2,3}) Refusals\b/;
-// An endpoint page's refusals sit in a closed toggle: <Accordion title="Refusals…">…</Accordion>.
-const TOGGLE = /^\s*<Accordion title="Refusals\b/;
+// "If it fails" is the task template's troubleshooting section; "Errors you may see" is its older name.
+const SECTION = /^(#{2,3}) (Refusals\b|Errors you may see\b|If it fails\b)/;
+// Refusals may sit in a closed toggle: <Accordion title="Refusals…"> or <Accordion title="If it fails…">.
+const TOGGLE = /^\s*<Accordion title="(?:Refusals|If it fails)\b/;
 // Generated from the API's own files, so never hand-written refusal tables.
-const GENERATED = new Set(['compatibility.mdx', 'reference/error-codes.mdx', 'reference/webhook-events.mdx', 'reference/permissions.mdx']);
+const GENERATED = new Set(['compatibility.mdx', 'reference/error-codes.mdx', 'reference/source-reasons.mdx', 'reference/read-values.mdx', 'reference/webhook-events.mdx', 'reference/permissions.mdx']);
+const AREA_DIR = 'reference/errors';
 const SKIP_DIRS = new Set(['node_modules', 'snippets', 'api-reference']);
 
 export function sourcePath(env = process.env) {
@@ -88,7 +92,7 @@ function guidePages(siteRoot, dir = '') {
       if (rel === 'snippets') {
         if (existsSync(path.join(siteRoot, 'snippets', 'endpoints'))) pages.push(...guidePages(siteRoot, 'snippets/endpoints'));
       } else if (!SKIP_DIRS.has(entry.name)) pages.push(...guidePages(siteRoot, rel));
-    } else if (entry.name.endsWith('.mdx') && !GENERATED.has(rel)) pages.push(rel);
+    } else if (entry.name.endsWith('.mdx') && !GENERATED.has(rel) && path.posix.dirname(rel) !== AREA_DIR) pages.push(rel);
   }
   return pages;
 }
@@ -108,27 +112,39 @@ export function documentedSiteCodes(siteRoot) {
   return codes;
 }
 
-// The generated page gives each code one entry line (scripts/sync-contract.mjs): its anchor, then its
-// name, which may break after an underscore, then its status and retry. Only an entry's head counts,
-// never a code named in an entry's text; a head whose shown name is not its anchor is refused.
-const ENTRY_HEAD = /^<span id="([^"]+)" style=\{\{ scrollMarginTop: '10rem' \}\}><\/span><code style=\{\{ overflowWrap: 'anywhere', whiteSpace: 'normal' \}\}>([^<]*(?:<wbr \/>[^<]*)*)<\/code> · [^<]+ · Retry: (?:yes|no)(?:<br \/>|$)/;
+// Each area page gives each code one table row (scripts/sync-contract.mjs): its first cell is its anchor,
+// then its name, which may break after an underscore, then its status. Only a row's first cell counts,
+// never a code named in a row's text or a toggle; a row whose shown name is not its anchor is refused.
+// A page with no row is refused, never read as an empty area.
+const ENTRY_HEAD = /^\| <span id="([^"]+)" style=\{\{ scrollMarginTop: '10rem' \}\}><\/span><code style=\{\{ overflowWrap: 'anywhere', whiteSpace: 'normal' \}\}>([^<]*(?:<wbr \/>[^<]*)*)<\/code><br \/>[^|<]+ \| /;
 export function generatedCodes(page) {
-  const lines = page.split('\n');
-  const heading = '## Refusal codes';
-  const start = lines.findIndex((line) => line.trim() === heading);
-  if (start < 0) throw new Error(`REFUSAL_TABLES_MISSING ${heading}`);
-  const end = lines.findIndex((line, index) => index > start && /^## /.test(line));
   const codes = new Set();
-  for (const line of lines.slice(start + 1, end < 0 ? undefined : end)) {
+  let entries = 0;
+  for (const line of page.split('\n')) {
     const head = line.match(ENTRY_HEAD);
     if (!head) continue;
+    entries += 1;
     if (head[2].replace(/<wbr \/>/g, '') !== head[1]) throw new Error(`REFUSAL_ENTRY_MISMATCH ${head[1]}`);
     if (CODE.test(head[1])) codes.add(head[1]);
   }
-  // Rows the generator withheld under the leak rules are declared, named on the page, and owned by
-  // the API's text; count them as covered so the gap shows as ERROR_CODE_ROW_WITHHELD, not here.
-  const withheld = page.match(/\{\/\* Withheld by the leak rules until the API changes its text: ([^*]+) \*\/\}/);
-  for (const code of withheld ? withheld[1].split(',').map((c) => c.trim()).filter(Boolean) : []) codes.add(code);
+  if (!entries) throw new Error('REFUSAL_TABLES_MISSING no code entry');
+  return codes;
+}
+
+// Rows the generator withheld under the leak rules are declared, named on the overview, and owned by
+// the API's text; count them as covered so the gap shows as ERROR_CODE_ROW_WITHHELD, not here.
+export function withheldCodes(overview) {
+  const withheld = overview.match(/\{\/\* Withheld by the leak rules until the API changes its text: ([^*]+) \*\/\}/);
+  return new Set(withheld ? withheld[1].split(',').map((c) => c.trim()).filter(Boolean) : []);
+}
+
+// Every area page's codes, plus the overview's withheld rows. No area page is refused.
+export function generatedSiteCodes(siteRoot) {
+  const dir = path.join(siteRoot, AREA_DIR);
+  const pages = readdirSync(dir).filter((f) => f.endsWith('.mdx'));
+  if (!pages.length) throw new Error('REFUSAL_TABLES_MISSING no area page');
+  const codes = withheldCodes(readFileSync(path.join(siteRoot, 'reference', 'error-codes.mdx'), 'utf8'));
+  for (const page of pages) for (const code of generatedCodes(readFileSync(path.join(dir, page), 'utf8'))) codes.add(code);
   return codes;
 }
 
@@ -164,9 +180,9 @@ export function main({ env = process.env, log = console.log, siteRoot = root } =
   }
   let generated;
   try {
-    generated = generatedCodes(readFileSync(path.join(siteRoot, 'reference', 'error-codes.mdx'), 'utf8'));
+    generated = generatedSiteCodes(siteRoot);
   } catch {
-    log('REFUSAL_COVERAGE_UNREADABLE reference/error-codes.mdx');
+    log('REFUSAL_COVERAGE_UNREADABLE reference/errors and reference/error-codes.mdx');
     for (const code of [...documented].filter((code) => !declared.has(code)).sort()) log(`REFUSAL_UNKNOWN ${code}`);
     return 1;
   }
