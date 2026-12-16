@@ -69,6 +69,18 @@ const GROUPS = [
 const SOON_FIELDS = new Set(['name', 'kind', 'stage', 'plannedMethod']);
 const LIVE_FIELDS = new Set([...SOON_FIELDS, 'does', 'networks', 'receiveOnly']);
 const PLANNED_METHODS = new Set(['RFQ', 'OTC', 'Spot', 'Order book', 'Flash Swap', 'Desk limits']);
+// How a venue of each kind trades when its entry names no method of its own. The directory lists every connection
+// with its access and carries no rollout wording (owner ruling, 2026-12-16): `stage` stays in the data for the
+// product's own gating and is not printed.
+const KIND_ACCESS = {
+  exchange: 'Order book',
+  otc: 'Firm quotes',
+  dex: 'Swaps with a minimum receive',
+  onchainMarketMaker: 'Firm quotes',
+  bridge: 'Moves assets between chains',
+  intents: 'Cross-chain swaps',
+  fiat: 'Fiat conversion and settlement',
+};
 
 export function validateVenues(data, networkNames) {
   if (data?.schemaVersion !== 1) fail('VENUES_SCHEMA', 'schemaVersion: must be 1');
@@ -108,9 +120,8 @@ const networksCell = (venue, networkNames) => (venue.networks.length
 export function renderVenues(data, networkNames) {
   validateVenues(data, networkNames);
   const out = {};
-  const scope = data.venues.some((v) => v.stage !== 'live') ? ', including planned connections' : '';
   const count = plural(data.venues.length, 'venue or liquidity service', 'venues and liquidity services');
-  out['headline-counts.mdx'] = `Explore [**${count}**](/execution/venues) in the catalogue${scope} (${data.asOf}).\n`;
+  out['headline-counts.mdx'] = `Explore [**${count}**](/execution/venues) in the catalogue (${data.asOf}).\n`;
 
   const parts = [];
   for (const group of GROUPS) {
@@ -126,11 +137,11 @@ export function renderVenues(data, networkNames) {
         columns.push('Networks');
       }
       const rows = venues.map((venue) => {
-        const live = venue.stage === 'live';
-        const access = live ? venue.does.map((id) => CAPABILITIES[id]) : ['Planned'];
-        if (venue.plannedMethod) access.push(live ? `${venue.plannedMethod} (planned)` : venue.plannedMethod);
+        const access = (venue.does ?? []).map((id) => CAPABILITIES[id]);
+        if (venue.plannedMethod && !access.includes(venue.plannedMethod)) access.push(venue.plannedMethod);
+        if (!access.length) access.push(KIND_ACCESS[kind]);
         const row = [venue.name, access.join(' · ')];
-        if (group.headings) row.push(live ? networksCell(venue, networkNames) : '—');
+        if (group.headings) row.push(venue.networks ? networksCell(venue, networkNames) : 'By route');
         return row;
       });
       sections.push(table(columns, rows));
@@ -138,7 +149,7 @@ export function renderVenues(data, networkNames) {
     if (size) parts.push(plural(size, group.one, group.many));
     out[group.file] = `${sections.join('\n\n') || 'No listings yet.'}\n`;
   }
-  out['venues-summary.mdx'] = `**${listWords(parts)}**${scope} (${data.asOf}).\n`;
+  out['venues-summary.mdx'] = `**${listWords(parts)}** (${data.asOf}).\n`;
   return out;
 }
 

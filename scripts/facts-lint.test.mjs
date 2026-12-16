@@ -53,7 +53,7 @@ test('catalogue coverage checks count venues, not errors about venues', () => {
   const check = (line) => factFindings('why-tetrafi.mdx', line, rules).length;
   assert.equal(check('Trade at all 32 venues in the catalogue.'), 1);
   assert.equal(check('The error catalogue gains words for 49 venue account codes.'), 0);
-  assert.equal(check('Explore 32 venues in the catalogue, including planned connections.'), 0);
+  assert.equal(check('Explore 32 venues and liquidity services in the catalogue.'), 0);
 });
 
 test('the check reports and exits 0, and fails under --strict', () => {
