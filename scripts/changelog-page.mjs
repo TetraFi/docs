@@ -19,6 +19,10 @@ export function mdxText(text) {
 
 const capitalise = (word) => word.charAt(0).toUpperCase() + word.slice(1);
 
+// A fragment may cite its internal design record or ticket in brackets, by its number. This page is public, so a
+// bracket holding only such a reference is dropped; the leak gate still refuses one written any other way.
+const INTERNAL_CITATION = /\s*\((?:ADR[ -]?\d{3,4}|(?:KO|AQ|FD|CEX|BACKEND|CHAIN|INFRA|PLAN|FRONTEND)-\d+)\)/gi;
+
 // The assembled block's entries: { date, label, text }, in the order the export wrote them (newest first).
 export function changelogEntries(changelog) {
   const start = changelog.indexOf('<!-- changelog.d:');
@@ -31,7 +35,7 @@ export function changelogEntries(changelog) {
     if (!text) continue;
     const match = ENTRY.exec(text);
     if (!match) throw new Error(`CHANGELOG_ENTRY_UNREADABLE ${text.slice(0, 80)}`);
-    entries.push({ date: match[1], label: capitalise((match[2] ?? match[3] ?? 'Change').trim()), text: text.slice(match[0].length).replace(/\s*\n\s*/g, ' ').trim() });
+    entries.push({ date: match[1], label: capitalise((match[2] ?? match[3] ?? 'Change').trim()), text: text.slice(match[0].length).replace(/\s*\n\s*/g, ' ').replace(INTERNAL_CITATION, '').trim() });
   }
   return entries;
 }

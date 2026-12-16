@@ -14,7 +14,7 @@ const ranked = (table) => Object.fromEntries(Object.entries(table).flatMap(([gro
 const PRICES = ranked({
   what: { essential: ['base', 'quote', 'networkClasses'] },
   price: { essential: ['referenceMid', 'aggregated', 'sweep', 'pricing'], common: ['sizeBand', 'sweepReason', 'referenceMidUnavailable'], rare: ['guardThresholdBps'] },
-  how: { essential: ['sources'], common: ['excludedVenues', 'guard'], rare: ['routes', 'routesEmpty', 'routesUnavailable', 'balances'] },
+  how: { essential: ['sources'], common: ['excludedVenues', 'guard'], rare: ['balances'] },
   when: { essential: ['computedAt'] },
   paging: { rare: ['seq'] },
 });
@@ -310,13 +310,6 @@ const PRICES_EXAMPLE = {
   ],
   sweepReason: null,
   sizeBand: { preset: 'custom', source: 'request', droppedUsd: [] },
-  routes: [],
-  routesEmpty: [
-    { networkClass: 'mainnet', side: 'bid', reason: 'noRankedCorridor' },
-    { networkClass: 'mainnet', side: 'ask', reason: 'noRankedCorridor' },
-    { networkClass: 'testnet', side: 'bid', reason: 'noRankedCorridor' },
-    { networkClass: 'testnet', side: 'ask', reason: 'noRankedCorridor' },
-  ],
   balances: { base: [], quote: [] },
 };
 
