@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# live-fixture: member-journey
+# Run a member app for your own team with its sandbox key: create a managed trader,
+# list it, change its role, check who the app may act for, then remove it.
+# Needs bash, curl 7.84+, jq and (for a signing key) openssl.
+# Use a fresh RUN_ID and the member id of a colleague who has not approved the app.
+set -euo pipefail
+
+helper="$(dirname "$0")/request-helper.sh"
+if [[ ! -f $helper || ! -r $helper ]]; then
+  echo 'Save request-helper.sh beside this script: https://github.com/TetraFi/docs/blob/main/samples/http/request-helper.sh' >&2
+  exit 1
+fi
+source "$helper"
+
+: "${TETRAFI_BASE_URL:?Set TETRAFI_BASE_URL}"
+: "${TETRAFI_API_KEY:?Set TETRAFI_API_KEY}"
+: "${TETRAFI_WORKSPACE_ID:?Set TETRAFI_WORKSPACE_ID}"
+: "${RUN_ID:?Set RUN_ID}"
+: "${MEMBER_WITH_LOGIN:?Set MEMBER_WITH_LOGIN}"
+uuid='^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
+[[ $TETRAFI_WORKSPACE_ID =~ $uuid && $MEMBER_WITH_LOGIN =~ $uuid ]]
+[[ $RUN_ID =~ ^[a-zA-Z0-9._-]{1,100}$ ]]
+members="/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/members"
+
+# Make one request. Keep the body in memory and print only the receipt.
+# Extra headers (Idempotency-Key, On-Behalf-Of) go in the headers array.
+headers=()
+request() {
+  local step=$1 expected=$2 method=$3 path=$4 body=${5:-} wanted=${6:-}
+  local response status request_id code header
+  local args=(-w $'\n%{http_code}\n%header{x-request-id}')
+  for header in "${headers[@]+"${headers[@]}"}"; do args+=(-H "$header"); done
+  headers=()
+  if [[ -n ${TETRAFI_SIGNING_SECRET:-} ]]; then
+    response=$(tetrafi "$method" "$path" "$body" "${args[@]}")
+  else
+    if [[ -n $body ]]; then
+      args+=(-H 'Content-Type: application/json' --data-raw "$body")
+    fi
+    response=$(curl -sS -X "$method" "$TETRAFI_BASE_URL$path" \
+      -H "X-API-Key: $TETRAFI_API_KEY" "${args[@]}")
+  fi
+  request_id=${response##*$'\n'}
+  response=${response%$'\n'*}
+  status=${response##*$'\n'}
+  reply=${response%$'\n'*}
+  [[ $request_id =~ $uuid ]]
+  code=$(jq -r '.error // empty' <<<"$reply")
+  [[ -z $code || $code =~ ^[A-Z][A-Z0-9_]*$ ]]
+  jq -cn --arg step "$step" --argjson status "$status" --arg code "$code" \
+    --arg requestId "$request_id" \
+    '{step:$step,status:$status,code:($code|select(length>0) // null),
+      requestId:$requestId}'
+  [[ $status == "$expected" && $code == "$wanted" ]]
+}
+
+# region journey-member-integration-me
+request a 200 GET /api/v1/me
+jq -er '.keyId | select(type == "string" and length > 0)' <<<"$reply" >/dev/null
+# endregion
+
+# region journey-member-integration-create
+reference="desk-run-$RUN_ID"
+body=$(jq -cn --arg ref "$reference" \
+  '{managed:{reference:$ref,profile:{displayName:"Desk run"}},role:"trader"}')
+headers=("Idempotency-Key: create-$RUN_ID")
+request b 201 POST "$members" "$body"
+id=$(jq -er '.userId' <<<"$reply")
+[[ $id =~ $uuid ]]
+jq -e '.status == "managed"' <<<"$reply" >/dev/null
+# endregion
+
+# region journey-member-integration-replay
+headers=("Idempotency-Key: create-$RUN_ID")
+request c 201 POST "$members" "$body"
+[[ $(jq -er '.userId' <<<"$reply") == "$id" ]]
+# endregion
+
+# region journey-member-integration-taken
+headers=("Idempotency-Key: again-$RUN_ID")
+request d 409 POST "$members" "$body" MEMBER_IDENTIFIER_TAKEN
+jq -e --arg id "$id" '.details.resourceId == $id' <<<"$reply" >/dev/null
+# endregion
+
+# region journey-member-integration-role-refused
+admin=$(jq -cn --arg ref "admin-$RUN_ID" '{managed:{reference:$ref},role:"admin"}')
+headers=("Idempotency-Key: admin-$RUN_ID")
+request e 422 POST "$members" "$admin" MEMBER_ROLE_NOT_ALLOWED
+# endregion
+
+# region journey-member-integration-list
+request f 200 GET "$members?limit=100"
+jq -e --arg id "$id" '[.items[] | select(.userId == $id)] | length == 1' \
+  <<<"$reply" >/dev/null
+# endregion
+
+# region journey-member-integration-re-role
+viewer='{"role":{"kind":"built_in","value":"Viewer"}}'
+request g 422 PATCH "$members/$id" "$viewer" MEMBER_ROLE_NOT_ALLOWED
+trader='{"role":{"kind":"built_in","value":"Trader"}}'
+request h 200 PATCH "$members/$id" "$trader"
+# endregion
+
+# region journey-member-integration-acting-for
+quote='{"kind":"pair","sell":{"asset":"USDC"},"buy":{"asset":"USDT"},"sellAmount":"10"}'
+request i 400 POST /api/v1/quotes "$quote" ON_BEHALF_OF_REQUIRED
+headers=("On-Behalf-Of: nobody-$RUN_ID")
+request j 403 POST /api/v1/quotes "$quote" MEMBER_NOT_ACTIVE
+jq -e '.details.reason == "notAMember"' <<<"$reply" >/dev/null
+headers=("On-Behalf-Of: $MEMBER_WITH_LOGIN")
+request k 403 POST /api/v1/quotes "$quote" MEMBER_NOT_DELEGATED
+jq -e '.details.reason == "notApproved"' <<<"$reply" >/dev/null
+# endregion
+
+# region journey-member-integration-remove
+request l 200 DELETE "$members/$id"
+request m 404 DELETE "$members/$id" '' MEMBER_NOT_FOUND
+# endregion
+
+# region journey-member-integration-reference-kept
+headers=("Idempotency-Key: reuse-$RUN_ID")
+request n 409 POST "$members" "$body" MEMBER_IDENTIFIER_TAKEN
+# endregion
