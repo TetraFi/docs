@@ -1,6 +1,9 @@
 export const Comparison = ({ alternatives, groups, children }) => {
   const [selected, setSelected] = useState(0)
+  const [expanded, setExpanded] = useState(null)
   const products = ['TetraFi', ...alternatives]
+  const marks = { yes: '✓', partial: '◐', unknown: '—' }
+  const meanings = { yes: 'Supported', partial: 'Partial or add-on', unknown: 'Not documented' }
 
   return (
     <div className="buyer-matrix">
@@ -11,6 +14,11 @@ export const Comparison = ({ alternatives, groups, children }) => {
         </select>
       </label>
       <div className="not-prose buyer-grid">
+        <div className="buyer-key">
+          {['yes', 'partial', 'unknown'].map(status => (
+            <span key={status}><b aria-hidden="true">{marks[status]}</b> {meanings[status]}</span>
+          ))}
+        </div>
         {groups.map(([title, ...rows]) => (
           <table key={title} aria-label={title}>
             <thead>
@@ -21,16 +29,33 @@ export const Comparison = ({ alternatives, groups, children }) => {
                 ))}
               </tr>
             </thead>
-            <tbody>
-              {rows.map(([label, ...answers]) => (
-                <tr key={label}>
-                  <th scope="row">{label}</th>
-                  {answers.map((answer, index) => (
-                    <td key={products[index]} data-compare={index === selected + 1 ? 'selected' : undefined}>{answer}</td>
+            {rows.map(([label, ...answers]) => (
+              <tbody key={label}>
+                <tr>
+                  <th scope="row">
+                    <button type="button" aria-expanded={expanded === label} onClick={() => setExpanded(expanded === label ? null : label)}>
+                      <span aria-hidden="true">{expanded === label ? '−' : '+'}</span>{label}
+                    </button>
+                  </th>
+                  {answers.map(([status], index) => (
+                    <td key={products[index]} data-compare={index === selected + 1 ? 'selected' : undefined}>
+                      <span className="buyer-mark" data-status={status} role="img" aria-label={meanings[status]}>{marks[status]}</span>
+                    </td>
                   ))}
                 </tr>
-              ))}
-            </tbody>
+                {expanded === label && (
+                  <tr className="buyer-notes">
+                    <td colSpan={products.length + 1}>
+                      {answers.map(([, note], index) => (
+                        <div key={products[index]} data-compare={index === selected + 1 ? 'selected' : undefined}>
+                          <strong>{products[index]}:</strong> {note}
+                        </div>
+                      ))}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            ))}
           </table>
         ))}
       </div>
