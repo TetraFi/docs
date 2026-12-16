@@ -316,12 +316,12 @@ function errorCodesPage() {
   };
   const AREAS = [
     ['Requests, keys and access', 'Malformed requests, credentials, request signing, permissions, workspaces, idempotency, paging and batch reads.', [
-      'ACCESS', 'ACCOUNT_KEY', 'API_KEY_ID', 'API_KEY_UNAVAILABLE', 'AUTH', 'AUTHORIZATION', 'BATCH', 'CATEGORY', 'CHANNEL',
+      'ABILITY', 'ACCESS', 'ACCOUNT_KEY', 'API_KEY_ID', 'API_KEY_UNAVAILABLE', 'AUTH', 'AUTHORIZATION', 'BATCH', 'CALLER', 'CATEGORY', 'CHANNEL',
       'CREDENTIAL', 'CSV', 'CURSOR',
       'EMAIL', 'EXPORT', 'FORBIDDEN', 'IDEMPOTENCY', 'IDEMPOTENT', 'INCLUDE', 'INSUFFICIENT_PERMISSION', 'INSUFFICIENT_SCOPE',
       'INSUFFICIENT_WORKSPACE_PERMISSION', 'INTEGRATION', 'INVALID', 'IP', 'JWT', 'KEY', 'METADATA', 'METHOD', 'MFA', 'MISSING',
-      'LIMIT', 'MEMBER', 'NOT', 'PROGRAMMATIC', 'RATE', 'READ_REFRESH', 'REPLAY', 'REQUEST_BODY_TOO_LARGE', 'REQUEST_UNPROCESSABLE', 'RESOURCE', 'RETURN_URL', 'SCHEMA', 'SCOPE',
-      'SECOND_FACTOR', 'SECOND_PROOF', 'SERVICE_ACCOUNT', 'SESSION', 'SIGNED_KEY', 'STEP_UP', 'SUB', 'SUBSCRIPTION', 'TOKEN', 'UNSUPPORTED', 'USER', 'VALIDATION', 'WORKSPACE',
+      'LIMIT', 'MEMBER', 'NOT', 'ON_BEHALF_OF', 'PROGRAMMATIC', 'RATE', 'READ_REFRESH', 'REPLAY', 'REQUEST_BODY_TOO_LARGE', 'REQUEST_UNPROCESSABLE', 'RESOURCE', 'RETURN_URL', 'SCHEMA', 'SCOPE',
+      'SECOND_FACTOR', 'SECOND_PROOF', 'SERVICE_ACCOUNT', 'SESSION', 'SIGNED_KEY', 'STEP_UP', 'SUB', 'SUBSCRIPTION', 'TOKEN', 'UNSUPPORTED', 'USER', 'VALIDATION', 'WORKSPACE', 'WORKSPACES',
       'WS']],
     ['Quotes, prices and assets', 'Asking venues for quotes, requoting, prices, assets, networks and routes.', [
       'AGGREGATION', 'ALL', 'ALLOWANCE', 'AMOUNT', 'ASSET', 'ASSETS', 'BRIDGE', 'BUDGET', 'CHAIN', 'CONVERSION', 'CORRIDOR', 'COUNTERPARTY_NOT_READY', 'DELIVER',
@@ -350,8 +350,8 @@ function errorCodesPage() {
     ['Settlement, credit and trades', 'Settlement windows and obligations, credit, the ledger and trade records.', [
       'CREDIT', 'DEFERRED', 'LEDGER', 'RECORDS', 'RUN', 'SETTLEMENT', 'TRADE', 'VIEW_CREDIT']],
     ['Webhooks', 'Creating, testing and redelivering webhook endpoints.', ['MAX_WEBHOOKS', 'WEBHOOK']],
-    ['Compliance', 'Capabilities, jurisdiction, screening and compliance policy.', [
-      'ADDRESS', 'CAPABILITIES', 'CAPABILITY', 'COMPLIANCE', 'PLATFORM_JURISDICTION', 'PLATFORM_POLICY', 'POLICY', 'SCREENING',
+    ['Compliance', 'Capabilities, jurisdiction, screening, compliance policy, identity evidence and data erasure.', [
+      'ADDRESS', 'CAPABILITIES', 'CAPABILITY', 'COMPLIANCE', 'ERASURE', 'IDENTITY_EVIDENCE', 'PLATFORM_JURISDICTION', 'PLATFORM_POLICY', 'POLICY', 'SCREENING',
       'WORKSPACE_COMPLIANCE', 'WORKFLOW']],
     ['Availability', 'TetraFi or an upstream provider could not answer: retry as each row says.', [
       'CLOCK', 'COHORT', 'DATABASE', 'EGRESS', 'EVENTS', 'INTEGRITY', 'INTERNAL', 'PAUSED', 'PLATFORM_PROVIDER', 'PROVIDER', 'REQUEST_TIMEOUT', 'RESPONSE', 'SERIALIZATION', 'SERVER',

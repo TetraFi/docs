@@ -19,6 +19,12 @@ test('entries read every label form, and a missing label is a plain change', () 
   assert.equal(entries[1].text, '(orders) a new field on two lines.');
 });
 
+// An entry that cites an internal design record or ticket in brackets must not carry it onto the public page.
+test('a bracketed internal reference is dropped from an entry; other brackets stay', () => {
+  const cited = changelog.replace('(orders) a new field', '(orders) a new field (ADR 0046), kept (see below) (KO-12)');
+  assert.equal(changelogEntries(cited)[1].text, '(orders) a new field, kept (see below) on two lines.');
+});
+
 // Catches an entry lost from the toggle, a line with no label, or a date out of order.
 test('one Update per date after the cutover: one labelled line per entry, breaking first, every entry in full in a toggle', () => {
   const out = generatedUpdates(changelog);

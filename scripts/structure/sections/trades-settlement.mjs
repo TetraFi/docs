@@ -345,24 +345,21 @@ const EVENT = ranked({
   other: { essential: ['actor'] },
 });
 const KEY = { kind: 'apiKey', id: IDS.apiKey };
-const event = (seq, type, at, actor, data) => ({
-  id: `orderHistory:${IDS.order}:${seq}`, type, occurredAt: at, actor: actor.kind === 'apiKey' ? KEY : { kind: actor.kind },
+// An event's inner `data` names only `changes` in the contract (set on `amended` and a resolved change); what else
+// it carries varies by event type and may change, so the example shows none of it.
+const event = (seq, type, at, actor) => ({
+  id: `orderHistory:${IDS.order}:${seq}`, type, occurredAt: at, actor: actor === 'apiKey' ? KEY : { kind: actor },
   subject: { entityType: 'order', entityId: IDS.order }, source: 'orderHistory',
-  data: { seq, type, at, data: { ...data, actor: actor.inner } },
+  data: { seq, type, at, data: {} },
 });
 const STORY_EVENTS = {
   items: [
-    event(1, 'placed', '2026-12-13T15:42:26.711081Z', { kind: 'apiKey', inner: KEY }, { kind: 'market', side: 'buy', timeInForce: 'ioc', version: 1 }),
-    event(2, 'childQueued', '2026-12-13T15:42:26.764154Z', { kind: 'apiKey', inner: KEY },
-      { site: 'testnet', venue: 'binance-orderbook', action: 'place', version: 1, childId: IDS.child }),
-    event(3, 'childSent', '2026-12-13T15:42:27.001066Z', { kind: 'system', inner: { kind: 'system' } },
-      { action: 'place', version: 3, childId: IDS.child, stageMs: { admitted: 58, prepared: 140, fundsRead: 197, keyOpened: 196, claimLocked: 256 } }),
-    event(4, 'childAcknowledged', '2026-12-13T15:42:27.338190Z', { kind: 'provider', inner: { kind: 'venue' } },
-      { action: 'place', outcome: 'acknowledged', executor: 'exchange', commandId: '5e0b7c42-9d1a-4f36-8b27-c3a9e6d14f05', version: 4, childId: IDS.child,
-        stageMs: { paced: 357, claimed: 313, handOff: 358, admitted: 58, answered: 577, prepared: 140, recorded: 633, fundsRead: 197, keyOpened: 196, sendReady: 336, claimLocked: 256, guardPassed: 357 } }),
-    event(5, 'filled', '2026-12-13T15:42:27.428633Z', { kind: 'provider', inner: { kind: 'venue' } },
-      { price: '47926.76', source: 'ack', quantity: '0.00045', liquidity: 'taker', venueOrderId: '3929189', venueTradeId: '888924', version: 4, childId: IDS.child, fillId: IDS.fill }),
-    event(6, 'ended', '2026-12-13T15:42:27.473513Z', { kind: 'system', inner: { kind: 'system' } }, { status: 'filled', version: 4 }),
+    event(1, 'placed', '2026-12-13T15:42:26.711081Z', 'apiKey'),
+    event(2, 'childQueued', '2026-12-13T15:42:26.764154Z', 'apiKey'),
+    event(3, 'childSent', '2026-12-13T15:42:27.001066Z', 'system'),
+    event(4, 'childAcknowledged', '2026-12-13T15:42:27.338190Z', 'provider'),
+    event(5, 'filled', '2026-12-13T15:42:27.428633Z', 'provider'),
+    event(6, 'ended', '2026-12-13T15:42:27.473513Z', 'system'),
   ],
   nextCursor: null,
 };

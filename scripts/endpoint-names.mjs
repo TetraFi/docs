@@ -148,7 +148,16 @@ export const REFERENCE = [
       [`GET ${W}/venue-account-credit`, 'List account credit'],
     ] },
   ] },
-  { section: 'Workspace', purpose: 'What your workspace can do, its venue connections, wallets and webhooks.', items: [
+  { section: 'Workspace', purpose: 'Your workspaces, what each can do, its venue connections, wallets and webhooks.', items: [
+    { resource: 'Workspaces', guide: '/integrations/customers', ops: [
+      ['POST /api/v1/workspaces', 'Create workspace'],
+      [`GET ${W}`, 'Get workspace'],
+      ['GET /api/v1/workspaces', 'List workspaces'],
+      [`PATCH ${W}`, 'Update workspace'],
+      [`POST ${W}/erasure-requests`, 'Create erasure request', SUB],
+      [`GET ${W}/erasure-requests/{requestId}`, 'Get erasure request', SUB],
+      [`GET ${W}/erasure-requests`, 'List erasure requests', SUB],
+    ] },
     { resource: 'Capabilities', guide: '/before-you-trade', ops: [[`GET ${W}/capabilities`, 'Get capabilities']] },
     { resource: 'Fee schedule', guide: '/trade/fees', ops: [[`GET ${W}/fee-schedule`, 'Get fee schedule']] },
     { resource: 'Venue connections', guide: '/trade/balances#read-a-venue-connection', ops: [[`GET ${W}/venue-connections/{connectionId}`, 'Get venue connection']] },
