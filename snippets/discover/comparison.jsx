@@ -3,16 +3,18 @@ export const Comparison = ({ alternatives, groups, children }) => {
   const [expanded, setExpanded] = useState(null)
   const products = ['TetraFi', ...alternatives]
   const marks = { yes: '✓', partial: '◐', unknown: '—' }
-  const meanings = { yes: 'Supported', partial: 'Partial or add-on', unknown: 'Not documented' }
+  const meanings = { yes: 'Supported', partial: 'Partial, or on some platforms', unknown: 'Rarely documented' }
 
   return (
     <div className="buyer-matrix">
-      <label className="buyer-picker">
-        Compare TetraFi with
-        <select aria-label="Compare TetraFi with" value={selected} onChange={event => setSelected(Number(event.target.value))}>
-          {alternatives.map((name, index) => <option key={name} value={index}>{name}</option>)}
-        </select>
-      </label>
+      {alternatives.length > 1 && (
+        <label className="buyer-picker">
+          Compare TetraFi with
+          <select aria-label="Compare TetraFi with" value={selected} onChange={event => setSelected(Number(event.target.value))}>
+            {alternatives.map((name, index) => <option key={name} value={index}>{name}</option>)}
+          </select>
+        </label>
+      )}
       <div className="not-prose buyer-grid">
         <div className="buyer-key">
           {['yes', 'partial', 'unknown'].map(status => (
@@ -60,7 +62,7 @@ export const Comparison = ({ alternatives, groups, children }) => {
         ))}
       </div>
       <details>
-        <summary>Product sources and scope</summary>
+        <summary>Sources and scope</summary>
         {children}
       </details>
     </div>
