@@ -3,7 +3,7 @@ export const Comparison = ({ alternatives, groups, children }) => {
   const [expanded, setExpanded] = useState(null)
   const products = ['TetraFi', ...alternatives]
   const marks = { yes: '✓', partial: '◐', unknown: '—' }
-  const meanings = { yes: 'Supported', partial: 'Partial, or on some platforms', unknown: 'Rarely documented' }
+  const meanings = { yes: 'Supported', partial: 'Partial, or on some platforms', unknown: 'Not or rarely documented' }
 
   return (
     <div className="buyer-matrix">
