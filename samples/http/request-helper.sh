@@ -38,11 +38,22 @@ tetrafi_url() {
   fi
   printf '%s' "$base$2"
 }
+# tetrafi_option ARG: 0 for a curl flag that may pass through, 1 for one
+# that takes a value. Anything else could send the key elsewhere (a URL,
+# -L, a proxy, a config file) and is refused with 2.
+tetrafi_option() {
+  case $1 in
+    -N|-i|-f|--no-buffer|--include|--fail|--compressed) return 0 ;;
+    -w|-D|-o|-m|--write-out|--dump-header|--output|--max-time) return 1 ;;
+  esac
+  echo "Unsupported curl option: $1" >&2
+  return 2
+}
 signed_curl() (
   set -o pipefail
   local LC_ALL=C
   local method=$1 path=$2 body=${3:-} ts nonce body_sha sig signed url
-  local header value= blank=$' \t'
+  local header value= blank=$' \t' kind
   local args=(-H "X-API-Key: $TETRAFI_API_KEY")
   url=$(tetrafi_url "$method" "$path") || return 1
   ts=$(date +%s) || return 1
@@ -64,16 +75,13 @@ signed_curl() (
       -H|--header) shift; header=${1:?Missing header} ;;
       -H?*) header=${1#-H} ;;
       --header=*) header=${1#--header=} ;;
-      -N|-i|-f|--no-buffer|--include|--fail|--compressed)
-        args+=("$1"); shift; continue ;;
-      -w|-D|-o|-m|--write-out|--dump-header|--output|--max-time)
-        args+=("$1" "${2:?Missing value for $1}"); shift 2; continue ;;
-      *) # anything else could send the key elsewhere (a URL, -L, a proxy)
-        echo "Unsupported curl option: $1" >&2; return 1 ;;
+      *) kind=0; tetrafi_option "$1" || kind=$?
+        if (( kind > 1 || $# <= kind )); then return 1; fi
+        args+=("${@:1:kind+1}"); shift "$(( kind + 1 ))"; continue ;;
     esac
     shift
-    if [[ $header == *[$'\r\n']* ]]; then
-      echo 'A header must be one line' >&2; return 1
+    if [[ $header == @* || $header == *[$'\r\n']* ]]; then
+      echo 'A header must be one line of text' >&2; return 1
     fi
     case $header in
       [Oo][Nn]-[Bb][Ee][Hh][Aa][Ll][Ff]-[Oo][Ff][:\;]*)
@@ -114,10 +122,26 @@ signed_curl() (
 # tetrafi_plain METHOD PATH [CURL-ARGS…]: one request without a key or signature, under the same
 # target check and transport limits as the signed call. The caller passes its own credential
 # header (an API key, or OAuth's bearer token); a refused target sends nothing.
+# Only -H HEADER, --data-raw BODY and the flags tetrafi_option allows are taken, as in the signed
+# call: a URL, a redirect or proxy override or a config file is refused before curl runs.
 tetrafi_plain() {
-  local url
-  url=$(tetrafi_url "$1" "$2") || return
-  curl -q -sS --proto "=${url%%:*}" --max-redirs 0 -X "$1" "$url" "${@:3}"
+  local method=$1 url kind args=()
+  url=$(tetrafi_url "$1" "${2:-}") || return
+  shift "$(( $# < 2 ? $# : 2 ))"
+  while (( $# )); do
+    case $1 in
+      -H|--data-raw)
+        if (( $# < 2 )); then echo "Missing value for $1" >&2; return 1; fi
+        if [[ $1 == -H && ( $2 == @* || $2 == *[$'\r\n']* ) ]]; then
+          echo 'A header must be one line of text' >&2; return 1
+        fi
+        args+=("$1" "$2"); shift 2; continue ;;
+    esac
+    kind=0; tetrafi_option "$1" || kind=$?
+    if (( kind > 1 || $# <= kind )); then return 1; fi
+    args+=("${@:1:kind+1}"); shift "$(( kind + 1 ))"
+  done
+  curl -q -sS --proto "=${url%%:*}" --max-redirs 0 -X "$method" "$url" "${args[@]}"
 }
 
 # Older recipes accept one extra header and a response-header file. Keep their
@@ -131,7 +155,6 @@ tetrafi_checked() {
     response=$(signed_curl "$method" "$path" "$body" "${args[@]}") || return
   else
     # The same target and header checks as the signed call, before the key is attached.
-    if [[ $extra == *[$'\r\n']* ]]; then echo 'A header must be one line' >&2; return 1; fi
     if [[ -n $body ]]; then args+=(-H 'Content-Type: application/json' --data-raw "$body"); fi
     response=$(tetrafi_plain "$method" "$path" \
       -H "X-API-Key: $TETRAFI_API_KEY" "${args[@]}") || return
@@ -218,6 +241,26 @@ test_signing() (
     --proxy --connect-to --resolve -sL -e; do
     refused tetrafi GET /api/v1/me '' "$option" https://other.example/x
   done
+  # The unsigned transport takes the same options and no others, whatever its caller passes.
+  for option in -L --location --location-trusted https://other.example/x --url --next -K --config -x \
+    --proxy --connect-to --resolve -sL -e --max-redirs --proto --proto-redir -q -X --request -d --data \
+    --data-urlencode -u --oauth2-bearer -b --unix-socket --interface; do
+    refused tetrafi_plain GET /api/v1/me -H 'X-API-Key: example' "$option" https://other.example/x
+    refused tetrafi_plain GET /api/v1/me "$option" https://other.example/x -H 'X-API-Key: example'
+    refused tetrafi GET /api/v1/me '' "$option" https://other.example/x
+  done
+  refused tetrafi_plain GET /api/v1/me -H
+  refused tetrafi_plain GET /api/v1/me -w
+  refused tetrafi GET /api/v1/me '' -w
+  refused tetrafi_plain GET /api/v1/me -H '@headers.txt'
+  refused tetrafi GET /api/v1/me '' -H '@headers.txt'
+  refused tetrafi_plain GET /api/v1/me -H $'X-Extra: a\nHost: other.example'
+  refused tetrafi_plain GET
+  refused tetrafi_plain
+  sent=$(tetrafi_plain POST /api/v1/orders -H 'X-API-Key: example' --data-raw '{"a":1}' -w '%{http_code}' -i)
+  expected=$(printf '%s\n' -q -sS --proto =https --max-redirs 0 -X POST https://api.tetrafi.io/api/v1/orders \
+    -H 'X-API-Key: example' --data-raw '{"a":1}' -w '%{http_code}' -i)
+  [[ $sent == "$expected" ]] || { echo 'Unsigned transport arguments changed' >&2; exit 1; }
   refused tetrafi GET /api/v1/me '' -H $'X-Extra: a\r\nX-API-Key: other'
   refused tetrafi_checked GET /api/v1/me '' $'X-Extra: a\nHost: other.example'
   refused unsigned GET /api/v1/me '' $'X-Extra: a\nHost: other.example'

@@ -49,11 +49,22 @@ tetrafi_url() {
   fi
   printf '%s' "$base$2"
 }
+# tetrafi_option ARG: 0 for a curl flag that may pass through, 1 for one
+# that takes a value. Anything else could send the key elsewhere (a URL,
+# -L, a proxy, a config file) and is refused with 2.
+tetrafi_option() {
+  case $1 in
+    -N|-i|-f|--no-buffer|--include|--fail|--compressed) return 0 ;;
+    -w|-D|-o|-m|--write-out|--dump-header|--output|--max-time) return 1 ;;
+  esac
+  echo "Unsupported curl option: $1" >&2
+  return 2
+}
 signed_curl() (
   set -o pipefail
   local LC_ALL=C
   local method=$1 path=$2 body=${3:-} ts nonce body_sha sig signed url
-  local header value= blank=$' \t'
+  local header value= blank=$' \t' kind
   local args=(-H "X-API-Key: $TETRAFI_API_KEY")
   url=$(tetrafi_url "$method" "$path") || return 1
   ts=$(date +%s) || return 1
@@ -75,16 +86,13 @@ signed_curl() (
       -H|--header) shift; header=${1:?Missing header} ;;
       -H?*) header=${1#-H} ;;
       --header=*) header=${1#--header=} ;;
-      -N|-i|-f|--no-buffer|--include|--fail|--compressed)
-        args+=("$1"); shift; continue ;;
-      -w|-D|-o|-m|--write-out|--dump-header|--output|--max-time)
-        args+=("$1" "${2:?Missing value for $1}"); shift 2; continue ;;
-      *) # anything else could send the key elsewhere (a URL, -L, a proxy)
-        echo "Unsupported curl option: $1" >&2; return 1 ;;
+      *) kind=0; tetrafi_option "$1" || kind=$?
+        if (( kind > 1 || $# <= kind )); then return 1; fi
+        args+=("${@:1:kind+1}"); shift "$(( kind + 1 ))"; continue ;;
     esac
     shift
-    if [[ $header == *[$'\r\n']* ]]; then
-      echo 'A header must be one line' >&2; return 1
+    if [[ $header == @* || $header == *[$'\r\n']* ]]; then
+      echo 'A header must be one line of text' >&2; return 1
     fi
     case $header in
       [Oo][Nn]-[Bb][Ee][Hh][Aa][Ll][Ff]-[Oo][Ff][:\;]*)
