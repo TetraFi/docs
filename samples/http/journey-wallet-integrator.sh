@@ -23,7 +23,7 @@ uuid='^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
 # Make one request. Keep the body in memory and print only the receipt.
 request() {
   local step=$1 expected=$2 method=$3 path=$4 body=${5:-} wanted=${6:-}
-  local response status request_id code
+  local response status request_id code url
   local args=(-w $'\n%{http_code}\n%header{x-request-id}')
   if [[ -n ${TETRAFI_SIGNING_SECRET:-} ]]; then
     response=$(tetrafi "$method" "$path" "$body" "${args[@]}")
@@ -31,8 +31,9 @@ request() {
     if [[ -n $body ]]; then
       args+=(-H 'Content-Type: application/json' --data-raw "$body")
     fi
-    response=$(curl -sS -X "$method" "$TETRAFI_BASE_URL$path" \
-      -H "X-API-Key: $TETRAFI_API_KEY" "${args[@]}")
+    url=$(tetrafi_url "$method" "$path") # refuses a target off the API origin
+    response=$(curl -q -sS --proto "=${url%%:*}" --max-redirs 0 -X "$method" \
+      "$url" -H "X-API-Key: $TETRAFI_API_KEY" "${args[@]}")
   fi
   request_id=${response##*$'\n'}
   response=${response%$'\n'*}

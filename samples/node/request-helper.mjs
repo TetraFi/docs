@@ -13,8 +13,30 @@ import { fileURLToPath } from 'node:url';
 // #region request-helper
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 
-const BASE = process.env.TETRAFI_BASE_URL ?? 'https://api.tetrafi.io';
+const BASE = (process.env.TETRAFI_BASE_URL ?? 'https://api.tetrafi.io')
+  .replace(/\/$/, '');
 const WRITES = ['POST', 'PUT', 'PATCH', 'DELETE'];
+const HOST = '[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?';
+const ORIGIN = new RegExp(
+  `^(https://${HOST}|http://(localhost|127\\.0\\.0\\.1)(:[0-9]{1,5})?)$`);
+const SAFE_PATH = /^\/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]*$/;
+
+// The key and signature go only to the API origin: path is one path on it,
+// never a URL. target() refuses anything else before a request is built.
+function target(method, path) {
+  if (!ORIGIN.test(BASE)) {
+    throw new Error('TETRAFI_BASE_URL must be an https origin, with no path');
+  }
+  if (!['GET', ...WRITES].includes(method)) {
+    throw new Error(`Unsupported method: ${method}`);
+  }
+  const dots = /(^|\/)\.{1,2}(\/|$)/.test(String(path).split('?')[0]);
+  if (typeof path !== 'string' || dots || path.startsWith('//')
+    || !SAFE_PATH.test(path)) {
+    throw new Error('The path must start with / and stay on the API origin');
+  }
+  return BASE + path;
+}
 
 function freshNonce() {
   return randomBytes(18).toString('base64url');
@@ -49,12 +71,14 @@ function signedRequest(method, path, body, extra) {
   headers['X-Signature'] = createHmac('sha256', secret)
     .update(lines.join('\n')).digest('hex');
   if (data) headers['Content-Type'] = 'application/json';
-  return { method, headers, body: data || undefined };
+  // A redirect is an error, so the key is never forwarded to another origin.
+  return { method, headers, body: data || undefined, redirect: 'error' };
 }
 
 async function call(method, path, body, extra = {}) {
+  const url = target(method, path);
   const init = signedRequest(method, path, body, extra);
-  const res = await fetch(BASE + path, init);
+  const res = await fetch(url, init);
   call.headers = res.headers; // the last answer's headers
   const text = await res.text();
   if (!res.ok) throw new Error(`${res.status} ${text}`);
@@ -67,7 +91,8 @@ async function call(method, path, body, extra = {}) {
 // event as { event, data } while the connection stays open.
 async function* stream(method, path, body, extra = {}) {
   const h = { ...extra, Accept: 'text/event-stream' };
-  const res = await fetch(BASE + path, signedRequest(method, path, body, h));
+  const url = target(method, path);
+  const res = await fetch(url, signedRequest(method, path, body, h));
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
   let event;
   let rest = '';
@@ -126,6 +151,28 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv.includes(
     await assert.rejects(call('POST', '/api/v1/orders', example, headers), /On-Behalf-Of/);
     assert.equal(sent.length, before);
   }
+  // A target off the API origin is refused before anything is signed or sent.
+  for (const path of ['@other.example/api/v1/me', '.other.example/api/v1/me', 'https://other.example/api/v1/me',
+    '//other.example/api/v1/me', 'api/v1/me', '', '/api/v1/../../me', '/api/v1/./me', '/api/v1/..', '/api/v1/me#x',
+    '/api/v1/me other', '/api/v1/me\nHost: other.example', '/api/v1\\me', undefined, ['/api/v1/me']]) {
+    await assert.rejects(call('GET', path), /API origin/);
+    await assert.rejects(stream('GET', path).next(), /API origin/);
+    assert.equal(sent.length, before);
+  }
+  for (const method of ['get', 'TRACE', 'GET /x', undefined]) {
+    await assert.rejects(call(method, '/api/v1/me'), /Unsupported method/);
+    assert.equal(sent.length, before);
+  }
+  assert.equal(ORIGIN.test('https://api.example.test:8443'), true);
+  assert.equal(ORIGIN.test('http://127.0.0.1:4000'), true);
+  for (const base of ['http://api.tetrafi.io', 'https://api.tetrafi.io@other.example', 'https://user:pw@api.tetrafi.io',
+    'https://api.tetrafi.io/prefix', 'https://api.tetrafi.io?x=', 'ftp://api.tetrafi.io', 'api.tetrafi.io', 'https://',
+    'http://localhost.other.example', 'https://api.tetrafi.io ']) {
+    assert.equal(ORIGIN.test(base), false, base);
+  }
+  assert.equal(read.url, 'https://api.tetrafi.io/api/v1/orders?limit=5');
+  assert.equal(read.redirect, 'error');
+  assert.equal(write.redirect, 'error');
   console.log(write.headers['X-Signature'], customer.headers['X-Signature']);
   // The stream helper signs the same read the same way, and reads its events.
   globalThis.fetch = async (url, init) => {
@@ -136,6 +183,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv.includes(
   for await (const e of stream('GET', '/api/v1/orders?limit=5')) events.push(e);
   assert.equal(sent.at(-1).headers['X-Signature'], read.headers['X-Signature']);
   assert.equal(sent.at(-1).headers.Accept, 'text/event-stream');
+  assert.equal(sent.at(-1).redirect, 'error');
   await stream('POST', '/api/v1/orders', example, { 'on-behalf-of': 'customer_example' }).next();
   assert.equal(sent.at(-1).headers['X-Signature'], customer.headers['X-Signature']);
   assert.deepEqual(events, [{ event: 'snapshot', data: { seq: 1 } }, { event: 'delta', data: { seq: 2 } }]);

@@ -42,13 +42,42 @@ if SELF_TEST:
     install_test_doubles()
 
 # region first-call-me
-import hashlib, hmac, json, os, secrets, time, urllib.error, urllib.request
+import hashlib, hmac, json, os, re, secrets, time
+import urllib.error, urllib.request
 
 BASE = os.environ.get("TETRAFI_BASE_URL", "https://api.tetrafi.io")
+BASE = BASE[:-1] if BASE.endswith("/") else BASE
 WRITES = ("POST", "PUT", "PATCH", "DELETE")
+HOST = r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?"
+ORIGIN = re.compile(
+    "https://" + HOST + r"|http://(localhost|127\.0\.0\.1)(:[0-9]{1,5})?")
+SAFE_PATH = re.compile(r"/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]*")
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # a redirect is an error: the key stays on the origin
+
+
+urllib.request.install_opener(urllib.request.build_opener(NoRedirect))
+
+
+def target(method, path):
+    """The URL to call. The key and signature go only to the API origin:
+    path is one path on it, never a URL. Anything else is refused."""
+    if not ORIGIN.fullmatch(BASE):
+        raise ValueError("TETRAFI_BASE_URL must be an https origin, no path")
+    if method not in ("GET",) + WRITES:
+        raise ValueError("Unsupported method: " + str(method))
+    if not isinstance(path, str) or path.startswith("//") or (
+            {".", ".."} & set(path.split("?")[0].split("/"))
+            or not SAFE_PATH.fullmatch(path)):
+        raise ValueError("The path must stay on the API origin")
+    return BASE + path
 
 
 def signed_request(method, path, body, headers):
+    url = target(method, path)  # refuses before anything is signed
     data = b""
     if body is not None:
         data = json.dumps(body, separators=(",", ":")).encode()
@@ -76,7 +105,7 @@ def signed_request(method, path, body, headers):
     h["X-Signature"] = hmac.new(secret, signed, hashlib.sha256).hexdigest()
     if data:
         h["Content-Type"] = "application/json"
-    return urllib.request.Request(BASE + path, data or None, h, method=method)
+    return urllib.request.Request(url, data or None, h, method=method)
 
 
 def call(method, path, body=None, headers=None):

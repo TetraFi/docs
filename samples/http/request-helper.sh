@@ -16,12 +16,35 @@ tetrafi() {
   signed_curl "$@" || return
   echo
 }
+# tetrafi_url METHOD PATH: prints the URL to call, or refuses. The key and
+# signature go only to the API origin: PATH is one path on it, never a URL.
+tetrafi_url() {
+  local LC_ALL=C base=${TETRAFI_BASE_URL:-https://api.tetrafi.io}
+  local host='[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?'
+  local local_host='(localhost|127\.0\.0\.1)(:[0-9]{1,5})?'
+  local safe="^/[A-Za-z0-9._~!\$&'()*+,;=:@%/?-]*\$"
+  base=${base%/}
+  if [[ ! $1 =~ ^(GET|POST|PUT|PATCH|DELETE)$ ]]; then
+    echo "Unsupported method: $1" >&2; return 1
+  fi
+  if [[ ! $base =~ ^https://$host$ && ! $base =~ ^http://$local_host$ ]]; then
+    echo 'TETRAFI_BASE_URL must be an https origin, with no path' >&2
+    return 1
+  fi
+  case ${2%%\?*} in //*|*/./*|*/../*|*/.|*/..) set -- "$1" '' ;; esac
+  if [[ ! $2 =~ $safe ]]; then
+    echo 'The path must start with / and stay on the API origin' >&2
+    return 1
+  fi
+  printf '%s' "$base$2"
+}
 signed_curl() (
   set -o pipefail
   local LC_ALL=C
-  local method=$1 path=$2 body=${3:-} ts nonce body_sha sig signed
+  local method=$1 path=$2 body=${3:-} ts nonce body_sha sig signed url
   local header value= blank=$' \t'
   local args=(-H "X-API-Key: $TETRAFI_API_KEY")
+  url=$(tetrafi_url "$method" "$path") || return 1
   ts=$(date +%s) || return 1
   [[ -n $ts ]] || return 1
   signed=$ts
@@ -41,9 +64,17 @@ signed_curl() (
       -H|--header) shift; header=${1:?Missing header} ;;
       -H?*) header=${1#-H} ;;
       --header=*) header=${1#--header=} ;;
-      *) args+=("$1"); shift; continue ;;
+      -N|-i|-f|--no-buffer|--include|--fail|--compressed)
+        args+=("$1"); shift; continue ;;
+      -w|-D|-o|-m|--write-out|--dump-header|--output|--max-time)
+        args+=("$1" "${2:?Missing value for $1}"); shift 2; continue ;;
+      *) # anything else could send the key elsewhere (a URL, -L, a proxy)
+        echo "Unsupported curl option: $1" >&2; return 1 ;;
     esac
     shift
+    if [[ $header == *[$'\r\n']* ]]; then
+      echo 'A header must be one line' >&2; return 1
+    fi
     case $header in
       [Oo][Nn]-[Bb][Ee][Hh][Aa][Ll][Ff]-[Oo][Ff][:\;]*)
         if [[ -n $value ]]; then
@@ -68,7 +99,8 @@ signed_curl() (
   if [[ -n $body ]]; then
     args+=(-H 'Content-Type: application/json' --data-raw "$body")
   fi
-  curl -sS -X "$method" "${TETRAFI_BASE_URL:-https://api.tetrafi.io}$path" \
+  # -q ignores ~/.curlrc; no redirect is followed. The key stays on the origin.
+  curl -q -sS --proto "=${url%%:*}" --max-redirs 0 -X "$method" "$url" \
     -H "X-Timestamp: $ts" -H "X-Signature: $sig" "${args[@]}"
 )
 # endregion
@@ -83,14 +115,17 @@ signed_curl() (
 # unsigned reads and HTTP error reporting, but sign through the guide helper.
 tetrafi_checked() {
   local method=$1 path=$2 body=${3:-} extra=${4:-} dump=${5:-} response status
-  local args=(-H 'Accept: application/json' -w $'\n%{http_code}')
+  local url args=(-H 'Accept: application/json' -w $'\n%{http_code}')
   if [[ -n $extra ]]; then args+=(-H "$extra"); fi
   if [[ -n $dump ]]; then args+=(-D "$dump"); fi
   if [[ -n ${TETRAFI_SIGNING_SECRET:-} ]]; then
     response=$(signed_curl "$method" "$path" "$body" "${args[@]}") || return
   else
+    # The same target and header checks as the signed call, before the key is attached.
+    url=$(tetrafi_url "$method" "$path") || return
+    if [[ $extra == *[$'\r\n']* ]]; then echo 'A header must be one line' >&2; return 1; fi
     if [[ -n $body ]]; then args+=(-H 'Content-Type: application/json' --data-raw "$body"); fi
-    response=$(curl -sS -X "$method" "$TETRAFI_BASE_URL$path" \
+    response=$(curl -q -sS --proto "=${url%%:*}" --max-redirs 0 -X "$method" "$url" \
       -H "X-API-Key: $TETRAFI_API_KEY" "${args[@]}") || return
   fi
   status=${response##*$'\n'}
@@ -152,6 +187,49 @@ test_signing() (
     date() { return 1; }
     refused tetrafi GET /api/v1/me
   )
+  # A target off the API origin, or an option that could follow one, is refused before curl
+  # runs: on the signed call, and on the older recipes with and without a signing secret.
+  unsigned() ( unset TETRAFI_SIGNING_SECRET; tetrafi_checked "$@" )
+  for target in '@other.example/api/v1/me' '.other.example/api/v1/me' ':443@other.example/' \
+    'https://other.example/api/v1/me' '//other.example/api/v1/me' 'api/v1/me' '' \
+    '/api/v1/../../me' '/api/v1/./me' '/api/v1/..' '/api/v1/me#x' '/api/v1/me other' \
+    $'/api/v1/me\nHost: other.example' '/api/v1\\me' '/api/v1/me?next=a b'; do
+    refused tetrafi GET "$target"
+    refused tetrafi_checked GET "$target"
+    refused unsigned GET "$target"
+  done
+  for base in 'http://api.tetrafi.io' 'https://api.tetrafi.io@other.example' 'https://user:pw@api.tetrafi.io' \
+    'https://api.tetrafi.io/prefix' 'https://api.tetrafi.io?x=' 'ftp://api.tetrafi.io' 'api.tetrafi.io' \
+    'https://' 'http://localhost.other.example' 'https://api.tetrafi.io '; do
+    ( TETRAFI_BASE_URL=$base
+      refused tetrafi GET /api/v1/me
+      refused tetrafi_checked GET /api/v1/me
+      refused unsigned GET /api/v1/me )
+  done
+  for option in -L --location --location-trusted https://other.example/x --url --next -K -x \
+    --proxy --connect-to --resolve -sL -e; do
+    refused tetrafi GET /api/v1/me '' "$option" https://other.example/x
+  done
+  refused tetrafi GET /api/v1/me '' -H $'X-Extra: a\r\nX-API-Key: other'
+  refused tetrafi_checked GET /api/v1/me '' $'X-Extra: a\nHost: other.example'
+  refused unsigned GET /api/v1/me '' $'X-Extra: a\nHost: other.example'
+  for method in 'GET /x' get TRACE ''; do
+    refused tetrafi "$method" /api/v1/me
+    refused unsigned "$method" /api/v1/me
+  done
+  # What is sent: the default origin, a set one, this machine over http, and never a redirect.
+  grep -qx 'https://api.tetrafi.io/api/v1/orders?limit=5' <<<"$read_sent"
+  grep -qx -- '--max-redirs' <<<"$read_sent"
+  [[ $(head -n 1 <<<"$read_sent") == -q ]] || { echo 'curl must ignore ~/.curlrc' >&2; exit 1; }
+  sent=$(TETRAFI_BASE_URL=https://api.example.test:8443/ tetrafi GET '/api/v1/orders:aggregate?groupBy=status')
+  grep -qx 'https://api.example.test:8443/api/v1/orders:aggregate?groupBy=status' <<<"$sent"
+  grep -qx '=https' <<<"$sent"
+  sent=$(curl() { printf '%s\n' "$@" 200; }; TETRAFI_BASE_URL=http://127.0.0.1:4000 unsigned GET /api/v1/me)
+  grep -qx 'http://127.0.0.1:4000/api/v1/me' <<<"$sent"
+  grep -qx '=http' <<<"$sent"
+  sent=$(tetrafi GET /api/v1/prices/stream '' -N -H 'Accept: text/event-stream' --max-time 5 -w '%{http_code}')
+  grep -qx -- '-N' <<<"$sent"
+  grep -qx '5' <<<"$sent"
   # Exercise the older recipes' header argument and HTTP status handling too.
   curl() { printf '%s\n' "$@" 200; }
   checked=$(tetrafi_checked POST /api/v1/orders "$body" 'on-behalf-of:customer_example')

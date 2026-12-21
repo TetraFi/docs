@@ -11,13 +11,42 @@ Reads TETRAFI_API_KEY and TETRAFI_SIGNING_SECRET; TETRAFI_BASE_URL is optional
 import sys
 
 # region request-helper
-import hashlib, hmac, json, os, secrets, time, urllib.error, urllib.request
+import hashlib, hmac, json, os, re, secrets, time
+import urllib.error, urllib.request
 
 BASE = os.environ.get("TETRAFI_BASE_URL", "https://api.tetrafi.io")
+BASE = BASE[:-1] if BASE.endswith("/") else BASE
 WRITES = ("POST", "PUT", "PATCH", "DELETE")
+HOST = r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?"
+ORIGIN = re.compile(
+    "https://" + HOST + r"|http://(localhost|127\.0\.0\.1)(:[0-9]{1,5})?")
+SAFE_PATH = re.compile(r"/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]*")
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # a redirect is an error: the key stays on the origin
+
+
+urllib.request.install_opener(urllib.request.build_opener(NoRedirect))
+
+
+def target(method, path):
+    """The URL to call. The key and signature go only to the API origin:
+    path is one path on it, never a URL. Anything else is refused."""
+    if not ORIGIN.fullmatch(BASE):
+        raise ValueError("TETRAFI_BASE_URL must be an https origin, no path")
+    if method not in ("GET",) + WRITES:
+        raise ValueError("Unsupported method: " + str(method))
+    if not isinstance(path, str) or path.startswith("//") or (
+            {".", ".."} & set(path.split("?")[0].split("/"))
+            or not SAFE_PATH.fullmatch(path)):
+        raise ValueError("The path must stay on the API origin")
+    return BASE + path
 
 
 def signed_request(method, path, body, headers):
+    url = target(method, path)  # refuses before anything is signed
     data = b""
     if body is not None:
         data = json.dumps(body, separators=(",", ":")).encode()
@@ -45,7 +74,7 @@ def signed_request(method, path, body, headers):
     h["X-Signature"] = hmac.new(secret, signed, hashlib.sha256).hexdigest()
     if data:
         h["Content-Type"] = "application/json"
-    return urllib.request.Request(BASE + path, data or None, h, method=method)
+    return urllib.request.Request(url, data or None, h, method=method)
 
 
 def call(method, path, body=None, headers=None):
@@ -127,6 +156,32 @@ if __name__ == "__main__" and "--self-test" in sys.argv:
         else:
             raise AssertionError("invalid On-Behalf-Of accepted")
         assert len(SENT) == before
+    # A target off the API origin is refused before anything is signed or sent.
+    def refused(run, words):
+        try:
+            run()
+        except ValueError as error:
+            assert words in str(error), error
+        else:
+            raise AssertionError("unsafe target accepted")
+        assert len(SENT) == before
+
+    for path in ("@other.example/api/v1/me", ".other.example/api/v1/me", "https://other.example/api/v1/me",
+                 "//other.example/api/v1/me", "api/v1/me", "", "/api/v1/../../me", "/api/v1/./me", "/api/v1/..",
+                 "/api/v1/me#x", "/api/v1/me other", "/api/v1/me\nHost: other.example", "/api/v1\\me", None,
+                 ["/api/v1/me"]):
+        refused(lambda: call("GET", path), "API origin")
+        refused(lambda: next(stream("GET", path)), "API origin")
+    for method in ("get", "TRACE", "GET /x", None):
+        refused(lambda: call(method, "/api/v1/me"), "Unsupported method")
+    assert ORIGIN.fullmatch("https://api.example.test:8443") and ORIGIN.fullmatch("http://127.0.0.1:4000")
+    for base in ("http://api.tetrafi.io", "https://api.tetrafi.io@other.example", "https://user:pw@api.tetrafi.io",
+                 "https://api.tetrafi.io/prefix", "https://api.tetrafi.io?x=", "ftp://api.tetrafi.io", "api.tetrafi.io",
+                 "https://", "http://localhost.other.example", "https://api.tetrafi.io ", "https://api.tetrafi.io\n"):
+        assert not ORIGIN.fullmatch(base), base
+    assert SENT[0].full_url == "https://api.tetrafi.io/api/v1/orders?limit=5"
+    assert NoRedirect().redirect_request(None, None, 302, "Found", {}, "https://other.example/") is None
+    assert any(isinstance(h, NoRedirect) for h in urllib.request._opener.handlers)
     print(write["X-signature"], customer["X-signature"])
     assert SENT[1].data == b'{"kind":"market","marketQuoteId":"mq_example","minReceive":{"asset":"USDT","amount":"9.95"}}'
     # The stream helper signs the same read the same way, and reads its events.

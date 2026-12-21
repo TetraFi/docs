@@ -23,8 +23,30 @@ if (selfTest) {
 // #region first-call-me
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 
-const BASE = process.env.TETRAFI_BASE_URL ?? 'https://api.tetrafi.io';
+const BASE = (process.env.TETRAFI_BASE_URL ?? 'https://api.tetrafi.io')
+  .replace(/\/$/, '');
 const WRITES = ['POST', 'PUT', 'PATCH', 'DELETE'];
+const HOST = '[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?';
+const ORIGIN = new RegExp(
+  `^(https://${HOST}|http://(localhost|127\\.0\\.0\\.1)(:[0-9]{1,5})?)$`);
+const SAFE_PATH = /^\/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]*$/;
+
+// The key and signature go only to the API origin: path is one path on it,
+// never a URL. target() refuses anything else before a request is built.
+function target(method, path) {
+  if (!ORIGIN.test(BASE)) {
+    throw new Error('TETRAFI_BASE_URL must be an https origin, with no path');
+  }
+  if (!['GET', ...WRITES].includes(method)) {
+    throw new Error(`Unsupported method: ${method}`);
+  }
+  const dots = /(^|\/)\.{1,2}(\/|$)/.test(String(path).split('?')[0]);
+  if (typeof path !== 'string' || dots || path.startsWith('//')
+    || !SAFE_PATH.test(path)) {
+    throw new Error('The path must start with / and stay on the API origin');
+  }
+  return BASE + path;
+}
 
 function freshNonce() {
   return randomBytes(18).toString('base64url');
@@ -59,12 +81,14 @@ function signedRequest(method, path, body, extra) {
   headers['X-Signature'] = createHmac('sha256', secret)
     .update(lines.join('\n')).digest('hex');
   if (data) headers['Content-Type'] = 'application/json';
-  return { method, headers, body: data || undefined };
+  // A redirect is an error, so the key is never forwarded to another origin.
+  return { method, headers, body: data || undefined, redirect: 'error' };
 }
 
 async function call(method, path, body, extra = {}) {
+  const url = target(method, path);
   const init = signedRequest(method, path, body, extra);
-  const res = await fetch(BASE + path, init);
+  const res = await fetch(url, init);
   call.headers = res.headers; // the last answer's headers
   const text = await res.text();
   if (!res.ok) throw new Error(`${res.status} ${text}`);

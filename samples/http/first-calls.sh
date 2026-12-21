@@ -27,12 +27,35 @@ tetrafi() {
   signed_curl "$@" || return
   echo
 }
+# tetrafi_url METHOD PATH: prints the URL to call, or refuses. The key and
+# signature go only to the API origin: PATH is one path on it, never a URL.
+tetrafi_url() {
+  local LC_ALL=C base=${TETRAFI_BASE_URL:-https://api.tetrafi.io}
+  local host='[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?'
+  local local_host='(localhost|127\.0\.0\.1)(:[0-9]{1,5})?'
+  local safe="^/[A-Za-z0-9._~!\$&'()*+,;=:@%/?-]*\$"
+  base=${base%/}
+  if [[ ! $1 =~ ^(GET|POST|PUT|PATCH|DELETE)$ ]]; then
+    echo "Unsupported method: $1" >&2; return 1
+  fi
+  if [[ ! $base =~ ^https://$host$ && ! $base =~ ^http://$local_host$ ]]; then
+    echo 'TETRAFI_BASE_URL must be an https origin, with no path' >&2
+    return 1
+  fi
+  case ${2%%\?*} in //*|*/./*|*/../*|*/.|*/..) set -- "$1" '' ;; esac
+  if [[ ! $2 =~ $safe ]]; then
+    echo 'The path must start with / and stay on the API origin' >&2
+    return 1
+  fi
+  printf '%s' "$base$2"
+}
 signed_curl() (
   set -o pipefail
   local LC_ALL=C
-  local method=$1 path=$2 body=${3:-} ts nonce body_sha sig signed
+  local method=$1 path=$2 body=${3:-} ts nonce body_sha sig signed url
   local header value= blank=$' \t'
   local args=(-H "X-API-Key: $TETRAFI_API_KEY")
+  url=$(tetrafi_url "$method" "$path") || return 1
   ts=$(date +%s) || return 1
   [[ -n $ts ]] || return 1
   signed=$ts
@@ -52,9 +75,17 @@ signed_curl() (
       -H|--header) shift; header=${1:?Missing header} ;;
       -H?*) header=${1#-H} ;;
       --header=*) header=${1#--header=} ;;
-      *) args+=("$1"); shift; continue ;;
+      -N|-i|-f|--no-buffer|--include|--fail|--compressed)
+        args+=("$1"); shift; continue ;;
+      -w|-D|-o|-m|--write-out|--dump-header|--output|--max-time)
+        args+=("$1" "${2:?Missing value for $1}"); shift 2; continue ;;
+      *) # anything else could send the key elsewhere (a URL, -L, a proxy)
+        echo "Unsupported curl option: $1" >&2; return 1 ;;
     esac
     shift
+    if [[ $header == *[$'\r\n']* ]]; then
+      echo 'A header must be one line' >&2; return 1
+    fi
     case $header in
       [Oo][Nn]-[Bb][Ee][Hh][Aa][Ll][Ff]-[Oo][Ff][:\;]*)
         if [[ -n $value ]]; then
@@ -79,7 +110,8 @@ signed_curl() (
   if [[ -n $body ]]; then
     args+=(-H 'Content-Type: application/json' --data-raw "$body")
   fi
-  curl -sS -X "$method" "${TETRAFI_BASE_URL:-https://api.tetrafi.io}$path" \
+  # -q ignores ~/.curlrc; no redirect is followed. The key stays on the origin.
+  curl -q -sS --proto "=${url%%:*}" --max-redirs 0 -X "$method" "$url" \
     -H "X-Timestamp: $ts" -H "X-Signature: $sig" "${args[@]}"
 )
 tetrafi GET /api/v1/me

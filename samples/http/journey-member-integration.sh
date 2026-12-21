@@ -28,7 +28,7 @@ members="/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/members"
 headers=()
 request() {
   local step=$1 expected=$2 method=$3 path=$4 body=${5:-} wanted=${6:-}
-  local response status request_id code header
+  local response status request_id code header url
   local args=(-w $'\n%{http_code}\n%header{x-request-id}')
   for header in "${headers[@]+"${headers[@]}"}"; do args+=(-H "$header"); done
   headers=()
@@ -38,8 +38,9 @@ request() {
     if [[ -n $body ]]; then
       args+=(-H 'Content-Type: application/json' --data-raw "$body")
     fi
-    response=$(curl -sS -X "$method" "$TETRAFI_BASE_URL$path" \
-      -H "X-API-Key: $TETRAFI_API_KEY" "${args[@]}")
+    url=$(tetrafi_url "$method" "$path") # refuses a target off the API origin
+    response=$(curl -q -sS --proto "=${url%%:*}" --max-redirs 0 -X "$method" \
+      "$url" -H "X-API-Key: $TETRAFI_API_KEY" "${args[@]}")
   fi
   request_id=${response##*$'\n'}
   response=${response%$'\n'*}

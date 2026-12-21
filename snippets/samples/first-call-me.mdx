@@ -9,12 +9,35 @@ tetrafi() {
   signed_curl "$@" || return
   echo
 }
+# tetrafi_url METHOD PATH: prints the URL to call, or refuses. The key and
+# signature go only to the API origin: PATH is one path on it, never a URL.
+tetrafi_url() {
+  local LC_ALL=C base=${TETRAFI_BASE_URL:-https://api.tetrafi.io}
+  local host='[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?'
+  local local_host='(localhost|127\.0\.0\.1)(:[0-9]{1,5})?'
+  local safe="^/[A-Za-z0-9._~!\$&'()*+,;=:@%/?-]*\$"
+  base=${base%/}
+  if [[ ! $1 =~ ^(GET|POST|PUT|PATCH|DELETE)$ ]]; then
+    echo "Unsupported method: $1" >&2; return 1
+  fi
+  if [[ ! $base =~ ^https://$host$ && ! $base =~ ^http://$local_host$ ]]; then
+    echo 'TETRAFI_BASE_URL must be an https origin, with no path' >&2
+    return 1
+  fi
+  case ${2%%\?*} in //*|*/./*|*/../*|*/.|*/..) set -- "$1" '' ;; esac
+  if [[ ! $2 =~ $safe ]]; then
+    echo 'The path must start with / and stay on the API origin' >&2
+    return 1
+  fi
+  printf '%s' "$base$2"
+}
 signed_curl() (
   set -o pipefail
   local LC_ALL=C
-  local method=$1 path=$2 body=${3:-} ts nonce body_sha sig signed
+  local method=$1 path=$2 body=${3:-} ts nonce body_sha sig signed url
   local header value= blank=$' \t'
   local args=(-H "X-API-Key: $TETRAFI_API_KEY")
+  url=$(tetrafi_url "$method" "$path") || return 1
   ts=$(date +%s) || return 1
   [[ -n $ts ]] || return 1
   signed=$ts
@@ -34,9 +57,17 @@ signed_curl() (
       -H|--header) shift; header=${1:?Missing header} ;;
       -H?*) header=${1#-H} ;;
       --header=*) header=${1#--header=} ;;
-      *) args+=("$1"); shift; continue ;;
+      -N|-i|-f|--no-buffer|--include|--fail|--compressed)
+        args+=("$1"); shift; continue ;;
+      -w|-D|-o|-m|--write-out|--dump-header|--output|--max-time)
+        args+=("$1" "${2:?Missing value for $1}"); shift 2; continue ;;
+      *) # anything else could send the key elsewhere (a URL, -L, a proxy)
+        echo "Unsupported curl option: $1" >&2; return 1 ;;
     esac
     shift
+    if [[ $header == *[$'\r\n']* ]]; then
+      echo 'A header must be one line' >&2; return 1
+    fi
     case $header in
       [Oo][Nn]-[Bb][Ee][Hh][Aa][Ll][Ff]-[Oo][Ff][:\;]*)
         if [[ -n $value ]]; then
@@ -61,20 +92,50 @@ signed_curl() (
   if [[ -n $body ]]; then
     args+=(-H 'Content-Type: application/json' --data-raw "$body")
   fi
-  curl -sS -X "$method" "${TETRAFI_BASE_URL:-https://api.tetrafi.io}$path" \
+  # -q ignores ~/.curlrc; no redirect is followed. The key stays on the origin.
+  curl -q -sS --proto "=${url%%:*}" --max-redirs 0 -X "$method" "$url" \
     -H "X-Timestamp: $ts" -H "X-Signature: $sig" "${args[@]}"
 )
 tetrafi GET /api/v1/me
 ```
 
 ```python Python
-import hashlib, hmac, json, os, secrets, time, urllib.error, urllib.request
+import hashlib, hmac, json, os, re, secrets, time
+import urllib.error, urllib.request
 
 BASE = os.environ.get("TETRAFI_BASE_URL", "https://api.tetrafi.io")
+BASE = BASE[:-1] if BASE.endswith("/") else BASE
 WRITES = ("POST", "PUT", "PATCH", "DELETE")
+HOST = r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?"
+ORIGIN = re.compile(
+    "https://" + HOST + r"|http://(localhost|127\.0\.0\.1)(:[0-9]{1,5})?")
+SAFE_PATH = re.compile(r"/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]*")
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # a redirect is an error: the key stays on the origin
+
+
+urllib.request.install_opener(urllib.request.build_opener(NoRedirect))
+
+
+def target(method, path):
+    """The URL to call. The key and signature go only to the API origin:
+    path is one path on it, never a URL. Anything else is refused."""
+    if not ORIGIN.fullmatch(BASE):
+        raise ValueError("TETRAFI_BASE_URL must be an https origin, no path")
+    if method not in ("GET",) + WRITES:
+        raise ValueError("Unsupported method: " + str(method))
+    if not isinstance(path, str) or path.startswith("//") or (
+            {".", ".."} & set(path.split("?")[0].split("/"))
+            or not SAFE_PATH.fullmatch(path)):
+        raise ValueError("The path must stay on the API origin")
+    return BASE + path
 
 
 def signed_request(method, path, body, headers):
+    url = target(method, path)  # refuses before anything is signed
     data = b""
     if body is not None:
         data = json.dumps(body, separators=(",", ":")).encode()
@@ -102,7 +163,7 @@ def signed_request(method, path, body, headers):
     h["X-Signature"] = hmac.new(secret, signed, hashlib.sha256).hexdigest()
     if data:
         h["Content-Type"] = "application/json"
-    return urllib.request.Request(BASE + path, data or None, h, method=method)
+    return urllib.request.Request(url, data or None, h, method=method)
 
 
 def call(method, path, body=None, headers=None):
@@ -121,8 +182,30 @@ print(json.dumps(call("GET", "/api/v1/me"), indent=2))
 ```javascript Node.js
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 
-const BASE = process.env.TETRAFI_BASE_URL ?? 'https://api.tetrafi.io';
+const BASE = (process.env.TETRAFI_BASE_URL ?? 'https://api.tetrafi.io')
+  .replace(/\/$/, '');
 const WRITES = ['POST', 'PUT', 'PATCH', 'DELETE'];
+const HOST = '[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?';
+const ORIGIN = new RegExp(
+  `^(https://${HOST}|http://(localhost|127\\.0\\.0\\.1)(:[0-9]{1,5})?)$`);
+const SAFE_PATH = /^\/[A-Za-z0-9._~!$&'()*+,;=:@%/?-]*$/;
+
+// The key and signature go only to the API origin: path is one path on it,
+// never a URL. target() refuses anything else before a request is built.
+function target(method, path) {
+  if (!ORIGIN.test(BASE)) {
+    throw new Error('TETRAFI_BASE_URL must be an https origin, with no path');
+  }
+  if (!['GET', ...WRITES].includes(method)) {
+    throw new Error(`Unsupported method: ${method}`);
+  }
+  const dots = /(^|\/)\.{1,2}(\/|$)/.test(String(path).split('?')[0]);
+  if (typeof path !== 'string' || dots || path.startsWith('//')
+    || !SAFE_PATH.test(path)) {
+    throw new Error('The path must start with / and stay on the API origin');
+  }
+  return BASE + path;
+}
 
 function freshNonce() {
   return randomBytes(18).toString('base64url');
@@ -157,12 +240,14 @@ function signedRequest(method, path, body, extra) {
   headers['X-Signature'] = createHmac('sha256', secret)
     .update(lines.join('\n')).digest('hex');
   if (data) headers['Content-Type'] = 'application/json';
-  return { method, headers, body: data || undefined };
+  // A redirect is an error, so the key is never forwarded to another origin.
+  return { method, headers, body: data || undefined, redirect: 'error' };
 }
 
 async function call(method, path, body, extra = {}) {
+  const url = target(method, path);
   const init = signedRequest(method, path, body, extra);
-  const res = await fetch(BASE + path, init);
+  const res = await fetch(url, init);
   call.headers = res.headers; // the last answer's headers
   const text = await res.text();
   if (!res.ok) throw new Error(`${res.status} ${text}`);
