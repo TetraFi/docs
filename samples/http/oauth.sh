@@ -3,7 +3,7 @@
 # (OAuth 2.0 client credentials), read who it is with GET /api/v1/me, send one read with it, and
 # see a key with request signing on refused. Reads only: nothing is quoted or ordered.
 #
-# Needs bash, curl and jq. Reads:
+# Needs bash, curl and jq, and request-helper.sh beside this file. Reads:
 #   TETRAFI_BASE_URL               https://api.tetrafi.io in production
 #   TETRAFI_CLIENT_ID              the service account's id
 #   TETRAFI_CLIENT_SECRET          one of its API keys, with request signing off
@@ -18,10 +18,17 @@ set -euo pipefail
 : "${TETRAFI_CLIENT_ID:?Set TETRAFI_CLIENT_ID}"
 : "${TETRAFI_CLIENT_SECRET:?Set TETRAFI_CLIENT_SECRET}"
 
+# The secret and the token go only to the API origin. The request helper's target check refuses a
+# base URL that is not an https origin (http on this machine only) before anything is sent; it
+# needs no API key. Every call below runs curl with -q (no ~/.curlrc) and follows no redirect.
+source "$(dirname "$0")/request-helper.sh"
+tetrafi_url GET /api/v1/oauth/token >/dev/null
+TETRAFI_BASE_URL=${TETRAFI_BASE_URL%/}
+
 # post_token SECRET
 # Sends the client-credentials form and prints the response body, then its status on a last line.
 post_token() {
-  curl -sS -X POST "$TETRAFI_BASE_URL/api/v1/oauth/token" \
+  curl -q -sS --max-redirs 0 -X POST "$TETRAFI_BASE_URL/api/v1/oauth/token" \
     -H "Accept: application/json" \
     --data-urlencode "grant_type=client_credentials" \
     --data-urlencode "client_id=$TETRAFI_CLIENT_ID" \
@@ -47,7 +54,7 @@ jq -c '{token_type, expires_in, scope}' <<<"$token_body" >&2
 # Send the token as a bearer. GET /api/v1/me answers for the key the token was exchanged from:
 # its id, its workspace and the scopes the token may use now, not a user profile.
 # organisationWallets is optional; when present, blockedBy says why a wallet order is refused.
-me=$(curl -sS "$TETRAFI_BASE_URL/api/v1/me" \
+me=$(curl -q -sS --max-redirs 0 "$TETRAFI_BASE_URL/api/v1/me" \
   -H "Authorization: Bearer $access_token" \
   -H "Accept: application/json" \
   -w $'\n%{http_code}')
@@ -62,7 +69,7 @@ jq -c '{authKind, auth, keyId, workspaceId, scopes, blockedBy: .organisationWall
 
 # region oauth-call
 # Every other request takes the same header. Here, the workspace's latest order (orders_read).
-orders=$(curl -sS "$TETRAFI_BASE_URL/api/v1/orders?limit=1" \
+orders=$(curl -q -sS --max-redirs 0 "$TETRAFI_BASE_URL/api/v1/orders?limit=1" \
   -H "Authorization: Bearer $access_token" \
   -H "Accept: application/json" \
   -w $'\n%{http_code}')

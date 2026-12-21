@@ -27,7 +27,7 @@ def install_test_doubles():
         def read(self):
             return b"{}"
 
-    def fake_urlopen(req, timeout):
+    def fake_open(opener, req, data=None, timeout=None):
         SENT.append(req)
         return Answer()
 
@@ -35,7 +35,8 @@ def install_test_doubles():
     os.environ["TETRAFI_SIGNING_SECRET"] = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
     time.time = lambda: 1795000000
     secrets.token_urlsafe = lambda n: "Ex4mpleNonce_0123456789"
-    urllib.request.urlopen = fake_urlopen
+    # Every opener, the helper's private one included, records and sends nothing.
+    urllib.request.OpenerDirector.open = fake_open
 
 
 if SELF_TEST:
@@ -59,7 +60,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # a redirect is an error: the key stays on the origin
 
 
-urllib.request.install_opener(urllib.request.build_opener(NoRedirect))
+# A private opener: importing this file leaves urllib's shared one alone.
+OPENER = urllib.request.build_opener(NoRedirect)
 
 
 def target(method, path):
@@ -111,7 +113,7 @@ def signed_request(method, path, body, headers):
 def call(method, path, body=None, headers=None):
     req = signed_request(method, path, body, headers)
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with OPENER.open(req, timeout=60) as resp:
             call.headers = resp.headers  # the last answer's headers
             return json.load(resp)
     except urllib.error.HTTPError as error:

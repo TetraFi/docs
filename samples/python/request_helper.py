@@ -28,7 +28,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # a redirect is an error: the key stays on the origin
 
 
-urllib.request.install_opener(urllib.request.build_opener(NoRedirect))
+# A private opener: importing this file leaves urllib's shared one alone.
+OPENER = urllib.request.build_opener(NoRedirect)
 
 
 def target(method, path):
@@ -80,7 +81,7 @@ def signed_request(method, path, body, headers):
 def call(method, path, body=None, headers=None):
     req = signed_request(method, path, body, headers)
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with OPENER.open(req, timeout=60) as resp:
             call.headers = resp.headers  # the last answer's headers
             return json.load(resp)
     except urllib.error.HTTPError as error:
@@ -94,7 +95,7 @@ def stream(method, path, body=None, headers=None):
     h = {**(headers or {}), "Accept": "text/event-stream"}
     req = signed_request(method, path, body, h)
     event = None
-    with urllib.request.urlopen(req, timeout=300) as resp:
+    with OPENER.open(req, timeout=300) as resp:
         for raw in resp:
             line = raw.decode().rstrip("\r\n")
             if line.startswith("event: "):
@@ -119,7 +120,8 @@ if __name__ == "__main__" and "--self-test" in sys.argv:
         def read(self):
             return b"{}"
 
-    def fake_urlopen(req, timeout):
+    def fake_open(opener, req, data=None, timeout=None):
+        USED.append(opener)
         SENT.append(req)
         return Answer()
 
@@ -127,7 +129,9 @@ if __name__ == "__main__" and "--self-test" in sys.argv:
     os.environ["TETRAFI_SIGNING_SECRET"] = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
     time.time = lambda: 1795000000
     secrets.token_urlsafe = lambda n: "Ex4mpleNonce_0123456789"
-    urllib.request.urlopen = fake_urlopen
+    # Every opener, the helper's private one included, records and sends nothing.
+    USED = []
+    urllib.request.OpenerDirector.open = fake_open
     # The published test values (sign-requests.mdx, Test values): a signed read and a signed write.
     call("GET", "/api/v1/orders?limit=5")
     example = {"kind": "market", "marketQuoteId": "mq_example",
@@ -181,7 +185,11 @@ if __name__ == "__main__" and "--self-test" in sys.argv:
         assert not ORIGIN.fullmatch(base), base
     assert SENT[0].full_url == "https://api.tetrafi.io/api/v1/orders?limit=5"
     assert NoRedirect().redirect_request(None, None, 302, "Found", {}, "https://other.example/") is None
-    assert any(isinstance(h, NoRedirect) for h in urllib.request._opener.handlers)
+    # The helper sends through its own opener, which follows no redirect, and importing it
+    # leaves the application's shared opener as it was (none installed).
+    assert any(isinstance(h, NoRedirect) for h in OPENER.handlers)
+    assert USED and all(opener is OPENER for opener in USED), USED
+    assert urllib.request._opener is None, "the helper changed urllib's shared opener"
     print(write["X-signature"], customer["X-signature"])
     assert SENT[1].data == b'{"kind":"market","marketQuoteId":"mq_example","minReceive":{"asset":"USDT","amount":"9.95"}}'
     # The stream helper signs the same read the same way, and reads its events.
@@ -190,7 +198,8 @@ if __name__ == "__main__" and "--self-test" in sys.argv:
             return iter([b"event: snapshot\r\n", b'data: {"seq":1}\r\n', b"\r\n", b": keep-alive\n",
                          b"event: delta\n", b'data: {"seq":2}\n', b"\n"])
 
-    urllib.request.urlopen = lambda req, timeout: SENT.append(req) or Events()
+    urllib.request.OpenerDirector.open = lambda opener, req, data=None, timeout=None: (
+        USED.append(opener), SENT.append(req), Events())[2]
     events = list(stream("GET", "/api/v1/orders?limit=5"))
     streamed = dict(SENT[-1].header_items())
     assert streamed["X-signature"] == read["X-signature"], streamed
@@ -198,4 +207,5 @@ if __name__ == "__main__" and "--self-test" in sys.argv:
     assert events == [("snapshot", {"seq": 1}), ("delta", {"seq": 2})], events
     list(stream("POST", "/api/v1/orders", example, {"on-behalf-of": "customer_example"}))
     assert SENT[-1].get_header("X-signature") == customer["X-signature"]
+    assert all(opener is OPENER for opener in USED) and urllib.request._opener is None
     print("Python request helper: signing vectors pass")

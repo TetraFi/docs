@@ -111,21 +111,29 @@ signed_curl() (
 #   tetrafi GET "$path" '' -N -H 'Accept: text/event-stream'
 # endregion
 
+# tetrafi_plain METHOD PATH [CURL-ARGS…]: one request without a key or signature, under the same
+# target check and transport limits as the signed call. The caller passes its own credential
+# header (an API key, or OAuth's bearer token); a refused target sends nothing.
+tetrafi_plain() {
+  local url
+  url=$(tetrafi_url "$1" "$2") || return
+  curl -q -sS --proto "=${url%%:*}" --max-redirs 0 -X "$1" "$url" "${@:3}"
+}
+
 # Older recipes accept one extra header and a response-header file. Keep their
 # unsigned reads and HTTP error reporting, but sign through the guide helper.
 tetrafi_checked() {
   local method=$1 path=$2 body=${3:-} extra=${4:-} dump=${5:-} response status
-  local url args=(-H 'Accept: application/json' -w $'\n%{http_code}')
+  local args=(-H 'Accept: application/json' -w $'\n%{http_code}')
   if [[ -n $extra ]]; then args+=(-H "$extra"); fi
   if [[ -n $dump ]]; then args+=(-D "$dump"); fi
   if [[ -n ${TETRAFI_SIGNING_SECRET:-} ]]; then
     response=$(signed_curl "$method" "$path" "$body" "${args[@]}") || return
   else
     # The same target and header checks as the signed call, before the key is attached.
-    url=$(tetrafi_url "$method" "$path") || return
     if [[ $extra == *[$'\r\n']* ]]; then echo 'A header must be one line' >&2; return 1; fi
     if [[ -n $body ]]; then args+=(-H 'Content-Type: application/json' --data-raw "$body"); fi
-    response=$(curl -q -sS --proto "=${url%%:*}" --max-redirs 0 -X "$method" "$url" \
+    response=$(tetrafi_plain "$method" "$path" \
       -H "X-API-Key: $TETRAFI_API_KEY" "${args[@]}") || return
   fi
   status=${response##*$'\n'}
