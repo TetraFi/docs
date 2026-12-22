@@ -15,7 +15,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { changelogPage } from './changelog-page.mjs';
+import { changelogPage, leftOutReport, publishedReference, readerEntries } from './changelog-page.mjs';
 import { checkEndpointNames, checkSplit, endpointGuide, endpointName, endpointSplit, referenceNav, splitSlug } from './endpoint-names.mjs';
 import { allowedInternalNames, rulesFor, scanText } from './leak-rules.mjs';
 import { listedValues } from './open-enum.mjs';
@@ -1368,10 +1368,16 @@ const orderChecks = (() => {
 })();
 if (orderChecks.text) outputs.push([path.join('api-reference', 'order-checks.vectors.json'), orderChecks.text]);
 // The changelog page's newest entries come from the changelog the export assembles, so it never lags.
-const changelogSource = sourceText('CHANGELOG.md');
-if (changelogSource && existsSync(path.join(root, 'changelog.mdx'))) {
-  outputs.push(['changelog.mdx', changelogPage(readFileSync(path.join(root, 'changelog.mdx'), 'utf8'), changelogSource)]);
-}
+// It is for readers of the published reference: an entry about anything else is left out, and the sync says which.
+const changelog = (() => {
+  const text = sourceText('CHANGELOG.md');
+  if (!text || !reference.spec || !existsSync(path.join(root, 'changelog.mdx'))) return null;
+  const catalogue = JSON.parse(sourceText('openapi.json') ?? '{}')['x-tetrafi-webhook-event-catalogue'];
+  return readerEntries(text, publishedReference({ spec: JSON.parse(sourceText('integrator/openapi.json')),
+    errorCodes: JSON.parse(sourceText('integrator/error-codes.json') ?? '{}'),
+    webhookEvents: (catalogue?.events ?? []).filter((row) => row.subscribable === true).map((row) => row.event) }));
+})();
+if (changelog) outputs.push(['changelog.mdx', changelogPage(readFileSync(path.join(root, 'changelog.mdx'), 'utf8'), changelog.shown)]);
 if (errorCodes.page) outputs.push([path.join('reference', 'error-codes.mdx'), errorCodes.page], ...errorCodes.pages, ['error-anchor.js', errorAnchorScript()]);
 if (webhookEvents.page) outputs.push([path.join('reference', 'webhook-events.mdx'), webhookEvents.page]);
 if (permissions.page) outputs.push([path.join('reference', 'permissions.mdx'), permissions.page]);
@@ -1391,6 +1397,7 @@ const staleErrorCodes = !errorCodes.page && existsSync(path.join(root, 'referenc
 const staleWebhookEvents = !webhookEvents.page && existsSync(path.join(root, 'reference', 'webhook-events.mdx'));
 const stalePermissions = !permissions.page && existsSync(path.join(root, 'reference', 'permissions.mdx'));
 function reportWithheld() {
+  if (changelog) for (const line of leftOutReport(changelog)) console.log(line);
   if (reference.withheld) console.log(`REFERENCE_WITHHELD ${reference.withheld}`);
   if (orderChecks.withheld) console.log(`ORDER_CHECKS_WITHHELD ${orderChecks.withheld}`);
   if (errorCodes.withheld) console.log(`ERROR_CODES_WITHHELD ${errorCodes.withheld}`);

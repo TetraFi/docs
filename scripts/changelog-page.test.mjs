@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { changelogEntries, changelogPage, END, entryLine, generatedUpdates, mdxText, START, withoutAdminRoutes } from './changelog-page.mjs';
+import { changelogEntries, changelogPage, CUTOVER, END, entryLine, generatedUpdates, leftOutReason, leftOutReport, mdxText, publishedReference, readerEntries, START, withoutAdminRoutes } from './changelog-page.mjs';
 
+const shown = (text) => changelogEntries(text).filter(({ date }) => date > CUTOVER);
 const changelog = [
   '# API changelog', '',
   '<!-- changelog.d: assembled -->', '',
@@ -27,7 +28,7 @@ test('a bracketed internal reference is dropped from an entry; other brackets st
 
 // Catches an entry lost from the toggle, a line with no label, or a date out of order.
 test('one Update per date after the cutover: one labelled line per entry, breaking first, every entry in full in a toggle', () => {
-  const out = generatedUpdates(changelog);
+  const out = generatedUpdates(shown(changelog));
   assert.match(out, /<Update label="2026-12-14" description="1 breaking, 1 other changes">/);
   assert.match(out, /<Update label="2026-12-13" description="1 other change">/);
   assert.doesNotMatch(out, /2026-12-11/);
@@ -59,7 +60,7 @@ test('an entry line keeps its words whatever stands before them', () => {
 });
 
 test('an entry with no words of its own stops the sync', () => {
-  assert.throws(() => generatedUpdates(changelog.replace('(orders) a new field\non two lines.', '(orders).')), /CHANGELOG_ENTRY_EMPTY 2026-12-14 Additive/);
+  assert.throws(() => generatedUpdates(shown(changelog.replace('(orders) a new field\non two lines.', '(orders).'))), /CHANGELOG_ENTRY_EMPTY 2026-12-14 Additive/);
 });
 
 test('an admin-only entry is dropped; a mixed one loses only the admin route', () => {
@@ -73,7 +74,7 @@ test('an admin-only entry is dropped; a mixed one loses only the admin route', (
 
 test('a page that would still name an admin route is refused, curated entries included', () => {
   const page = '<Update label="2026-12-11" description="hand">\n`GET /api/v1/admin/orders`\n</Update>\n';
-  assert.throws(() => changelogPage(page, changelog), /CHANGELOG_ADMIN_ROUTE changelog\.mdx:\d+/);
+  assert.throws(() => changelogPage(page, shown(changelog)), /CHANGELOG_ADMIN_ROUTE changelog\.mdx:\d+/);
 });
 
 test('MDX hazards outside code spans become literal; code spans stay as written', () => {
@@ -82,7 +83,44 @@ test('MDX hazards outside code spans become literal; code spans stay as written'
 
 test('the generated region is inserted once, then replaced in place', () => {
   const page = '---\ntitle: "Changelog"\n---\n\nIntro.\n\n<Update label="2026-12-11" description="hand">\n</Update>\n';
-  const once = changelogPage(page, changelog);
+  const once = changelogPage(page, shown(changelog));
   assert.ok(once.indexOf(START) < once.indexOf(END) && once.indexOf(END) < once.indexOf('label="2026-12-11"'));
-  assert.equal(changelogPage(once, changelog), once);
+  assert.equal(changelogPage(once, shown(changelog)), once);
+});
+
+const reference = publishedReference({
+  spec: { paths: { '/api/v1/orders': { get: {}, post: {} }, '/api/v1/orders/{orderId}': { get: {} }, '/api/v1/workspaces/{workspaceId}/events': { get: {} } },
+    components: { schemas: { Order: { properties: { endReason: { enum: ['KEY_REVOKED'] }, status: { type: 'string' } } } } } },
+  errorCodes: { codes: [{ code: 'NOT_FOUND' }], sourceReasons: [{ reason: 'noFunds' }] }, webhookEvents: ['order.updated'] });
+
+test('an entry stays when it names a published operation, and goes when every one it names is unpublished', () => {
+  const why = (text) => leftOutReason(text, reference);
+  assert.equal(why('(orders) `GET /api/v1/orders/{id}` reads more.'), null);
+  assert.equal(why('An order (`POST /orders`) reads `GET /api/v1/treasury/x`.'), null);
+  assert.equal(why('A change is told on `GET …/events`.'), null);
+  assert.equal(why('(app contract) `DELETE /api/v1/workspaces/{workspaceId}/members/{userId}` names `endReason`.'), 'operationsUnpublished');
+  assert.equal(why('`DELETE /api/v1/orders/{orderId}` is gone.'), 'operationsUnpublished');
+  // `…/orders` here shortens /deferred/orders, whatever published path also ends so.
+  assert.equal(why('`GET /api/v1/deferred/deposits` and `…/orders` changed.'), 'operationsUnpublished');
+});
+
+test('an entry naming no operation stays when it names a field, code, value or event a reader can look up', () => {
+  const why = (text) => leftOutReason(text, reference);
+  for (const name of ['endReason', 'KEY_REVOKED', 'NOT_FOUND', 'noFunds', 'order.updated']) assert.equal(why(`It carries \`${name}\`.`), null, name);
+  assert.equal(why('A pod reads `status` again.'), 'namesNothingPublished');
+  assert.equal(why('(API keys; integrator reference) Old keys are revoked.'), null);
+});
+
+test('a fragment that says it is not in the integrator reference is left out, wherever its lead says so', () => {
+  for (const lead of ['(orders; not in the integrator reference) ', 'in place (absent from the integrator reference). ', '(full API only, not on the integrator reference) ', 'not in the integrator reference (`GET /api/v1/orders`): ']) {
+    assert.equal(leftOutReason(`${lead}\`endReason\` changes.`, reference), 'markedInternal', lead);
+  }
+  assert.equal(leftOutReason('(orders) `endReason` changes; `x` is not in the integrator reference.', reference), null);
+});
+
+test('the report counts what was left out by reason and lists every Breaking one', () => {
+  const text = changelog.replace('(orders) `POST /api/v1/orders`', '(treasury) `POST /api/v1/treasury/x`');
+  assert.deepEqual(leftOutReport(readerEntries(text, reference)), [
+    'CHANGELOG 0 entries shown, 3 left out (operationsUnpublished 2, namesNothingPublished 1)',
+    'CHANGELOG_BREAKING_LEFT_OUT 2026-12-14 operationsUnpublished (treasury) `POST /api/v1/treasury/x` answers within 15 s. What to do: retry.']);
 });

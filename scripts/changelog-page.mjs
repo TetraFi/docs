@@ -81,7 +81,7 @@ const backticksBalanced = (text) => (text.match(/`/g) ?? []).length % 2 === 0;
 const LINE_WORDS = 20;
 
 // What may stand before an entry's first sentence besides its brackets: how it landed, never what changed.
-const LEAD_IN = /^(?:(?:behaviou?r |code )?in place|behaviou?r(?=,)|(?:and |code and )?behaviou?r change(?:, no shape change)?|code|app contract|integrator contract|wording only|and \*\*[^*]+\*\*(?: codes?)?)(?=[\s,.:;(]|$)/i;
+const LEAD_IN = /^(?:(?:behaviou?r |code )?in place|behaviou?r(?=,)|(?:and |code and )?behaviou?r change(?:, no shape change)?|code|app contract|integrator contract|wording only|(?:not in|absent from) the integrator reference|and \*\*[^*]+\*\*(?: codes?)?)(?=[\s,.:;(]|$)/i;
 // A bracket that says where an entry is documented names no area either.
 const NOT_AN_AREA = /^(?:not in|absent from) the integrator reference/i;
 
@@ -105,6 +105,82 @@ function areaAndBody(text) {
   return { area, body };
 }
 
+// Where an entry says it belongs, in its own brackets or lead-in. The fragment is the owner of that fact.
+const SAYS_INTERNAL = /(?:not (?:(?:in|on) )?|absent from )the integrator (?:reference|spec)/i;
+const SAYS_PUBLISHED = /\bintegrator (?:reference|API)\b/i;
+const METHODS = 'GET|POST|PUT|PATCH|DELETE';
+// A code span that is a call: `POST /x`, `GET, PUT /x`, `/api/v1/x`, `…/x`. A bare `/x` is a call only when published.
+const CALL = new RegExp(`^((?:(?:${METHODS})(?:,\\s*|\\s+))*)(?:/api/v1(?=/)|(…))?(/[^\\s?#]*)`);
+const template = (route) => route.replace(/\{\s*["a-z]+\s*:.*$/i, '').replace(/\{[^}]*\}|<[^>]*>/g, '{}').replace(/[/,.;]+$/, '');
+// One plain word (`status`, `all`) is in the reference whatever an entry is about, so it proves nothing.
+const DISTINCTIVE = /[a-z][A-Z]|[_-]|\w\.\w/;
+
+/**
+ * What the published reference names: `calls` maps a path template to its methods, `names` holds every field,
+ * parameter, header, value, schema, error code and webhook event a reader can look up there.
+ */
+export function publishedReference({ spec, errorCodes = {}, webhookEvents = [] }) {
+  const calls = new Map(Object.entries(spec.paths ?? {}).map(([route, item]) =>
+    [template(route.replace(/^\/api\/v1(?=\/)/, '')), new Set(Object.keys(item).map((method) => method.toUpperCase()))]));
+  const names = new Set([...Object.keys(spec.components?.schemas ?? {}), ...webhookEvents]);
+  const walk = (node) => {
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (!node || typeof node !== 'object') return;
+    for (const group of [node.properties, node.headers]) if (group && typeof group === 'object') Object.keys(group).forEach((name) => names.add(name));
+    if (Array.isArray(node.enum)) node.enum.forEach((value) => names.add(String(value)));
+    if (typeof node.const === 'string') names.add(node.const);
+    if (typeof node.in === 'string' && typeof node.name === 'string') names.add(node.name);
+    Object.values(node).forEach(walk);
+  };
+  walk(spec);
+  for (const { code } of errorCodes.codes ?? []) names.add(code);
+  for (const { reason } of errorCodes.sourceReasons ?? []) names.add(reason);
+  return { calls, names };
+}
+
+/** Why an entry is not for a reader of the published reference, or null when it is. */
+export function leftOutReason(text, { calls, names }) {
+  const lead = text.slice(0, text.length - areaAndBody(text).body.length);
+  if (SAYS_INTERNAL.test(lead)) return 'markedInternal';
+  const spans = [...text.matchAll(/`([^`]+)`/g)].map((match) => match[1]);
+  const published = (methods, short, route) => [...calls].some(([known, has]) => (known === route || (short && known.endsWith(route)))
+    && (!methods.length || methods.some((method) => has.has(method))));
+  const named = spans.flatMap((span) => {
+    const call = CALL.exec(span);
+    if (!call) return [];
+    const methods = call[1].match(new RegExp(METHODS, 'g')) ?? [];
+    const full = /\/api\/v1\//.test(call[0]);
+    const known = published(methods, Boolean(call[2]), template(call[3]));
+    return known || methods.length || call[2] || full ? [{ full, short: Boolean(call[2]), known }] : [];
+  });
+  // `…/x` shortens a path the entry gave in full, so it decides only in an entry that gives none.
+  const called = named.filter(({ short }) => !short || !named.some(({ full }) => full)).map(({ known }) => known);
+  if (called.length) return called.includes(true) ? null : 'operationsUnpublished';
+  if (SAYS_PUBLISHED.test(lead)) return null;
+  const words = spans.flatMap((span) => [span, ...span.split(/[^A-Za-z0-9_-]+/)]);
+  return words.some((word) => DISTINCTIVE.test(word) && names.has(word)) ? null : 'namesNothingPublished';
+}
+
+/** The entries the page shows, and those it leaves out with why, so a wrongly dropped Breaking entry is seen. */
+export function readerEntries(changelog, reference, cutover = CUTOVER) {
+  const shown = [];
+  const leftOut = [];
+  for (const entry of changelogEntries(changelog)) {
+    if (entry.date <= cutover) continue;
+    const reason = leftOutReason(entry.text, reference);
+    if (reason) leftOut.push({ ...entry, reason }); else shown.push(entry);
+  }
+  return { shown, leftOut };
+}
+
+/** The sync's report: how many entries were left out and why, then every Breaking one by its date and first words. */
+export function leftOutReport({ shown, leftOut }) {
+  const counts = new Map();
+  for (const { reason } of leftOut) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  return [`CHANGELOG ${shown.length} entries shown, ${leftOut.length} left out${counts.size ? ` (${[...counts].map(([reason, count]) => `${reason} ${count}`).join(', ')})` : ''}`,
+    ...leftOut.filter(({ label }) => /^breaking\b/i.test(label)).map(({ date, reason, text }) => `CHANGELOG_BREAKING_LEFT_OUT ${date} ${reason} ${text.slice(0, 110)}`)];
+}
+
 // The one plain line an entry shows: its area, then its first sentence with bracketed asides dropped, at most
 // LINE_WORDS words. The entry's whole text stays in the date's toggle, so the line may stop short with "…".
 // An entry with no words of its own is refused: an empty line on a public page tells a reader nothing.
@@ -125,10 +201,9 @@ export function entryLine({ date, label, text }) {
 }
 
 // One <Update> per date after CUTOVER: one plain line per entry (Breaking first), then every entry in full in one toggle.
-export function generatedUpdates(changelog, cutover = CUTOVER) {
+export function generatedUpdates(shown) {
   const byDate = new Map();
-  for (const entry of changelogEntries(changelog)) {
-    if (entry.date <= cutover) continue;
+  for (const entry of shown) {
     if (!byDate.has(entry.date)) byDate.set(entry.date, []);
     byDate.get(entry.date).push(entry);
   }
@@ -156,8 +231,8 @@ export function generatedUpdates(changelog, cutover = CUTOVER) {
 }
 
 // The page with its generated region replaced; the region is created above the first <Update> once.
-export function changelogPage(page, changelog) {
-  const out = withRegion(page, `${START}\n\n${generatedUpdates(changelog)}\n\n${END}`);
+export function changelogPage(page, shown) {
+  const out = withRegion(page, `${START}\n\n${generatedUpdates(shown)}\n\n${END}`);
   const admin = out.split('\n').findIndex((line) => ADMIN_ROUTE.test(line));
   if (admin >= 0) throw new Error(`CHANGELOG_ADMIN_ROUTE changelog.mdx:${admin + 1}`);
   return out;
