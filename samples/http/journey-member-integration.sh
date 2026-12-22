@@ -64,7 +64,8 @@ jq -er '.keyId | select(type == "string" and length > 0)' <<<"$reply" >/dev/null
 # region journey-member-integration-create
 reference="desk-run-$RUN_ID"
 body=$(jq -cn --arg ref "$reference" \
-  '{managed:{reference:$ref,profile:{displayName:"Desk run"}},role:"trader"}')
+  '{managed:{reference:$ref,profile:{displayName:"Desk run"}},
+    role:{kind:"builtIn",value:"Trader"}}')
 headers=("Idempotency-Key: create-$RUN_ID")
 request b 201 POST "$members" "$body"
 id=$(jq -er '.userId' <<<"$reply")
@@ -86,7 +87,7 @@ jq -e --arg id "$id" '.details.resourceId == $id' <<<"$reply" >/dev/null
 
 # region journey-member-integration-role-refused
 admin=$(jq -cn --arg ref "admin-$RUN_ID" \
-  '{managed:{reference:$ref},role:"admin"}')
+  '{managed:{reference:$ref},role:{kind:"builtIn",value:"Admin"}}')
 headers=("Idempotency-Key: admin-$RUN_ID")
 request e 422 POST "$members" "$admin" MEMBER_ROLE_NOT_ALLOWED
 # endregion
