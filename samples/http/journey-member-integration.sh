@@ -85,7 +85,8 @@ jq -e --arg id "$id" '.details.resourceId == $id' <<<"$reply" >/dev/null
 # endregion
 
 # region journey-member-integration-role-refused
-admin=$(jq -cn --arg ref "admin-$RUN_ID" '{managed:{reference:$ref},role:"admin"}')
+admin=$(jq -cn --arg ref "admin-$RUN_ID" \
+  '{managed:{reference:$ref},role:"admin"}')
 headers=("Idempotency-Key: admin-$RUN_ID")
 request e 422 POST "$members" "$admin" MEMBER_ROLE_NOT_ALLOWED
 # endregion
@@ -97,14 +98,15 @@ jq -e --arg id "$id" '[.items[] | select(.userId == $id)] | length == 1' \
 # endregion
 
 # region journey-member-integration-re-role
-viewer='{"role":{"kind":"built_in","value":"Viewer"}}'
+viewer='{"role":{"kind":"builtIn","value":"Viewer"}}'
 request g 422 PATCH "$members/$id" "$viewer" MEMBER_ROLE_NOT_ALLOWED
-trader='{"role":{"kind":"built_in","value":"Trader"}}'
+trader='{"role":{"kind":"builtIn","value":"Trader"}}'
 request h 200 PATCH "$members/$id" "$trader"
 # endregion
 
 # region journey-member-integration-acting-for
-quote='{"kind":"pair","sell":{"asset":"USDC"},"buy":{"asset":"USDT"},"sellAmount":"10"}'
+quote='{"kind":"pair","sell":{"asset":"USDC"},'
+quote+='"buy":{"asset":"USDT"},"sellAmount":"10"}'
 request i 400 POST /api/v1/quotes "$quote" ON_BEHALF_OF_REQUIRED
 headers=("On-Behalf-Of: nobody-$RUN_ID")
 request j 403 POST /api/v1/quotes "$quote" MEMBER_NOT_ACTIVE
