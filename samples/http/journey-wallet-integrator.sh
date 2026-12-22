@@ -2,7 +2,8 @@
 # live-fixture: integrator-journey
 # Serve one customer with a sandbox app key: create it, read and list it, edit it,
 # pause and resume it, close it, then erase it. Check that no other app can read it.
-# Needs bash, curl 7.84+, jq, uuidgen and (for a signing key) openssl.
+# Then serve a customer you know only by wallet: create it, find it, close it.
+# Needs bash, curl 7.84+, jq, uuidgen and openssl.
 # Use a fresh RUN_ID and the id of a real customer of another app.
 set -euo pipefail
 
@@ -18,7 +19,7 @@ source "$helper"
 : "${RUN_ID:?Set RUN_ID}"
 : "${OTHER_CUSTOMER_ID:?Set OTHER_CUSTOMER_ID}"
 uuid='^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
-[[ $OTHER_CUSTOMER_ID =~ $uuid && $RUN_ID =~ ^[a-zA-Z0-9._-]{1,121}$ ]]
+[[ $OTHER_CUSTOMER_ID =~ $uuid && $RUN_ID =~ ^[a-zA-Z0-9._-]{1,119}$ ]]
 
 # Make one request. Keep the body in memory and print only the receipt.
 request() {
@@ -134,4 +135,30 @@ jq -e '.platformStatus == "deactivated"' <<<"$reply" >/dev/null
 # region journey-wallet-integrator-erase
 request o 202 POST "/api/v1/workspaces/$id/erasure-requests" "$body"
 jq -e '.status == "pending"' <<<"$reply" >/dev/null
+# endregion
+
+# region journey-wallet-integrator-wallet-create
+# The wallet your user connected. A random address stands in for it here.
+wallet=${CUSTOMER_WALLET:-0x$(openssl rand -hex 20)}
+body=$(jq -cn --arg ref "qa-run-$RUN_ID-w" --arg wallet "$wallet" \
+  '{reference:$ref,wallets:[{address:$wallet}]}')
+request p 201 POST /api/v1/workspaces "$body"
+id=$(jq -er '.id' <<<"$reply")
+[[ $id =~ $uuid ]]
+# endregion
+
+# region journey-wallet-integrator-wallet-find
+request q 200 GET "/api/v1/workspaces?wallet=$wallet&limit=10"
+jq -e --arg id "$id" '[.items[].id] == [$id]' <<<"$reply" >/dev/null
+# endregion
+
+# region journey-wallet-integrator-wallet-held
+other=$(jq -cn --arg ref "qa-run-$RUN_ID-x" --arg wallet "$wallet" \
+  '{reference:$ref,wallets:[{address:$wallet}]}')
+request r 409 POST /api/v1/workspaces "$other" WALLET_HELD_BY_ANOTHER_WORKSPACE
+# endregion
+
+# region journey-wallet-integrator-wallet-close
+body=$(jq -cn --arg ref "qa-run-$RUN_ID-w" '{confirmReference:$ref}')
+request s 200 POST "/api/v1/workspaces/$id/close" "$body"
 # endregion
