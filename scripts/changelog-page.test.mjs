@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { changelogEntries, changelogPage, END, entryLine, generatedUpdates, mdxText, START } from './changelog-page.mjs';
+import { changelogEntries, changelogPage, END, entryLine, generatedUpdates, mdxText, START, withoutAdminRoutes } from './changelog-page.mjs';
 
 const changelog = [
   '# API changelog', '',
@@ -42,6 +42,38 @@ test('an entry line drops asides and stops at twenty words with an ellipsis, nev
   assert.equal(entryLine({ label: 'Additive', text: 'in place (orders; no path changed) `a` gains `b` (an aside). Second sentence.' }), '  - **Additive** · Orders: `a` gains `b`.');
   const long = entryLine({ label: 'Breaking', text: `(trades) ${'word '.repeat(19)}\`two words\` more.` });
   assert.ok(long.endsWith(' …') && !long.includes('`two'), long);
+});
+
+// Each lead-in is one a real fragment used; the first four rendered as an empty or cut line on the page.
+test('an entry line keeps its words whatever stands before them', () => {
+  const line = (text) => entryLine({ date: '2026-12-22', label: 'Additive', text });
+  assert.equal(line('(`cover`). A payout carries `cover`.'), '  - **Additive** · `cover`: A payout carries `cover`.');
+  assert.equal(line('(behaviour in place) (Analytics; population). An account counts once.'), '  - **Additive** · Analytics: An account counts once.');
+  assert.equal(line('(`POST /a` (a Run), and its steps). A payout is refused.'), '  - **Additive** · `POST /a` (a Run): A payout is refused.');
+  assert.equal(line('app contract. The setting is retired.'), '  - **Additive** · The setting is retired.');
+  assert.equal(line('code and behaviour change (`POST /quotes`, firm asks). A desk is left unasked.'), '  - **Additive** · `POST /quotes`: A desk is left unasked.');
+  assert.equal(line('in place, a corrected meaning (orders) The order read changes.'), '  - **Additive** · Orders: The order read changes.');
+  assert.equal(line('A sweep (one venue) with no limit runs under a ceiling.'), '  - **Additive** · A sweep with no limit runs under a ceiling.');
+  const [colon, dash] = changelogEntries(changelog.replace('additive (orders) a new field', '**Additive** — a new field').replace('**Breaking** (orders)', '**Breaking**:')).map((e) => e.text);
+  assert.ok(colon.startsWith('`POST') && dash.startsWith('a new field'), `${colon} | ${dash}`);
+});
+
+test('an entry with no words of its own stops the sync', () => {
+  assert.throws(() => generatedUpdates(changelog.replace('(orders) a new field\non two lines.', '(orders).')), /CHANGELOG_ENTRY_EMPTY 2026-12-14 Additive/);
+});
+
+test('an admin-only entry is dropped; a mixed one loses only the admin route', () => {
+  assert.equal(withoutAdminRoutes('(admin; app reference) `POST /api/v1/admin/a` replaces `POST /api/v1/orders`.'), null);
+  assert.equal(withoutAdminRoutes('A decision moved. `GET /api/v1/admin/a` is removed.'), null);
+  assert.equal(withoutAdminRoutes('(`GET /api/v1/admin/orders`, `GET /api/v1/orders`). A row reads.'), '(`GET /api/v1/orders`). A row reads.');
+  assert.equal(withoutAdminRoutes('(`PATCH /api/v1/keys` for members, and `PUT /api/v1/admin/keys`; new). A key.'), '(`PATCH /api/v1/keys` for members; new). A key.');
+  assert.equal(withoutAdminRoutes('(orders) A cancel ends. TetraFi closes it (`POST /api/v1/admin/a`). Retry.'), '(orders) A cancel ends. Retry.');
+  assert.equal(withoutAdminRoutes('(orders) `GET /api/v1/orders` reads.'), '(orders) `GET /api/v1/orders` reads.');
+});
+
+test('a page that would still name an admin route is refused, curated entries included', () => {
+  const page = '<Update label="2026-12-11" description="hand">\n`GET /api/v1/admin/orders`\n</Update>\n';
+  assert.throws(() => changelogPage(page, changelog), /CHANGELOG_ADMIN_ROUTE changelog\.mdx:\d+/);
 });
 
 test('MDX hazards outside code spans become literal; code spans stay as written', () => {
