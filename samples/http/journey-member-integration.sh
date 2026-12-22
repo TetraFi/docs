@@ -108,21 +108,26 @@ request h 200 PATCH "$members/$id" "$trader"
 # region journey-member-integration-acting-for
 quote='{"kind":"pair","sell":{"asset":"USDC"},'
 quote+='"buy":{"asset":"USDT"},"sellAmount":"10"}'
-request i 400 POST /api/v1/quotes "$quote" ON_BEHALF_OF_REQUIRED
+headers=("On-Behalf-Of: $reference")
+request i 200 POST /api/v1/quotes "$quote"
+# endregion
+
+# region journey-member-integration-acting-refused
+request j 400 POST /api/v1/quotes "$quote" ON_BEHALF_OF_REQUIRED
 headers=("On-Behalf-Of: nobody-$RUN_ID")
-request j 403 POST /api/v1/quotes "$quote" MEMBER_NOT_ACTIVE
+request k 403 POST /api/v1/quotes "$quote" MEMBER_NOT_ACTIVE
 jq -e '.details.reason == "notAMember"' <<<"$reply" >/dev/null
 headers=("On-Behalf-Of: $MEMBER_WITH_LOGIN")
-request k 403 POST /api/v1/quotes "$quote" MEMBER_NOT_DELEGATED
+request l 403 POST /api/v1/quotes "$quote" MEMBER_NOT_DELEGATED
 jq -e '.details.reason == "notApproved"' <<<"$reply" >/dev/null
 # endregion
 
 # region journey-member-integration-remove
-request l 200 DELETE "$members/$id"
-request m 404 DELETE "$members/$id" '' MEMBER_NOT_FOUND
+request m 200 DELETE "$members/$id"
+request n 404 DELETE "$members/$id" '' MEMBER_NOT_FOUND
 # endregion
 
 # region journey-member-integration-reference-kept
 headers=("Idempotency-Key: reuse-$RUN_ID")
-request n 409 POST "$members" "$body" MEMBER_IDENTIFIER_TAKEN
+request o 409 POST "$members" "$body" MEMBER_IDENTIFIER_TAKEN
 # endregion

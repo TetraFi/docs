@@ -138,7 +138,7 @@ jq -e '.status == "pending"' <<<"$reply" >/dev/null
 # endregion
 
 # region journey-wallet-integrator-wallet-create
-# The wallet your user connected. A random address stands in for it here.
+# Your user's wallet. A random address stands in for it here.
 wallet=${CUSTOMER_WALLET:-0x$(openssl rand -hex 20)}
 body=$(jq -cn --arg ref "qa-run-$RUN_ID-w" --arg wallet "$wallet" \
   '{reference:$ref,wallets:[{address:$wallet}]}')
@@ -155,7 +155,8 @@ jq -e --arg id "$id" '[.items[].id] == [$id]' <<<"$reply" >/dev/null
 # region journey-wallet-integrator-wallet-held
 other=$(jq -cn --arg ref "qa-run-$RUN_ID-x" --arg wallet "$wallet" \
   '{reference:$ref,wallets:[{address:$wallet}]}')
-request r 409 POST /api/v1/workspaces "$other" WALLET_HELD_BY_ANOTHER_WORKSPACE
+request r 409 POST /api/v1/workspaces "$other" \
+  WALLET_HELD_BY_ANOTHER_WORKSPACE
 # endregion
 
 # region journey-wallet-integrator-wallet-close
