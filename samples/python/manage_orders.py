@@ -1,13 +1,15 @@
-"""The Manage orders guides' calls: read, list and trace an order; cancel one or several; settle a
-held route; adjust; retry a placement safely and recover an order by its quote. Each region is one
+"""The Manage orders guides' calls: read, list and trace an order; adjust it; cancel one or several;
+settle a held route; retry a placement safely and recover an order by its quote. Each region is one
 step a guide shows; `call` is the request helper (request_helper.py), shown once per page in
 "Set up the request helper".
 
 Reads TETRAFI_API_KEY, TETRAFI_SIGNING_SECRET, TETRAFI_WORKSPACE_ID, TETRAFI_ORDER_ID (an order of
-yours) and TETRAFI_QUOTE_ID (a quote of yours); TETRAFI_BASE_URL is optional. Calls that cancel,
-adjust or place run only with TETRAFI_PLACE_ORDER=1.
+yours) and TETRAFI_QUOTE_ID (a quote of yours); TETRAFI_BASE_URL is optional. Calls that adjust,
+cancel or place run only with TETRAFI_PLACE_ORDER=1, on a working limit order. TETRAFI_CLIENT_ORDER_ID
+is the reference you placed an order with; without it the run makes one, which no order holds, so
+nothing is cancelled by reference.
 """
-import json, os, secrets, sys
+import json, os, secrets, sys, time
 from request_helper import call
 
 # region order-status
@@ -42,6 +44,29 @@ if os.environ.get("TETRAFI_PLACE_ORDER") != "1":
     print("Stopped before changing orders: set TETRAFI_PLACE_ORDER=1.", file=sys.stderr)
     sys.exit(0)
 
+# A reference names one order for good, so each run makes its own.
+os.environ.setdefault("TETRAFI_CLIENT_ORDER_ID", f"bot-{secrets.token_hex(4)}")
+
+def wait_until(done):
+    """Read the order until the venue confirmed the last change."""
+    for _ in range(30):
+        time.sleep(2)
+        if done(call("GET", f"/api/v1/orders/{os.environ['TETRAFI_ORDER_ID']}")):
+            return
+    sys.exit(f"Order {os.environ['TETRAFI_ORDER_ID']} did not settle in a minute")
+
+# region order-adjust
+# A new price on a working limit order: the new total quantity and
+# price, on the venue's lot step and tick.
+order_id = os.environ["TETRAFI_ORDER_ID"]
+adjusted = call("POST", f"/api/v1/orders/{order_id}/adjust",
+                {"limitPrice": "1450.1", "quantity": "0.003"},
+                {"Idempotency-Key": secrets.token_hex(16)})
+print(json.dumps(adjusted, indent=2))
+# endregion
+
+wait_until(lambda o: not o["pendingAction"])  # the venue confirms the new terms
+
 # region order-cancel
 order_id = os.environ["TETRAFI_ORDER_ID"]
 cancel_key = secrets.token_hex(16)  # a cancel takes its own key
@@ -58,6 +83,17 @@ again = call("POST", f"/api/v1/orders/{order_id}/cancel", None,
 print(json.dumps(again, indent=2))
 # endregion
 
+# region orders-cancel-many
+# The working order you placed with this reference, even if its placement
+# timed out. {} cancels every working order of the workspace.
+result = call("POST", "/api/v1/orders:cancel",
+              {"clientOrderId": os.environ["TETRAFI_CLIENT_ORDER_ID"]},
+              {"Idempotency-Key": secrets.token_hex(16)})
+print(json.dumps(result, indent=2))
+# endregion
+
+wait_until(lambda o: o["terminal"])  # until then, a new cancel answers 202 again
+
 # region order-cancel-refused
 # A new cancel of an order that already ended is refused.
 try:
@@ -67,14 +103,6 @@ except SystemExit as refused:
     print(refused)
 # endregion
 
-# region orders-cancel-many
-# Every working order holding your reference, even one whose placement
-# timed out. {} cancels every working order of the workspace.
-result = call("POST", "/api/v1/orders:cancel", {"clientOrderId": "bot-0001"},
-              {"Idempotency-Key": secrets.token_hex(16)})
-print(json.dumps(result, indent=2))
-# endregion
-
 # region order-held-route
 # Only a held two-leg route can be completed (retry) or sold back.
 try:
@@ -82,16 +110,6 @@ try:
          {"Idempotency-Key": secrets.token_hex(16)})
 except SystemExit as refused:
     print(refused)
-# endregion
-
-# region order-adjust
-# A new price on a working limit order: the new total quantity and
-# price, on the venue's lot step and tick.
-order_id = os.environ["TETRAFI_ORDER_ID"]
-adjusted = call("POST", f"/api/v1/orders/{order_id}/adjust",
-                {"limitPrice": "1450.1", "quantity": "0.003"},
-                {"Idempotency-Key": secrets.token_hex(16)})
-print(json.dumps(adjusted, indent=2))
 # endregion
 
 # region order-idempotent-replay
@@ -108,7 +126,8 @@ print(again["orderId"] == first["orderId"], json.dumps(again, indent=2))
 # region order-idempotency-conflict
 # The same key with a different body places nothing.
 try:
-    call("POST", "/api/v1/orders", {**body, "clientOrderId": "bot-0002"},
+    call("POST", "/api/v1/orders",
+         {**body, "clientOrderId": f"bot-{secrets.token_hex(4)}"},
          {"Idempotency-Key": key})
 except SystemExit as refused:
     print(refused)

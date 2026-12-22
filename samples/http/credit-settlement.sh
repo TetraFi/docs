@@ -7,7 +7,8 @@
 #
 # Needs bash, curl, jq and openssl. Reads:
 #   TETRAFI_BASE_URL          https://api.tetrafi.io in production
-#   TETRAFI_API_KEY           your API key, with Treasury read and Read settlements
+#   TETRAFI_API_KEY           your API key, with Treasury read and Read settlements; the credit read also
+#                             needs View credit on the person the key belongs to (403 without it)
 #   TETRAFI_WORKSPACE_ID      your workspace id: the paths name it
 #   TETRAFI_SIGNING_SECRET    the key's signing secret, when request signing is on
 #   TETRAFI_VENUE_ACCOUNT_ID  optional: the venue account to follow; the first one listed otherwise
@@ -40,7 +41,8 @@ workspace=$TETRAFI_WORKSPACE_ID
 
 # region credit-monitor
 # List the venue accounts (Treasury read): each item's ref.resourceId is its
-# venueAccountId. GET …/venue-accounts/{venueAccountId}/credit reads the line:
+# venueAccountId. GET …/venue-accounts/{venueAccountId}/credit reads the line;
+# it also needs View credit on the person the key belongs to.
 # observation.status reported carries limit, used, available and overrun;
 # notReported and unavailable carry no figures, never zeros. positions are the
 # signed positions from the last recorded ledger read.

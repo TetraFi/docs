@@ -49,7 +49,7 @@ that the page does not show.
 | `*/request-helper.*`, `python/request_helper.py` | The helper toggle on every guide with samples |
 | `*/first-calls.*`, `python/first_calls.py` | Quickstart |
 | `*/place-orders.*`, `python/place_orders.py` | Market, request for quote, limit, stop, order lists, TWAP, smart routing; ordering from a quote subscription; the Slippage examples |
-| `*/manage-orders.*`, `python/manage_orders.py` | Read, cancel and adjust orders; Orders (idempotency) |
+| `*/manage-orders.*`, `python/manage_orders.py` | Read, adjust and cancel orders; Orders (idempotency) |
 | `*/quotes.*`, `python/quotes.py` | Pairs and assets, Prices, Ask venues for quotes, Filter and sort, Stream live quotes, Requote |
 | `*/balances.*` | Balances (workspace and exchange-account reads), Fees |
 | `*/credit.*` | Trade on a credit account |
