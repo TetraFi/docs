@@ -54,7 +54,8 @@ for (const file of files) {
 
 let history = null;
 if (!args.includes('--no-history')) {
-  const base = flag('--base') ?? 'origin/main';
+  // The full name: a tag called origin/main would win over the branch and could empty the range.
+  const base = flag('--base') ?? 'refs/remotes/origin/main';
   // A base that cannot be resolved is a gate that cannot say what the push carries: refuse.
   git('rev-parse', '--verify', `${base}^{commit}`);
   const head = flag('--head') ?? 'HEAD';

@@ -71,3 +71,16 @@ test('a stray markdown note fails the gate, in the tree and in history; README p
   assert.equal(removed.status, 1, removed.stdout);
   assert.match(removed.stdout, /LEAK stray-markdown [0-9a-f]{7}:live-findings\.md/);
 });
+
+test('a tag called origin/main does not hide what a push carries', () => {
+  const repo = mkdtempSync(path.join(tmpdir(), 'leak-gate-'));
+  const git = (...a) => execFileSync('git', ['-C', repo, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  git('init', '-q'); git('config', 'user.email', 't@example.com'); git('config', 'user.name', 't');
+  writeFileSync(path.join(repo, 'README.md'), 'readme\n'); git('add', '.'); git('commit', '-qm', 'base');
+  git('fetch', '-q', '.', 'HEAD:refs/remotes/origin/main');
+  writeFileSync(path.join(repo, 'note.md'), 'working notes\n'); git('add', '.'); git('commit', '-qm', 'note');
+  git('rm', '-q', 'note.md'); git('commit', '-qm', 'remove'); git('tag', 'origin/main');
+  const run = spawnSync('node', [path.join(import.meta.dirname, 'leak-gate.mjs'), '--root', repo], { encoding: 'utf8', env: process.env });
+  assert.equal(run.status, 1, run.stdout);
+  assert.match(run.stdout, /LEAK stray-markdown [0-9a-f]{7}:note\.md/);
+});
