@@ -168,6 +168,13 @@ export const REFERENCE = [
       [`GET ${W}/evidence`, 'List identity evidence'],
       [`POST ${W}/evidence/{evidenceId}/revoke`, 'Revoke identity evidence'],
     ] },
+    { resource: 'Members', guide: '/recipes/your-own-team', ops: [
+      [`POST ${W}/members`, 'Create member'],
+      [`GET ${W}/members`, 'List members'],
+      [`PATCH ${W}/members/{userId}`, 'Update member'],
+      [`DELETE ${W}/members/{userId}`, 'Delete member'],
+    ] },
+    { resource: 'Apps', guide: '/integrations/overview', ops: [[`POST ${W}/integrations/{integrationId}/resume`, 'Resume app trading']] },
     { resource: 'Capabilities', guide: '/before-you-trade', ops: [[`GET ${W}/capabilities`, 'Get capabilities']] },
     { resource: 'Fee schedule', guide: '/trade/fees', ops: [[`GET ${W}/fee-schedule`, 'Get fee schedule']] },
     { resource: 'Venue connections', guide: '/trade/balances#read-a-venue-connection', ops: [[`GET ${W}/venue-connections/{connectionId}`, 'Get venue connection']] },
