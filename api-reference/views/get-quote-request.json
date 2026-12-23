@@ -941,6 +941,13 @@
             "description": "`BRIDGE_FEE_SHARE_TOO_HIGH`: the largest share of the amount, in whole percent, that the bridge fee may take.",
             "minimum": 0
           },
+          "mayAlreadyBeSent": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A refused answer to an order's signing step: `true` when part of the order may already be on the network, so read the order before paying another way.\n\nAbsent when the order sent nothing."
+          },
           "network": {
             "type": [
               "string",
@@ -1348,7 +1355,7 @@
             "items": {
               "$ref": "#/components/schemas/RequirementAction"
             },
-            "description": "The actions this requirement is listed for, on a requirement of a workspace under an integration.\n\nAbsent when not stated.\n\n<details><summary>Rules</summary>\n\nReported, not enforced yet: an order is refused on it once the order path reads the policy.\n\n</details>"
+            "description": "The actions this requirement is listed for, on a requirement of a workspace under an integration.\n\nAbsent when not stated.\n\n<details><summary>Rules</summary>\n\nWhile one listed for `order` is due, an order for that workspace is refused.\n\n</details>"
           },
           "nextAction": {
             "allOf": [
@@ -1381,6 +1388,7 @@
           "SANCTIONS_FLAGGED",
           "MEMBER_COMPLIANCE_FROZEN",
           "MEMBER_COMPLIANCE_DENIED",
+          "COMPLIANCE_FAILED",
           "SCREENING_PENDING",
           "SCREENING_UNAVAILABLE",
           "GEO_RESTRICTED",
@@ -1408,6 +1416,19 @@
         "type": "object",
         "description": "What a blocker is about, where one code covers several subjects.",
         "properties": {
+          "notRequestable": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/NotRequestable"
+              }
+            ],
+            "description": "On `INSUFFICIENT_PERMISSION`: why nobody can ask for the permission, as a permission refusal's `details.notRequestable` says it.\n\nAbsent when it is only missing and can be asked for, or when the blocks could not be read.\n\n<details><summary>Rules</summary>\n\n`blocked`: an administrator blocked it for this member, so an owner reviews the block.\n\n</details>",
+            "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "subject": {
             "allOf": [
               {
@@ -3781,10 +3802,13 @@
           "tradingPaused",
           "noExecutor",
           "quotingStopped",
-          "laneCannotCarryOrder"
+          "laneCannotCarryOrder",
+          "walletNotRegistered",
+          "walletNetworkOff",
+          "walletPaused"
         ],
         "x-extensible-enum": true,
-        "description": "What stands in an order's way: `noFunds`, `noCredit`, `notConnected`, `keyMissingPermission`, `belowMinimum`, `aboveMaximum`, `stageClosed`, `tradePolicy`, `wallet`, `firmOnly`, `sourceDown`, `orderPermission`, `takerAdmission`, `tradingPaused`, `noExecutor`, `quotingStopped` (see `quoting`) or `laneCannotCarryOrder`."
+        "description": "What stands in an order's way: `noFunds`, `noCredit`, `notConnected`, `keyMissingPermission`, `belowMinimum`, `aboveMaximum`, `stageClosed`, `tradePolicy`, `wallet`, `firmOnly`, `sourceDown`, `orderPermission`, `takerAdmission`, `tradingPaused`, `noExecutor`, `quotingStopped` (see `quoting`), `laneCannotCarryOrder`, `walletNotRegistered`, `walletNetworkOff` or `walletPaused`."
       },
       "QuoteExecutionStyle": {
         "type": "string",
@@ -3900,10 +3924,11 @@
           "maximum",
           "excludesApproval",
           "declaredRate",
+          "agreedRate",
           "estimated"
         ],
         "x-extensible-enum": true,
-        "description": "What the amount covers: `maximum` (an authorised ceiling), `excludesApproval` (approval gas may come on top), `declaredRate` (published rate, account's unread) or `estimated` (partly typical pool cost).",
+        "description": "What the amount covers: `maximum` (an authorised ceiling), `excludesApproval` (approval gas may come on top), `declaredRate` (published rate, account's unread), `agreedRate` (the rate your workspace entered for this venue) or `estimated` (partly typical pool cost).",
         "examples": [
           "estimated"
         ]
@@ -5508,7 +5533,7 @@
       },
       "QuoteWalletCandidate": {
         "type": "object",
-        "description": "A wallet a `switchWallet` fix offers: linked to the card's venue account on its pay network.",
+        "description": "A wallet a `switchWallet` fix offers: one the source takes on the pay network.",
         "required": [
           "walletId",
           "fit"
@@ -5521,6 +5546,14 @@
           "fit": {
             "$ref": "#/components/schemas/QuoteWalletFit",
             "description": "The wallet's fit for this card."
+          },
+          "address": {
+            "type": "string",
+            "description": "The wallet's address on the pay network; omitted when it isn't carried here (a card's own `sourceOptions` lists it)."
+          },
+          "balance": {
+            "$ref": "#/components/schemas/CandidateBalance",
+            "description": "What the wallet holds of the sold asset, from the kept balance; omitted when it isn't carried here (a card's own `sourceOptions` lists it)."
           },
           "name": {
             "type": "string",
@@ -6758,6 +6791,7 @@
           "platform_credential_mint",
           "step_up_lock_clear",
           "admin_user_erasure",
+          "admin_user_resume",
           "admin_ownership_reassignment",
           "lp_bank_instructions_change",
           "platform_freeze",
@@ -7259,9 +7293,6 @@
           "manage_agents",
           "approve_venue_trades",
           "manage_lp_scoping",
-          "manage_sub_workspaces",
-          "onboard_external_users",
-          "approve_client_kyc",
           "manage_bilateral",
           "view_bilateral_documents",
           "manage_settlements",
@@ -7387,8 +7418,9 @@
           "onchainWalletNotUsable",
           "onchainWalletPickAmbiguous",
           "onchainWalletWrongNetwork",
+          "serviceAccountSponsorNotCurrent",
           "signerLacksRight",
-          "signerUnavailable",
+          "walletTradeRightUnavailable",
           "signingGrantAmbiguous",
           "signingGrantExpired",
           "nativeGrantExpiryReapprovalRequired",
@@ -7604,6 +7636,7 @@
           "venueQuoteFailed",
           "venueRefusedUnlisted",
           "venueOutcomeIndeterminate",
+          "venueRefusedRateLimit",
           "venueBodyUnreadable",
           "venueResponseUnmapped",
           "venueRateLimited",
@@ -7856,8 +7889,10 @@
           "destinationTagRequired",
           "destinationTagMismatch",
           "destinationTagInvalid",
+          "venueAccountUnread",
           "laneNotEnabled",
           "creditReadUnavailable",
+          "creditHoldNotRecorded",
           "venueBalanceReadUnavailable",
           "exactOutputFirmAskUnsupported",
           "exactOutputNativePayUnsupported",
@@ -7868,6 +7903,7 @@
           "requesterJurisdictionUnknown",
           "venueAccountHasNoKey",
           "venueAssessmentRequired",
+          "venueKeyRefusedPermissionMissing",
           "venueConnectionInvalid",
           "venueReenableRequiresNewCredentials",
           "balanceNotObserved",
@@ -7876,6 +7912,8 @@
           "walletBusy",
           "gasUnchecked",
           "gasNotRead",
+          "walletRegistrationNotRead",
+          "deliveryNetworkNotRead",
           "catalogueWaitStateUnavailable",
           "routeUpgrading",
           "creditOnly",
@@ -7937,7 +7975,7 @@
           "invalidMagic",
           "noTextLayer"
         ],
-        "description": "Known source reasons (status-dependent): `statementTimedOut`, `transactionTimedOut`, `statementOutcomeUnknown`, `clockUnavailable`, `assetUnsupported`, `relayDestinationFailed`, `relayOriginSwap`, `referenceUndeclarable`, `referenceNotAdmitted`, `referenceStale`, `referenceDepth`, `marketDataUnavailable`, `calibrationUnavailable`, `livePriceUnavailable`, `venueSitePricesOnly`, `venueKeyIncomplete`, `quoteExecutorUnavailable`, `noMarketPrice`, `lpQuoteUnavailable`, `venueMaintenance`, `venueTradingPaused`, `platformJurisdictionCountryRequired`, `platformJurisdictionUnavailable`, `platformJurisdictionBlocked`, `venueJurisdictionExcluded`, `workspaceJurisdictionRequired`, `jurisdictionRegionRequired`, `jurisdictionUnavailable`, `listingAged`, `listingTooOld`, `venueNoAnswer`, `venueNoAnswerIpAllowlist`, `venueKeyRefusedLikelyIpWhitelist`, `venueWithdrawalDestinationNotWhitelisted`, `quotePayloadNotPrepared`, `basicVenueAccountsUnavailable`, `billingPaymentOverdue`, `walletNotOnNetwork`, `venueAccountPathRequired`, `executionStageDisabled`, `jurisdictionUnproven`, `onboardedVenuesUnavailable`, `onchainAccountDefaultWalletRequired`, `onchainAccountDefaultWalletUnavailable`, `onchainAccountWalletRequired`, `onchainAssetDecimalsMismatch`, `onchainAssetIdentityMismatch`, `onchainAssetUnmapped`, `onchainAssetVariantFiltered`, `onchainWalletUnavailable`, `ownerSignedQuorumUnsupported`, `ownerSignedApproverKeyRequired`, `ownerSignedExternalKeyRequired`, `ownerSignedCoOwnerRequired`, `ownerSignedNoOwnerCanApprove`, `ownerSignedOwnerChangeUnavailable`, `ownerTermsApprovalUnavailable`, `signingMethodUnavailable`, `signingFactsUnreadable`, `walletSigningKindUnavailable`, `ownerSignedOwnersUnrecorded`, `ownerSignedConnectionDisconnected`, `turnkeyConnectionKeyIsRoot`, `turnkeyConnectionRootUnread`, `connectionKeyAwaitingRegistration`, `connectionKeyExpired`, `onchainCatalogueUnavailable`, `onchainDeliverToNotReceivingWallet`, `onchainDeliverToUnverified`, `onchainMarketsUnavailable`, `onchainMarketCatalogUnreadable`, `onchainMarketNetworkMissing`, `onchainMarketVariantRequired`, `onchainMarketTokenRequired`, `onchainSiteNetworkUnreadable`, `onchainWalletNetworkUnreadable`, `onchainWalletInactive`, `onchainWalletNotLinked`, `onchainWalletNotUsable`, `onchainWalletPickAmbiguous`, `onchainWalletWrongNetwork`, `signerLacksRight`, `signerUnavailable`, `signingGrantAmbiguous`, `signingGrantExpired`, `nativeGrantExpiryReapprovalRequired`, `nativeBalanceUnavailable`, `solanaFinalityUnavailable`, `tronSolidBlockUnavailable`, `signingGrantPolicyUnreadable`, `signingGrantPolicyChecking`, `signingGrantRequired`, `signingGrantTokenNotKept`, `signingGrantTokenNotPayable`, `solverChainUnready`, `walletNetworkMismatch`, `walletNotUsableByYou`, `walletNotVerifiedForAce`, `venueInventoryNotLive`, `walletNotWhitelisted`, `withdrawalNetworkUnsupported`, `rateLimitCapacityExhausted`, `ratePacerCapacityExhausted`, `egressLedgerUnavailable`, `nonceStateUnavailable`, `nonceGateCapacityExhausted`, `nonceKeyCapacityExhausted`, `nonceExhausted`, `accountFeeUnavailable`, `noAccount`, `accountFeeUnusable`, `makerFeeNotReported`, `makerFeeUnreadable`, `comparisonCostsUnavailable`, `otherNetwork`, `connectionListingUnavailable`, `feeUnverified`, `feeStale`, `feeBindingChanged`, `feeCheckUnavailable`, `feeBelowCharged`, `noPool`, `poolBelowFloor`, `poolFloorUnread`, `poolStateUnread`, `poolFloorUnreadable`, `networkNotServed`, `noPrice`, `noSize`, `notFilled`, `bookUnavailable`, `venueBookEmpty`, `feedDown`, `socketReadFailed`, `socketClosed`, `subscribeRefused`, `heartbeatMissed`, `venueUnqualified`, `venueSiteUnqualified`, `rateBudget`, `readOnView`, `focusRoomReserved`, `hotCapReached`, `hotCapOverflow`, `notYetPublished`, `noRoute`, `connectedOnOtherNetworkClass`, `networksNotServed`, `noTradingWalletOnNetwork`, `noRecentQuote`, `boardUnavailable`, `warming`, `conflated`, `priceArithmetic`, `priceSourceNone`, `referenceMidUnavailable`, `noPricingIdentity`, `referenceUnavailable`, `referenceTimedOut`, `referenceNotPositive`, `ammReferenceUnavailable`, `ammBlockStale`, `ammRegistryUnavailable`, `marketCoreContended`, `ownOrdersUnreadable`, `ownOrdersBeyondBound`, `noFilledPoint`, `ammStateViewMissing`, `chainFeedBehind`, `poolNotFollowed`, `ammObservationTimedOut`, `ammObservationUnavailable`, `outsideReferenceBand`, `depthExhausted`, `pastPriceStop`, `probeFailed`, `probeNotRead`, `variantReferenceUnavailable`, `referencePolicyMissing`, `accountSetupIncomplete`, `admissionUnavailable`, `advancedAccountEligibilityUnavailable`, `advancedAccountStateInconsistent`, `advancedConnectionDisabled`, `advancedConnectionNotConfigured`, `advancedConnectionPaused`, `advancedSettlementNeedsVerification`, `advancedModeDisabled`, `advancedNotAvailableForAccount`, `advancedNotEnabledForAccount`, `allowanceUnavailable`, `gasPriceUnavailable`, `chainUnknown`, `assetCatalogueUnavailable`, `venuePolicyRefused`, `fastAllowanceExceeded`, `routeCapacityExceeded`, `networkNotCarried`, `transferWalletRequired`, `walletBrowserSigningEvmOnly`, `apiKeyAdvancedWalletUnsupported`, `apiKeyOrganisationWalletScopeRequired`, `grantCapExceeded`, `sizeAboveLimit`, `amountAboveMaximum`, `amountBelowMinimum`, `belowVenueMinimum`, `slippageUnderPrecision`, `priceOutsideVenueBand`, `venueRulesUnread`, `amountUnreadable`, `amountsUnreadable`, `askFirst`, `authorityUnavailable`, `automationNeverAsks`, `availabilityUnreadable`, `backgroundNeverAsks`, `balanceUnreadable`, `cold`, `stale`, `notObserved`, `defaultsUnavailable`, `walletHasNoAddress`, `walletUnavailable`, `bondAmountUnreadable`, `bondAssetUnreadable`, `bridgeFeeShareTooHigh`, `catalogueUnavailable`, `networkFamilyUnknown`, `networkNotRecorded`, `clientSessionRequired`, `clockUnreadable`, `compositesOff`, `comingSoon`, `connectionChanged`, `connectionRevoked`, `corridorInvalid`, `venueKeyRequired`, `quarantined`, `parityMismatch`, `ownKeyQuotesOnly`, `routesNotRead`, `publicRate`, `grossOfAccountFee`, `aged`, `settledBlock`, `viewLag`, `syncReadDeadlineExceeded`, `agedOut`, `rateLimited`, `pacerRefused`, `credential`, `deadlineExceeded`, `defaultsLoading`, `deliverToCalldataUnsupported`, `deliverToTagUnsupported`, `deliverToNotPermitted`, `deliverToUnreadable`, `tradingPermissionRequired`, `directPatienceHarvest`, `economicallyInferior`, `exactAmountConflictsWithCard`, `exactAmountConflictsWithQuote`, `exactOutputDeliveryUnsupported`, `exactOutputEstimateUnavailable`, `baseSizingPriceUnavailable`, `baseSizingGridUnavailable`, `nearestStepUnavailable`, `baseSizingOutsideBounds`, `exactRouteHypothesisUnavailable`, `expiredOnArrival`, `expiryUnknown`, `feeUnreadable`, `filteredOut`, `firmAskRefused`, `firmAskPermissionTimedOut`, `firmAskFundsTimedOut`, `firmAskPreparationTimedOut`, `quotePreparationFailed`, `venueKeyRefused`, `venueMarketOffline`, `venueError`, `firmAskAdmissionTimedOut`, `quoteValidationTimedOut`, `quoteNotAvailable`, `venueQuotingStopped`, `venueQuotingDisabled`, `venueAccountQuotesNotSetUp`, `venueAccountProfileUnavailable`, `venueMarketDisabled`, `amountNotAccepted`, `sideNotAccepted`, `amountAssetNotAccepted`, `amountPrecisionUnsupported`, `amountOffIncrement`, `venueQuoteFailed`, `venueRefusedUnlisted`, `venueOutcomeIndeterminate`, `venueBodyUnreadable`, `venueResponseUnmapped`, `venueRateLimited`, `workspaceCardReads`, `venueThrottled`, `venueBlocked`, `sizeRefusedBefore`, `automaticShareSpent`, `providerEgressRequestInvalid`, `venueQuoteAdmissionExpired`, `placementSignedPastDeadline`, `quoteIdentityConflict`, `symbolUnsupported`, `marketSymbolAmbiguous`, `marketRulesUnreadable`, `firmAskPrincipalRequired`, `indicativeRequested`, `freshnessUnknown`, `workspacePolicyUnavailable`, `defaultSlippageUnavailable`, `fundingWindow`, `insufficientLiquidity`, `venueRelationship`, `venueRelationshipUnavailable`, `lpUnknown`, `mfaEnrolmentRequired`, `mfaRequired`, `minimumUnverified`, `mixedNetworks`, `netReceivedUnavailable`, `networkUnrecorded`, `noAddress`, `noCard`, `noFetcher`, `noInventory`, `noLaneForPair`, `noLegs`, `noOnChainCorridor`, `noPlannedVenue`, `noQuote`, `noRpc`, `notConnected`, `notEligible`, `notExecutable`, `orderPayloadMissing`, `outsideTopComposites`, `pairUnmapped`, `sellNetworkInvalid`, `permissionsUnreadable`, `credentialExpired`, `placeOrderNotPermitted`, `prefundingMarkerUnreadable`, `prefundingRequired`, `indicative`, `firmQuoteOnRequest`, `firmQuoteTooShort`, `timeoutTooShort`, `rarelyBestAtSize`, `declinesPair`, `typeNotRequested`, `notTrade`, `venueWithdrawn`, `priceOnRequest`, `sharedPriceNotIssued`, `sharedPriceNotLicensed`, `priceStreamNotRunning`, `priceOutOfRange`, `priceProtectionInvalid`, `pricingBookOnly`, `productNotQuoted`, `protocolNetworkMissing`, `providerFeeTreatmentUnknown`, `providerSiteUnrecorded`, `quoteIdUnissuable`, `quoteNotHeld`, `quoteStoreUnavailable`, `buyNetworkInvalid`, `buyAmountUnsupported`, `exactOutputDebitUnavailable`, `pairNotServed`, `assetVersionNotPriced`, `tokenVersionNotRouted`, `deliveryContractUnverifiable`, `exclusiveFillerUnsupported`, `accountFundingReadUnverified`, `quoteReconfirmationRequired`, `quoteRejected`, `venueMarketsUnavailable`, `discoveryNotRead`, `discoveryNotScheduled`, `discoveryFailed`, `discoveryStale`, `discoveryRegistryChanged`, `venueMarketsStale`, `venueAnsweredAfterQuoteWindow`, `venueQuoteSendWindowClosed`, `venueAnswerMismatch`, `venueQuoteIntentMismatch`, `payExactUnsupported`, `receiveWalletNotServed`, `referenceMidUnreadable`, `referencePriceUnavailable`, `referencePriceMissing`, `registryUnavailable`, `releaseRecheckUnavailable`, `requestUnbuildable`, `routeCostUnreadable`, `routeLegAssetUnknown`, `routeLegNetworkUnknown`, `routeLegUnnamed`, `routeLegUnplanned`, `routeNotOrderable`, `routeUnavailable`, `secondFactorUnreadable`, `shortfallUnmeasured`, `shortfallUnreadable`, `singleNetworkVenue`, `siteNetworkUnreadable`, `sizeNotEligible`, `submitOrderBlocked`, `takerOnboardingIncomplete`, `tierNotQuoted`, `tradingPaused`, `tradePaused`, `lpRelationshipPausedByCounterparty`, `lpRelationshipPausedByLp`, `signedInMember`, `walletRead`, `walletAccountMissing`, `walletNetworks`, `signerAuthority`, `linkWrite`, `linkSnapshot`, `venueConnections`, `venueConnectionStorageUnavailable`, `venueConnectionAuthorityUnavailable`, `venueDataStale`, `venueDeclined`, `venueNotConnected`, `venueNotEnabledForWorkspace`, `venueNotListed`, `venueTradeKeyUnavailable`, `venueTradeScopeRequired`, `venueTradeUnreadable`, `venueUnavailable`, `clientSignedVenueUnsupported`, `signingWalletNetworkUnsupported`, `clientSignedAllowanceUnavailable`, `clientSignedNonceUnavailable`, `clientSignedStepUnavailable`, `walletRefused`, `withdrawalFeeUnread`, `routeNotGranted`, `apiKeyOrganisationWalletNotGranted`, `apiKeyOrganisationWalletNetworkNotGranted`, `walletAccessPolicyUnavailable`, `balanceAvailabilityUnconfirmed`, `bankDestinationUnavailable`, `assetNotTrading`, `assetNotCarried`, `priceImpactTooHigh`, `receivingWalletNotEnabled`, `tradingLinkSnapshotChanged`, `tradingLinkSnapshotUnavailable`, `networkReadUnavailable`, `venueQuoteUnreadable`, `unwrapAboveDailyCap`, `unwrapAboveTradeCap`, `venueNotEnabled`, `laneCannotCarryOrder`, `askLimitReached`, `balanceMeaningUnconfirmed`, `organisationWalletRequired`, `connectionNotConfigured`, `deliveryAccountNetworkUnavailable`, `deliveryAccountUnavailable`, `destinationCannotSendOnChain`, `dexReferencePriceUnavailable`, `firmQuoteLimited`, `fundingAccountNetworkUnavailable`, `ledgerBalanceInsufficient`, `ledgerBalanceUnavailable`, `ledgerAccountNotFound`, `ledgerControllerMismatch`, `ledgerControllerHosted`, `ledgerSiteUnsupported`, `fundingAccountUnavailable`, `insufficientDepth`, `outsideTolerance`, `firmAfterApproval`, `firmTermsMismatch`, `firmAskedOnAnotherCorridor`, `firmAttemptUnrecorded`, `poolPriceHeld`, `poolReadOnRequest`, `poolStarting`, `poolIdle`, `belowObservedSize`, `priceAboveReference`, `missingPermission`, `needsNativeGas`, `needsWallet`, `notPriced`, `payInTermsUnavailable`, `tradeCapRetired`, `executionStopped`, `executionStopsUnavailable`, `platformFeeRateUnavailable`, `pricingBookPairUnserved`, `settlementDeclarationUnavailable`, `settlementNotAvailable`, `timedOut`, `timedOutBeforeSend`, `tradingSourceNetworkUnavailable`, `tradingSourceNotLinked`, `advancedPaysFromExternalWallet`, `walletOwnershipUnproven`, `tradingWalletCapReached`, `lpNotMaking`, `venueEnablementRechecking`, `venueEnablementUnavailable`, `venueListingTimedOut`, `venuePoliciesUnavailable`, `venuePaused`, `walletNotWhitelistedForAsset`, `walletBlacklisted`, `venuePriceInvalid`, `priceOutOfBand`, `venuePrefundUnavailable`, `venueDailyLimitReached`, `eligibilityUnverifiable`, `walletBalanceInsufficient`, `walletFundsInsufficient`, `allowanceInsufficient`, `walletTokenAccountFrozen`, `amountInAboveMaximum`, `amountOutBelowMinimum`, `venueFeeBalanceInsufficient`, `transferFeeTokenUnsupported`, `venueParticipantUnavailable`, `pricingWalletUnavailable`, `walletPolicyUnsupported`, `destinationNotGranted`, `signingGrantNativeOnly`, `quoteRejectedCreditLine`, `quoteRejectedInsufficientBalance`, `walletGateUnreadable`, `policyBlocked`, `treasuryPolicyApprovalRequired`, `destinationTagRequired`, `destinationTagMismatch`, `destinationTagInvalid`, `laneNotEnabled`, `creditReadUnavailable`, `venueBalanceReadUnavailable`, `exactOutputFirmAskUnsupported`, `exactOutputNativePayUnsupported`, `termsFirstNativeUnsupported`, `grantEndsBeforeVenueFunding`, `jurisdictionNotServed`, `pairUnsupported`, `requesterJurisdictionUnknown`, `venueAccountHasNoKey`, `venueAssessmentRequired`, `venueConnectionInvalid`, `venueReenableRequiresNewCredentials`, `balanceNotObserved`, `notPermitted`, `balanceNotPermitted`, `walletBusy`, `gasUnchecked`, `gasNotRead`, `catalogueWaitStateUnavailable`, `routeUpgrading`, `creditOnly`, `quoteAuthorityUnavailable`, `venueRoutingOff`, `venueRoutingStateUnavailable`, `sourcePolicyRefused`, `routerPolicyNotAttached`, `routerPolicyUnverified`, `priceStreamKeyRejected`, `venueRequestsRefused`, `priceStreamNotOpen`, `priceStreamStale`, `priceStreamWarming`, `pairNotStreamed`, `tokenListingUnavailable`, `feedEnded`, `chainReorganized`, `priceUnavailable`, `refreshRefused`, `autoRefreshPaused`, `indicativeUnavailable`, `marketUnavailable`, `noReferenceMid`, `feeUnknown`, `networkFeeUnread`, `recordedBeforeAllIn`, `observationBindingUnavailable`, `quoteIdUnavailable`, `stalePrice`, `staleSource`, `unknownFeeRate`, `belowMinimum`, `noFunds`, `stageCapped`, `keyDailyLimit`, `workspaceDailyLimit`, `venueDailyLimit`, `otherNetworkClass`, `quoteOnly`, `sourceUnreadable`, `beyondChildLimit`, `notReached`, `outsideBound`, `offReferencePrice`, `routeNotPricedNow`, `walletBalanceUnreadable`, `walletReadAtPlace`, `notCombinable`, `notExecutableNow`, `venueReviewing`, `notReported`, `poolTimedOut`, `finishedInLinkedOrder`, `venueRecovered`, `fundsLocationUnreadable`, `legAttemptsUnreadable`, `decoderFailed`, `invalidMagic`, `noTextLayer`.",
+        "description": "Known source reasons (status-dependent): `statementTimedOut`, `transactionTimedOut`, `statementOutcomeUnknown`, `clockUnavailable`, `assetUnsupported`, `relayDestinationFailed`, `relayOriginSwap`, `referenceUndeclarable`, `referenceNotAdmitted`, `referenceStale`, `referenceDepth`, `marketDataUnavailable`, `calibrationUnavailable`, `livePriceUnavailable`, `venueSitePricesOnly`, `venueKeyIncomplete`, `quoteExecutorUnavailable`, `noMarketPrice`, `lpQuoteUnavailable`, `venueMaintenance`, `venueTradingPaused`, `platformJurisdictionCountryRequired`, `platformJurisdictionUnavailable`, `platformJurisdictionBlocked`, `venueJurisdictionExcluded`, `workspaceJurisdictionRequired`, `jurisdictionRegionRequired`, `jurisdictionUnavailable`, `listingAged`, `listingTooOld`, `venueNoAnswer`, `venueNoAnswerIpAllowlist`, `venueKeyRefusedLikelyIpWhitelist`, `venueWithdrawalDestinationNotWhitelisted`, `quotePayloadNotPrepared`, `basicVenueAccountsUnavailable`, `billingPaymentOverdue`, `walletNotOnNetwork`, `venueAccountPathRequired`, `executionStageDisabled`, `jurisdictionUnproven`, `onboardedVenuesUnavailable`, `onchainAccountDefaultWalletRequired`, `onchainAccountDefaultWalletUnavailable`, `onchainAccountWalletRequired`, `onchainAssetDecimalsMismatch`, `onchainAssetIdentityMismatch`, `onchainAssetUnmapped`, `onchainAssetVariantFiltered`, `onchainWalletUnavailable`, `ownerSignedQuorumUnsupported`, `ownerSignedApproverKeyRequired`, `ownerSignedExternalKeyRequired`, `ownerSignedCoOwnerRequired`, `ownerSignedNoOwnerCanApprove`, `ownerSignedOwnerChangeUnavailable`, `ownerTermsApprovalUnavailable`, `signingMethodUnavailable`, `signingFactsUnreadable`, `walletSigningKindUnavailable`, `ownerSignedOwnersUnrecorded`, `ownerSignedConnectionDisconnected`, `turnkeyConnectionKeyIsRoot`, `turnkeyConnectionRootUnread`, `connectionKeyAwaitingRegistration`, `connectionKeyExpired`, `onchainCatalogueUnavailable`, `onchainDeliverToNotReceivingWallet`, `onchainDeliverToUnverified`, `onchainMarketsUnavailable`, `onchainMarketCatalogUnreadable`, `onchainMarketNetworkMissing`, `onchainMarketVariantRequired`, `onchainMarketTokenRequired`, `onchainSiteNetworkUnreadable`, `onchainWalletNetworkUnreadable`, `onchainWalletInactive`, `onchainWalletNotLinked`, `onchainWalletNotUsable`, `onchainWalletPickAmbiguous`, `onchainWalletWrongNetwork`, `serviceAccountSponsorNotCurrent`, `signerLacksRight`, `walletTradeRightUnavailable`, `signingGrantAmbiguous`, `signingGrantExpired`, `nativeGrantExpiryReapprovalRequired`, `nativeBalanceUnavailable`, `solanaFinalityUnavailable`, `tronSolidBlockUnavailable`, `signingGrantPolicyUnreadable`, `signingGrantPolicyChecking`, `signingGrantRequired`, `signingGrantTokenNotKept`, `signingGrantTokenNotPayable`, `solverChainUnready`, `walletNetworkMismatch`, `walletNotUsableByYou`, `walletNotVerifiedForAce`, `venueInventoryNotLive`, `walletNotWhitelisted`, `withdrawalNetworkUnsupported`, `rateLimitCapacityExhausted`, `ratePacerCapacityExhausted`, `egressLedgerUnavailable`, `nonceStateUnavailable`, `nonceGateCapacityExhausted`, `nonceKeyCapacityExhausted`, `nonceExhausted`, `accountFeeUnavailable`, `noAccount`, `accountFeeUnusable`, `makerFeeNotReported`, `makerFeeUnreadable`, `comparisonCostsUnavailable`, `otherNetwork`, `connectionListingUnavailable`, `feeUnverified`, `feeStale`, `feeBindingChanged`, `feeCheckUnavailable`, `feeBelowCharged`, `noPool`, `poolBelowFloor`, `poolFloorUnread`, `poolStateUnread`, `poolFloorUnreadable`, `networkNotServed`, `noPrice`, `noSize`, `notFilled`, `bookUnavailable`, `venueBookEmpty`, `feedDown`, `socketReadFailed`, `socketClosed`, `subscribeRefused`, `heartbeatMissed`, `venueUnqualified`, `venueSiteUnqualified`, `rateBudget`, `readOnView`, `focusRoomReserved`, `hotCapReached`, `hotCapOverflow`, `notYetPublished`, `noRoute`, `connectedOnOtherNetworkClass`, `networksNotServed`, `noTradingWalletOnNetwork`, `noRecentQuote`, `boardUnavailable`, `warming`, `conflated`, `priceArithmetic`, `priceSourceNone`, `referenceMidUnavailable`, `noPricingIdentity`, `referenceUnavailable`, `referenceTimedOut`, `referenceNotPositive`, `ammReferenceUnavailable`, `ammBlockStale`, `ammRegistryUnavailable`, `marketCoreContended`, `ownOrdersUnreadable`, `ownOrdersBeyondBound`, `noFilledPoint`, `ammStateViewMissing`, `chainFeedBehind`, `poolNotFollowed`, `ammObservationTimedOut`, `ammObservationUnavailable`, `outsideReferenceBand`, `depthExhausted`, `pastPriceStop`, `probeFailed`, `probeNotRead`, `variantReferenceUnavailable`, `referencePolicyMissing`, `accountSetupIncomplete`, `admissionUnavailable`, `advancedAccountEligibilityUnavailable`, `advancedAccountStateInconsistent`, `advancedConnectionDisabled`, `advancedConnectionNotConfigured`, `advancedConnectionPaused`, `advancedSettlementNeedsVerification`, `advancedModeDisabled`, `advancedNotAvailableForAccount`, `advancedNotEnabledForAccount`, `allowanceUnavailable`, `gasPriceUnavailable`, `chainUnknown`, `assetCatalogueUnavailable`, `venuePolicyRefused`, `fastAllowanceExceeded`, `routeCapacityExceeded`, `networkNotCarried`, `transferWalletRequired`, `walletBrowserSigningEvmOnly`, `apiKeyAdvancedWalletUnsupported`, `apiKeyOrganisationWalletScopeRequired`, `grantCapExceeded`, `sizeAboveLimit`, `amountAboveMaximum`, `amountBelowMinimum`, `belowVenueMinimum`, `slippageUnderPrecision`, `priceOutsideVenueBand`, `venueRulesUnread`, `amountUnreadable`, `amountsUnreadable`, `askFirst`, `authorityUnavailable`, `automationNeverAsks`, `availabilityUnreadable`, `backgroundNeverAsks`, `balanceUnreadable`, `cold`, `stale`, `notObserved`, `defaultsUnavailable`, `walletHasNoAddress`, `walletUnavailable`, `bondAmountUnreadable`, `bondAssetUnreadable`, `bridgeFeeShareTooHigh`, `catalogueUnavailable`, `networkFamilyUnknown`, `networkNotRecorded`, `clientSessionRequired`, `clockUnreadable`, `compositesOff`, `comingSoon`, `connectionChanged`, `connectionRevoked`, `corridorInvalid`, `venueKeyRequired`, `quarantined`, `parityMismatch`, `ownKeyQuotesOnly`, `routesNotRead`, `publicRate`, `grossOfAccountFee`, `aged`, `settledBlock`, `viewLag`, `syncReadDeadlineExceeded`, `agedOut`, `rateLimited`, `pacerRefused`, `credential`, `deadlineExceeded`, `defaultsLoading`, `deliverToCalldataUnsupported`, `deliverToTagUnsupported`, `deliverToNotPermitted`, `deliverToUnreadable`, `tradingPermissionRequired`, `directPatienceHarvest`, `economicallyInferior`, `exactAmountConflictsWithCard`, `exactAmountConflictsWithQuote`, `exactOutputDeliveryUnsupported`, `exactOutputEstimateUnavailable`, `baseSizingPriceUnavailable`, `baseSizingGridUnavailable`, `nearestStepUnavailable`, `baseSizingOutsideBounds`, `exactRouteHypothesisUnavailable`, `expiredOnArrival`, `expiryUnknown`, `feeUnreadable`, `filteredOut`, `firmAskRefused`, `firmAskPermissionTimedOut`, `firmAskFundsTimedOut`, `firmAskPreparationTimedOut`, `quotePreparationFailed`, `venueKeyRefused`, `venueMarketOffline`, `venueError`, `firmAskAdmissionTimedOut`, `quoteValidationTimedOut`, `quoteNotAvailable`, `venueQuotingStopped`, `venueQuotingDisabled`, `venueAccountQuotesNotSetUp`, `venueAccountProfileUnavailable`, `venueMarketDisabled`, `amountNotAccepted`, `sideNotAccepted`, `amountAssetNotAccepted`, `amountPrecisionUnsupported`, `amountOffIncrement`, `venueQuoteFailed`, `venueRefusedUnlisted`, `venueOutcomeIndeterminate`, `venueRefusedRateLimit`, `venueBodyUnreadable`, `venueResponseUnmapped`, `venueRateLimited`, `workspaceCardReads`, `venueThrottled`, `venueBlocked`, `sizeRefusedBefore`, `automaticShareSpent`, `providerEgressRequestInvalid`, `venueQuoteAdmissionExpired`, `placementSignedPastDeadline`, `quoteIdentityConflict`, `symbolUnsupported`, `marketSymbolAmbiguous`, `marketRulesUnreadable`, `firmAskPrincipalRequired`, `indicativeRequested`, `freshnessUnknown`, `workspacePolicyUnavailable`, `defaultSlippageUnavailable`, `fundingWindow`, `insufficientLiquidity`, `venueRelationship`, `venueRelationshipUnavailable`, `lpUnknown`, `mfaEnrolmentRequired`, `mfaRequired`, `minimumUnverified`, `mixedNetworks`, `netReceivedUnavailable`, `networkUnrecorded`, `noAddress`, `noCard`, `noFetcher`, `noInventory`, `noLaneForPair`, `noLegs`, `noOnChainCorridor`, `noPlannedVenue`, `noQuote`, `noRpc`, `notConnected`, `notEligible`, `notExecutable`, `orderPayloadMissing`, `outsideTopComposites`, `pairUnmapped`, `sellNetworkInvalid`, `permissionsUnreadable`, `credentialExpired`, `placeOrderNotPermitted`, `prefundingMarkerUnreadable`, `prefundingRequired`, `indicative`, `firmQuoteOnRequest`, `firmQuoteTooShort`, `timeoutTooShort`, `rarelyBestAtSize`, `declinesPair`, `typeNotRequested`, `notTrade`, `venueWithdrawn`, `priceOnRequest`, `sharedPriceNotIssued`, `sharedPriceNotLicensed`, `priceStreamNotRunning`, `priceOutOfRange`, `priceProtectionInvalid`, `pricingBookOnly`, `productNotQuoted`, `protocolNetworkMissing`, `providerFeeTreatmentUnknown`, `providerSiteUnrecorded`, `quoteIdUnissuable`, `quoteNotHeld`, `quoteStoreUnavailable`, `buyNetworkInvalid`, `buyAmountUnsupported`, `exactOutputDebitUnavailable`, `pairNotServed`, `assetVersionNotPriced`, `tokenVersionNotRouted`, `deliveryContractUnverifiable`, `exclusiveFillerUnsupported`, `accountFundingReadUnverified`, `quoteReconfirmationRequired`, `quoteRejected`, `venueMarketsUnavailable`, `discoveryNotRead`, `discoveryNotScheduled`, `discoveryFailed`, `discoveryStale`, `discoveryRegistryChanged`, `venueMarketsStale`, `venueAnsweredAfterQuoteWindow`, `venueQuoteSendWindowClosed`, `venueAnswerMismatch`, `venueQuoteIntentMismatch`, `payExactUnsupported`, `receiveWalletNotServed`, `referenceMidUnreadable`, `referencePriceUnavailable`, `referencePriceMissing`, `registryUnavailable`, `releaseRecheckUnavailable`, `requestUnbuildable`, `routeCostUnreadable`, `routeLegAssetUnknown`, `routeLegNetworkUnknown`, `routeLegUnnamed`, `routeLegUnplanned`, `routeNotOrderable`, `routeUnavailable`, `secondFactorUnreadable`, `shortfallUnmeasured`, `shortfallUnreadable`, `singleNetworkVenue`, `siteNetworkUnreadable`, `sizeNotEligible`, `submitOrderBlocked`, `takerOnboardingIncomplete`, `tierNotQuoted`, `tradingPaused`, `tradePaused`, `lpRelationshipPausedByCounterparty`, `lpRelationshipPausedByLp`, `signedInMember`, `walletRead`, `walletAccountMissing`, `walletNetworks`, `signerAuthority`, `linkWrite`, `linkSnapshot`, `venueConnections`, `venueConnectionStorageUnavailable`, `venueConnectionAuthorityUnavailable`, `venueDataStale`, `venueDeclined`, `venueNotConnected`, `venueNotEnabledForWorkspace`, `venueNotListed`, `venueTradeKeyUnavailable`, `venueTradeScopeRequired`, `venueTradeUnreadable`, `venueUnavailable`, `clientSignedVenueUnsupported`, `signingWalletNetworkUnsupported`, `clientSignedAllowanceUnavailable`, `clientSignedNonceUnavailable`, `clientSignedStepUnavailable`, `walletRefused`, `withdrawalFeeUnread`, `routeNotGranted`, `apiKeyOrganisationWalletNotGranted`, `apiKeyOrganisationWalletNetworkNotGranted`, `walletAccessPolicyUnavailable`, `balanceAvailabilityUnconfirmed`, `bankDestinationUnavailable`, `assetNotTrading`, `assetNotCarried`, `priceImpactTooHigh`, `receivingWalletNotEnabled`, `tradingLinkSnapshotChanged`, `tradingLinkSnapshotUnavailable`, `networkReadUnavailable`, `venueQuoteUnreadable`, `unwrapAboveDailyCap`, `unwrapAboveTradeCap`, `venueNotEnabled`, `laneCannotCarryOrder`, `askLimitReached`, `balanceMeaningUnconfirmed`, `organisationWalletRequired`, `connectionNotConfigured`, `deliveryAccountNetworkUnavailable`, `deliveryAccountUnavailable`, `destinationCannotSendOnChain`, `dexReferencePriceUnavailable`, `firmQuoteLimited`, `fundingAccountNetworkUnavailable`, `ledgerBalanceInsufficient`, `ledgerBalanceUnavailable`, `ledgerAccountNotFound`, `ledgerControllerMismatch`, `ledgerControllerHosted`, `ledgerSiteUnsupported`, `fundingAccountUnavailable`, `insufficientDepth`, `outsideTolerance`, `firmAfterApproval`, `firmTermsMismatch`, `firmAskedOnAnotherCorridor`, `firmAttemptUnrecorded`, `poolPriceHeld`, `poolReadOnRequest`, `poolStarting`, `poolIdle`, `belowObservedSize`, `priceAboveReference`, `missingPermission`, `needsNativeGas`, `needsWallet`, `notPriced`, `payInTermsUnavailable`, `tradeCapRetired`, `executionStopped`, `executionStopsUnavailable`, `platformFeeRateUnavailable`, `pricingBookPairUnserved`, `settlementDeclarationUnavailable`, `settlementNotAvailable`, `timedOut`, `timedOutBeforeSend`, `tradingSourceNetworkUnavailable`, `tradingSourceNotLinked`, `advancedPaysFromExternalWallet`, `walletOwnershipUnproven`, `tradingWalletCapReached`, `lpNotMaking`, `venueEnablementRechecking`, `venueEnablementUnavailable`, `venueListingTimedOut`, `venuePoliciesUnavailable`, `venuePaused`, `walletNotWhitelistedForAsset`, `walletBlacklisted`, `venuePriceInvalid`, `priceOutOfBand`, `venuePrefundUnavailable`, `venueDailyLimitReached`, `eligibilityUnverifiable`, `walletBalanceInsufficient`, `walletFundsInsufficient`, `allowanceInsufficient`, `walletTokenAccountFrozen`, `amountInAboveMaximum`, `amountOutBelowMinimum`, `venueFeeBalanceInsufficient`, `transferFeeTokenUnsupported`, `venueParticipantUnavailable`, `pricingWalletUnavailable`, `walletPolicyUnsupported`, `destinationNotGranted`, `signingGrantNativeOnly`, `quoteRejectedCreditLine`, `quoteRejectedInsufficientBalance`, `walletGateUnreadable`, `policyBlocked`, `treasuryPolicyApprovalRequired`, `destinationTagRequired`, `destinationTagMismatch`, `destinationTagInvalid`, `venueAccountUnread`, `laneNotEnabled`, `creditReadUnavailable`, `creditHoldNotRecorded`, `venueBalanceReadUnavailable`, `exactOutputFirmAskUnsupported`, `exactOutputNativePayUnsupported`, `termsFirstNativeUnsupported`, `grantEndsBeforeVenueFunding`, `jurisdictionNotServed`, `pairUnsupported`, `requesterJurisdictionUnknown`, `venueAccountHasNoKey`, `venueAssessmentRequired`, `venueKeyRefusedPermissionMissing`, `venueConnectionInvalid`, `venueReenableRequiresNewCredentials`, `balanceNotObserved`, `notPermitted`, `balanceNotPermitted`, `walletBusy`, `gasUnchecked`, `gasNotRead`, `walletRegistrationNotRead`, `deliveryNetworkNotRead`, `catalogueWaitStateUnavailable`, `routeUpgrading`, `creditOnly`, `quoteAuthorityUnavailable`, `venueRoutingOff`, `venueRoutingStateUnavailable`, `sourcePolicyRefused`, `routerPolicyNotAttached`, `routerPolicyUnverified`, `priceStreamKeyRejected`, `venueRequestsRefused`, `priceStreamNotOpen`, `priceStreamStale`, `priceStreamWarming`, `pairNotStreamed`, `tokenListingUnavailable`, `feedEnded`, `chainReorganized`, `priceUnavailable`, `refreshRefused`, `autoRefreshPaused`, `indicativeUnavailable`, `marketUnavailable`, `noReferenceMid`, `feeUnknown`, `networkFeeUnread`, `recordedBeforeAllIn`, `observationBindingUnavailable`, `quoteIdUnavailable`, `stalePrice`, `staleSource`, `unknownFeeRate`, `belowMinimum`, `noFunds`, `stageCapped`, `keyDailyLimit`, `workspaceDailyLimit`, `venueDailyLimit`, `otherNetworkClass`, `quoteOnly`, `sourceUnreadable`, `beyondChildLimit`, `notReached`, `outsideBound`, `offReferencePrice`, `routeNotPricedNow`, `walletBalanceUnreadable`, `walletReadAtPlace`, `notCombinable`, `notExecutableNow`, `venueReviewing`, `notReported`, `poolTimedOut`, `finishedInLinkedOrder`, `venueRecovered`, `fundsLocationUnreadable`, `legAttemptsUnreadable`, `decoderFailed`, `invalidMagic`, `noTextLayer`.",
         "x-extensible-enum": true
       },
       "AssetAmountDisplayDecimal": {
@@ -11228,7 +11266,7 @@
       },
       "QuoteSourceFixSwitchWallet": {
         "type": "object",
-        "description": "Pay from another wallet: `candidates` lists the fitting wallets linked to the venue account on the pay network, default first; ask again naming one.\n\n<details><summary>Rules</summary>\n\nOmitted when none is known.\n\n</details>",
+        "description": "Pay from another wallet: `candidates` lists the wallets this source takes on the pay network, the venue account's default first; ask again naming one.\n\n<details><summary>Rules</summary>\n\nOmitted when none is known.\n\n</details>",
         "required": [
           "kind"
         ],
@@ -11245,7 +11283,7 @@
             "items": {
               "$ref": "#/components/schemas/QuoteWalletCandidate"
             },
-            "description": "Linked wallets on the card's pay network that fit it, the venue account's default first."
+            "description": "The wallets on the pay network this source takes: those linked to the venue account, and for an Advanced source the member's own personal wallets too.\n\n<details><summary>Rules</summary>\n\nA card lists those that fit it.\n\n</details>"
           }
         },
         "title": "Switch wallet"
@@ -11685,7 +11723,7 @@
       },
       "QuoteSourceFixEnableWalletNetwork": {
         "type": "object",
-        "description": "Switch `network` on for the wallet `walletId`: it isn't enabled there, so it can't pay this card. Ask again once it is on.",
+        "description": "Switch `network` on for the wallet `walletId`: it isn't enabled there, so it can't pay this card, or receive what it buys.\n\n<details><summary>Rules</summary>\n\nAsk again once it is on.\n\n</details>",
         "required": [
           "walletId",
           "network",
@@ -11706,6 +11744,10 @@
           "network": {
             "$ref": "#/components/schemas/Caip2Chain",
             "description": "CAIP-2 network to switch on."
+          },
+          "who": {
+            "$ref": "#/components/schemas/WorkspacePermission",
+            "description": "Who switches it on: `manage_wallets` for a wallet of the workspace.\n\nAbsent for the caller's own personal wallet, and where whose wallet it is was not read."
           }
         },
         "title": "Enable wallet network"
@@ -13085,14 +13127,6 @@
             "label": "Read members",
             "description": "Read workspace members and member compliance."
           },
-          "companies_read": {
-            "label": "Read companies",
-            "description": "Read the companies the workspace manages and its sub-workspaces."
-          },
-          "companies_write": {
-            "label": "Write companies",
-            "description": "Create sub-workspaces."
-          },
           "solvers_read": {
             "label": "Read solvers",
             "description": "Read LP solver configuration and runtime status."
@@ -13119,7 +13153,7 @@
           },
           "customers_write": {
             "label": "Write customers",
-            "description": "Create, change, suspend and close the workspace's customers."
+            "description": "Create, change, pause and close the workspace's customers."
           },
           "customer_wallets_read": {
             "label": "Read customer wallets",

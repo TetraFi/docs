@@ -316,10 +316,10 @@ function errorCodesPage() {
   };
   const AREAS = [
     ['Requests, keys and access', 'Malformed requests, credentials, request signing, permissions, workspaces, idempotency, paging and batch reads.', [
-      'ABILITY', 'ACCESS', 'ACCOUNT_KEY', 'API_KEY_ID', 'API_KEY_UNAVAILABLE', 'AUTH', 'AUTHORIZATION', 'BATCH', 'CALLER', 'CATEGORY', 'CHANNEL',
+      'ABILITY', 'ACCESS', 'ACCOUNT_KEY', 'API_KEY_ID', 'ASSURANCE', 'API_KEY_UNAVAILABLE', 'AUTH', 'AUTHORIZATION', 'BATCH', 'CALLER', 'CATEGORY', 'CHANNEL',
       'CREDENTIAL', 'CSV', 'CURSOR', 'CODE', 'CUSTOM_ROLE', 'CUSTOMER_STANDING', 'INVITATION', 'MEMBERS', 'SANDBOX_KEY',
       'EMAIL', 'EXPORT', 'FORBIDDEN', 'IDEMPOTENCY', 'IDEMPOTENT', 'INCLUDE', 'INSUFFICIENT_PERMISSION', 'INSUFFICIENT_SCOPE',
-      'INSUFFICIENT_WORKSPACE_PERMISSION', 'INTEGRATION', 'INVALID', 'IP', 'JWT', 'KEY', 'METADATA', 'METHOD', 'MFA', 'MISSING',
+      'INSUFFICIENT_WORKSPACE_PERMISSION', 'INTEGRATION', 'INVALID', 'IP', 'KEY', 'METADATA', 'METHOD', 'MFA', 'MISSING',
       'LIMIT', 'MEMBER', 'NOT', 'ON_BEHALF_OF', 'PROGRAMMATIC', 'RATE', 'READ_REFRESH', 'REPLAY', 'REQUEST_BODY_TOO_LARGE', 'REQUEST_UNPROCESSABLE', 'RESOURCE', 'RETURN_URL', 'SCHEMA', 'SCOPE',
       'SECOND_FACTOR', 'SECOND_PROOF', 'SERVICE_ACCOUNT', 'SESSION', 'SIGNED_KEY', 'STAFF_WORKSPACE', 'STEP_UP', 'SUB', 'SUBSCRIPTION', 'TOKEN', 'UNSUPPORTED', 'USER', 'VALIDATION', 'WORKSPACE', 'WORKSPACES',
       'WS']],
@@ -330,13 +330,13 @@ function errorCodesPage() {
     ['Orders', 'Placing, following and cancelling an order: protection, slippage, time in force, limits, caps, the source it trades from and its execution.', [
       'BOOK', 'LIST_REPLACE', 'PLACEMENT', 'STANDING_ORDER', 'MAPPING', 'NOTIONAL',
       'ABOVE', 'ACCEPT', 'ADJUST', 'ADVANCED', 'ARCHIVED_ATTEMPT', 'AUTOMATION', 'BELOW', 'BROWSER', 'CANCEL', 'CLIENT', 'DEFAULT_SLIPPAGE', 'DEV_MAINNET', 'DIRECT', 'END', 'EXECUTION', 'EXPIRE',
-      'EXPIRY', 'FIRM', 'FOK', 'HELD', 'HIGH', 'IOC', 'LIST_LEGS', 'REFUSAL', 'REPLACE', 'SYSTEM', 'TRAILING', 'TRIGGER', 'TWAP', 'WORKING',
+      'EXPIRY', 'FILL', 'FIRM', 'FOK', 'HELD', 'HIGH', 'IOC', 'LIST_LEGS', 'REFUSAL', 'REPLACE', 'SYSTEM', 'TRAILING', 'TRIGGER', 'TWAP', 'WORKING',
       'INSUFFICIENT_BALANCE', 'INSUFFICIENT_LIQUIDITY', 'INSUFFICIENT_LP_BALANCE', 'LAST_LOOK', 'LEGACY', 'LEVEL', 'MARKET', 'MIN', 'NEAR_INTENTS', 'OPENED', 'OPERATION', 'ORDER', 'OWN_ORDER',
       'PERIOD', 'PILOT', 'POST_ONLY', 'PREFLIGHT', 'PRICE', 'PROTECTION', 'QUANTITY', 'RECORDED', 'RECOVERY', 'REFIRM', 'REMAINDER', 'REPLACEMENT',
-      'REPRICING', 'RESTING', 'RETRY', 'REVIEW', 'ROUTE', 'SELF', 'SMART_ROUTING', 'SOURCE', 'STRAY_ORDER', 'SUBMIT', 'SWAP', 'TIME_IN_FORCE', 'TOO_MANY_OPEN_ORDERS', 'TRADING',
+      'REPRICING', 'RESTING', 'RETRY', 'REVIEW', 'ROUTE', 'SELF', 'SLIPPAGE', 'SMART_ROUTING', 'SOURCE', 'STOP', 'STRAY_ORDER', 'SUBMIT', 'SWAP', 'TIME_IN_FORCE', 'TOO_MANY_OPEN_ORDERS', 'TRADING',
       'TRANSPORT', 'VENUE_ACCOUNT_ORDER_PLACING', 'UNCONFIRMED_SHARE', 'VENUE_QUOTE', 'WORKSPACE_SLIPPAGE']],
     ['Signing and grants', 'Signing grants, wallet signatures, signed steps and owner authorizations.', [
-      'EIP712', 'EXPIRED', 'FUNDER', 'GRANT', 'NATIVE', 'OWNER', 'PERMIT', 'RELEASE', 'SIGNATURE', 'SIGNED', 'SIGNER', 'SIGNING',
+      'EIP712', 'EXPIRED', 'FUNDER', 'GRANT', 'NATIVE', 'OWNER', 'PERMIT', 'RELEASE', 'SIGN', 'SIGNATURE', 'SIGNED', 'SIGNER', 'SIGNING',
       'PREPARATION', 'STEP', 'TRADER']],
     ['Venues and accounts', 'Connecting and reading venue and LP accounts, onboarding and company details.', [
       'ALLOWLIST', 'DESTINATIONS', 'FIX', 'INDEPENDENT', 'MECHANISM', 'PERMISSION_DISABLED', 'VERIFICATION', 'PUBLIC_RFQ', 'CURRENT_ACCOUNT',
@@ -346,7 +346,7 @@ function errorCodesPage() {
       'API_KEY_ORGANISATION_WALLET', 'API_KEY_WALLET', 'AUTO', 'CUSTODIAN', 'CUSTODY', 'DELEGATION', 'DESTINATION', 'ONCHAIN', 'OWNERSHIP', 'PERSONAL', 'TARGET',
       'WALLET']],
     ['Funding, balances and treasury', 'Funding shortfalls, pay-ins, deposits, withdrawals, bank and fiat legs, and fees.', [
-      'BALANCE', 'BANK', 'DEPOSIT', 'FEE', 'FIAT', 'FUNDING', 'LINKED_BANK', 'MOVEMENT', 'MOVEMENTS', 'PAY', 'PAYOUT', 'INSUFFICIENT_AVAILABLE', 'OCCURRENCE', 'PAYMENT', 'REMINDER', 'REMINDERS', 'SEND_AT', 'TESTNET', 'TREASURY', 'WHITELIST', 'WITHDRAWAL']],
+      'BALANCE', 'BANK', 'DEPOSIT', 'FEE', 'FIAT', 'FUNDING', 'LINKED_BANK', 'MOVEMENT', 'MOVEMENTS', 'PAY', 'PAYOUT', 'INSUFFICIENT_AVAILABLE', 'OCCURRENCE', 'PAYMENT', 'PLATFORM_FEE', 'REMINDER', 'REMINDERS', 'SEND_AT', 'TESTNET', 'TREASURY', 'WHITELIST', 'WITHDRAWAL']],
     ['Settlement, credit and trades', 'Settlement windows and obligations, credit, the ledger and trade records.', [
       'CREDIT', 'DEFERRED', 'LEDGER', 'RECORDS', 'RUN', 'SETTLEMENT', 'TRADE', 'VIEW_CREDIT']],
     ['Webhooks', 'Creating, testing and redelivering webhook endpoints.', ['MAX_WEBHOOKS', 'WEBHOOK']],
@@ -358,7 +358,7 @@ function errorCodesPage() {
       'RPC', 'SERVICE_BUSY', 'SERVICE_UNAVAILABLE', 'STORAGE', 'SYNC', 'TYCHO_HOSTED_ENDPOINT', 'UPSTREAM']],
     ['Other execution', 'Route continuations, server-side source execution and escrow settlement, mostly Advanced, which is not open yet.', [
       'ON_CHAIN', 'PROCESS', 'RECEIPT', 'SVM',
-      'CONTINUATION', 'COUNTERPARTY_ROUTER', 'DELEGATED', 'DEPLOYMENT', 'PROGRAMMABLE', 'ROUTER', 'SOLANA']],
+      'CONTINUATION', 'COUNTERPARTY_ROUTER', 'DELEGATED', 'DEPLOYMENT', 'PROGRAMMABLE', 'ROUTER', 'SOLANA', 'SOLVER']],
   ];
   const owner = new Map();
   for (const [index, [, , prefixes]] of AREAS.entries()) for (const prefix of prefixes) {

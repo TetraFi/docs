@@ -73,7 +73,7 @@ const CAPABILITIES = ranked({
 });
 const READY = {
   bookAccountsEnabled: true, marketTriggers: 'available', workspaceId: IDS.workspace, workspaceType: 'broker', platformStatus: 'active',
-  account: { kycStatus: 'verified', walletVerifiedCount: 2, sanctionsScreening: 'clear' },
+  account: { kycStatus: 'verified', walletVerifiedCount: 2 },
   workspace: { nameScreening: 'clear', kybStatus: 'approved', kybRecord: { status: 'recorded', verifiedAt: '2026-07-21T06:40:00.496111Z', review: { outcome: 'none' } } },
   screening: { walletScreeningProvider: 'chainalysis', geoSource: 'edgeHeader' },
   capabilities: {

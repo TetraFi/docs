@@ -1,31 +1,36 @@
 ---
 title: "Serve users you know by wallet"
 sidebarTitle: "Wallet users"
-keywords: ["wallet user", "customer app", "reference", "wallets", "find by wallet", "WALLET_HELD_BY_ANOTHER_WORKSPACE", "WORKSPACE_FIELDS_DIFFER"]
-description: "Create a customer from a connected wallet, find it by that wallet, and check whether it may trade."
+keywords: ["wallet user", "customer app", "reference", "wallets", "find by wallet", "profile.fullName", "SCREENING_PENDING", "CAPABILITY_BLOCKED", "WALLET_HELD_BY_ANOTHER_WORKSPACE", "WORKSPACE_FIELDS_DIFFER"]
+description: "Create a customer from a connected wallet, price for it, give its name, and place its first order."
 ---
 
 import JourneyScript from '/snippets/journey-script.mdx';
 import WalletCreate from '/snippets/samples/journey-wallet-integrator-wallet-create.mdx';
 import WalletFind from '/snippets/samples/journey-wallet-integrator-wallet-find.mdx';
 import WalletHeld from '/snippets/samples/journey-wallet-integrator-wallet-held.mdx';
-import Standing from '/snippets/samples/journey-wallet-integrator-standing.mdx';
+import NameDue from '/snippets/samples/journey-wallet-integrator-name-due.mdx';
+import Price from '/snippets/samples/journey-wallet-integrator-price.mdx';
+import OrderRefused from '/snippets/samples/journey-wallet-integrator-order-refused.mdx';
+import Name from '/snippets/samples/journey-wallet-integrator-name.mdx';
+import NameClear from '/snippets/samples/journey-wallet-integrator-name-clear.mdx';
+import Order from '/snippets/samples/journey-wallet-integrator-order.mdx';
+import OrderRead from '/snippets/samples/journey-wallet-integrator-order-read.mdx';
 
-At the end, a person who only connected a wallet to your product is a customer of your app, and you can find them by that wallet.
+At the end, a person who connected a wallet to your product is a customer of your app, and has placed an order through you.
 
 - Your customers are workspaces: the API reference calls them that, and you create and read them on `/api/v1/workspaces`.
 - An app is an integration in the API.
 
 <Warning>
-**A wallet alone is not enough to trade.** TetraFi needs the person's name before it accepts an order for them. If your product only ever knows wallets, you can't complete this journey today: you need to ask the person for their name.
-
-Quotes and orders for a customer are not open yet. The steps below work today.
+**A wallet alone is not enough to order.** You can create the customer and show it prices with only a wallet. Before its first order you must send the person's full name, which TetraFi checks. If your product only ever knows wallets, you can't complete this journey: ask the person for their name.
 </Warning>
 
 **Needs:**
 
 - `bash`, `curl`, `jq`, `uuidgen` and `openssl`.
-- A sandbox customer app whose permissions have `customers` and `customerWallets` at write, and its key ([Integrations overview](/integrations/overview)).
+- A sandbox customer app whose permissions have `customers`, `customerWallets`, `quotes` and `orders` at write, and its key ([Integrations overview](/integrations/overview)).
+- For the order: a venue your workspace has connected that gives firm quotes for the pair. Your app hedges there.
 
 The snippets are parts of one script, [`journey-wallet-integrator.sh`](https://github.com/TetraFi/docs/blob/main/samples/http/journey-wallet-integrator.sh).
 
@@ -34,6 +39,7 @@ The snippets are parts of one script, [`journey-wallet-integrator.sh`](https://g
 ```bash
 export RUN_ID=...             # new for each run
 export OTHER_CUSTOMER_ID=...  # another app's customer
+export TETRAFI_PLACE_ORDER=1  # place the last step's order
 ```
 
 <Steps>
@@ -61,12 +67,46 @@ export OTHER_CUSTOMER_ID=...  # another app's customer
     Find the customer that holds it with step 2, then keep using that one.
   </Step>
 
-  <Step title="Check whether it may trade">
-    `view=full` adds `standing`: how far the customer is verified, and which requirements are still open.
+  <Step title="See what it still needs">
+    `view=full` adds `standing`. Each entry of `requirements` says what is missing, who acts next, and which call to make.
 
-    <Standing />
+    <NameDue />
 
-    A new customer has the open requirement `SCREENING_PENDING`. A business clears it with its legal name. A person will clear it with their full name; TetraFi doesn't check people's names yet, so for now no order is accepted for a person. See [Create a customer](/integrations/customers#create-a-customer).
+    A customer with no name has one: `SCREENING_PENDING`, with `currentlyDue: ["name"]`, waiting for you. `neededFor` says it holds back `order` only.
+  </Step>
+
+  <Step title="Show it a price">
+    Name the customer in `On-Behalf-Of`, by your reference or our id. Prices don't wait for the name.
+
+    <Price />
+
+    The customer sees one price, from your app. An empty `quotes` means no venue you connected gave a firm price for this pair.
+
+    An order now is refused with `403 CAPABILITY_BLOCKED`, and nothing is sent:
+
+    <OrderRefused />
+  </Step>
+
+  <Step title="Send the person's name">
+    Send the first and last name as the person writes them. If you have them when you create the customer, send them there and skip this step. A wallet address or a login isn't a name.
+
+    <Name />
+
+    TetraFi checks it, usually within a minute; a one-word name takes longer. Read the customer until nothing is needed for `order`:
+
+    <NameClear />
+
+    Now `awaitingActionFrom` is `tetrafi`: there is nothing for you to do but wait.
+  </Step>
+
+  <Step title="Place the order">
+    A price lasts seconds, so ask for a new one, then order on it.
+
+    <Order />
+
+    The answer is `202`. Read the order until `terminal` is `true`:
+
+    <OrderRead />
   </Step>
 </Steps>
 
@@ -78,6 +118,9 @@ To rename, pause, close or erase the customer, see [Serve your customers](/integ
 | --- | --- |
 | `403 INSUFFICIENT_SCOPE` | Step 1. `details.cell` names the permission that is missing. Raise it on the app, then on the key. |
 | `409 WORKSPACE_FIELDS_DIFFER` | Step 1. The reference exists with other values, named in `details.fields`. Send the stored values, or edit the customer. |
-| `422 WORKSPACE_FIELD_INVALID` | Step 1. `details.field` names the field, such as `wallets` for an address no network accepts. |
+| `422 WORKSPACE_FIELD_INVALID` | Steps 1 and 6. `details.field` names the field, such as `wallets` for an address no network accepts, or `profile.fullName` for a value that can't be a name. |
 | `409 WALLET_HELD_BY_ANOTHER_WORKSPACE` | Step 3. Use the customer that already holds the wallet. |
-| `404 WORKSPACE_NOT_FOUND` | Step 4. The id is not one of this app's customers. |
+| `404 WORKSPACE_NOT_FOUND` | Steps 4 to 7. The id or reference is not one of this app's customers. |
+| `403 CAPABILITY_BLOCKED` | Steps 5 and 7. Read `details.capabilityBlockers`: with `currentlyDue` `name`, send the name; with `nameScreening`, wait. |
+| `409 PRICE_NO_LONGER_AVAILABLE` | Step 7. Nothing was traded. Ask for a new price. |
+| `410 QUOTE_EXPIRED` | Step 7. Ask for a new price and order sooner. |

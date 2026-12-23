@@ -1,0 +1,113 @@
+---
+title: "Serve customers you verify yourself"
+sidebarTitle: "Verified customers"
+keywords: ["broker", "customer app", "evidence", "KYC", "KYB", "verifiedCompany", "verifiedPerson", "standing", "SCREENING_PENDING", "IDENTITY_EVIDENCE_INVALID", "TRADING_PAUSED", "WORKSPACE_REFERENCE_TAKEN"]
+description: "Bring in the companies and people you already verified, record what you checked, and run them from first price to erasure."
+---
+
+import JourneyScript from '/snippets/journey-script.mdx';
+import Business from '/snippets/samples/journey-broker-business.mdx';
+import Attest from '/snippets/samples/journey-broker-attest.mdx';
+import AttestRefused from '/snippets/samples/journey-broker-attest-refused.mdx';
+import Person from '/snippets/samples/journey-broker-person.mdx';
+import Standing from '/snippets/samples/journey-broker-standing.mdx';
+import FirmNeedsCustomer from '/snippets/samples/journey-broker-firm-needs-customer.mdx';
+import Pause from '/snippets/samples/journey-broker-pause.mdx';
+import Close from '/snippets/samples/journey-broker-close.mdx';
+import Erase from '/snippets/samples/journey-broker-erase.mdx';
+import ReferenceKept from '/snippets/samples/journey-broker-reference-kept.mdx';
+
+At the end, a company and a person you verified are customers of your app, with your checks on record and nothing left to do before their first order.
+
+- You verify your customers with your own provider. TetraFi records what you checked and when, and never asks for a document.
+- TetraFi still checks each customer's name itself. Your record doesn't replace that check.
+
+**Needs:**
+
+- `bash`, `curl`, `jq`, `uuidgen` and `openssl`.
+- A sandbox customer app whose permissions have `customers`, `quotes`, `orders` and `pause` at write, and its key ([Integrations overview](/integrations/overview)).
+
+The snippets are parts of one script, [`journey-broker.sh`](https://github.com/TetraFi/docs/blob/main/samples/http/journey-broker.sh).
+
+<JourneyScript />
+
+```bash
+export RUN_ID=...  # new for each run
+```
+
+<Steps>
+  <Step title="Create a company">
+    Send your own reference, `kind: "business"` and the registered name in `profile.legalName`.
+
+    <Business />
+
+    Keep names and email addresses out of the reference: it stays on your records after the customer is erased.
+  </Step>
+
+  <Step title="Record what you verified">
+    [Record the evidence](/api-reference/compliance/create-identity-evidence): your provider, its id for the check, the date, your risk rating, and the **names** of the fields it verified. Never send their values.
+
+    <Attest />
+
+    A new record replaces the live one of the same kind. A record stops counting 365 days after `verifiedOn` unless you send `expiresAt`, so verify again before then.
+
+    A field that can't be right is refused, and nothing is recorded:
+
+    <AttestRefused />
+  </Step>
+
+  <Step title="Do the same for a person">
+    A person needs `profile.fullName`, and evidence with `subjectKind: "person"`.
+
+    <Person />
+  </Step>
+
+  <Step title="Wait until each is ready">
+    Read the customer with `view=full`. `standing.tier` says what you proved: `verifiedCompany` or `verifiedPerson`. It is a description and allows nothing by itself.
+
+    `standing.requirements` is what holds the customer back. When it is empty, nothing does.
+
+    <Standing />
+  </Step>
+
+  <Step title="Price and order">
+    A firm price is always for one customer. Without `On-Behalf-Of` it is refused:
+
+    <FirmNeedsCustomer />
+
+    With it, the calls are the same for every customer: [show a price, then place the order](/recipes/serve-wallet-users).
+  </Step>
+
+  <Step title="Pause a customer">
+    A paused customer gets no price and can't order. `details.pausedBy` says who paused it.
+
+    <Pause />
+  </Step>
+
+  <Step title="Close and erase">
+    Closing is final. Repeat the reference to confirm it.
+
+    <Close />
+
+    Then ask for the personal data to be erased, and read the request until it is `completed`:
+
+    <Erase />
+
+    The reference stays taken, so your old records never point at someone new:
+
+    <ReferenceKept />
+  </Step>
+</Steps>
+
+## Refusals in this recipe
+
+| Code | What to do |
+| --- | --- |
+| `409 WORKSPACE_FIELDS_DIFFER` | Steps 1 and 3. The reference exists with other values, named in `details.fields`. Edit the customer instead. |
+| `422 IDENTITY_EVIDENCE_INVALID` | Steps 2 and 3. Correct the field named in `details.field` and send it again. |
+| `400 ON_BEHALF_OF_REQUIRED` | Step 5. Add the header with the customer's reference or id. |
+| `403 CAPABILITY_BLOCKED` | Step 5. Read `details.capabilityBlockers`, then go back to step 4. |
+| `409 TRADING_PAUSED` | Steps 5 and 6. Resume the customer, or the app when `details.scope` is `integration`. |
+| `409 WORKSPACE_CLOSE_CONFIRMATION_MISMATCH` | Step 7. Send the reference of the customer you are closing. |
+| `409 WORKSPACE_CLOSED` | Step 5. The customer is closed for good. Create it again under a new reference. |
+| `409 WORKSPACE_REFERENCE_TAKEN` | Step 1. The reference belonged to an erased customer. Use a new one. |

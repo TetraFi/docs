@@ -219,7 +219,7 @@ if [[ -n ${SELL_ASSET:-} ]]; then
   # endregion
 
   # region journey-broker-order
-  # TetraFi hedges at your venue first. Your customer's trade is booked on that fill.
+  # TetraFi hedges at your venue first, then books your customer's trade.
   price price-business "$reference"
   order=$(take)
   headers=("Idempotency-Key: order-$RUN_ID" "On-Behalf-Of: $reference")
