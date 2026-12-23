@@ -78,7 +78,7 @@ const READY = {
   screening: { walletScreeningProvider: 'chainalysis', geoSource: 'edgeHeader' },
   capabilities: {
     view_indicative_quotes: { allowed: true }, request_quotes: { allowed: true }, submit_order: { allowed: true },
-    establish_counterparty_relationship: { allowed: true }, onboard_direct_users: { allowed: true }, execute_value_movement: { allowed: true },
+    establish_counterparty_relationship: { allowed: true }, execute_value_movement: { allowed: true },
     create_signing_authority: { allowed: true }, provision_wallet: { allowed: true },
     activate_solver: { allowed: false, blockers: [{ code: 'WORKSPACE_TYPE_UNSUPPORTED', message: 'This action is not available for this type of workspace',
       unlockStep: 'none', currentlyDue: [], estimate: 'notUnlockable' }] },
