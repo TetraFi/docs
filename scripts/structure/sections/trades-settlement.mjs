@@ -85,7 +85,7 @@ const TRADES = {
     purpose: 'List your workspace\'s trades, newest first, including trades made directly on your venue accounts.',
     useItTo: [
       'Filter by kind, settlement status, venue or time.',
-      'Export them as CSV with `format=csv`.',
+      'Export them as CSV, as a signed-in member, with `format=csv`. A key reads the pages.',
       'Page through history with `cursor`.',
     ],
     notThis: 'One trade? Use [Get trade](/api-reference/trades/get-trade).',
