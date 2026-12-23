@@ -123,6 +123,32 @@ test('scopes and app labels generate a row for every integrator operation', () =
   assert.equal(run('--check').status, 0);
 });
 
+// Catches a developer choosing an app type without knowing its calls, a call listed for the wrong type, and
+// an internal note or an unpublished route of the API's table reaching the page.
+test("an app's key gets its own list of calls, by app type", () => {
+  const { run, page, source } = fixture(scopedSpec());
+  const routes = path.join(source, 'integrator/integration-routes.json');
+  const allow = [
+    { method: 'GET', template: '/api/v1/me', cell: null, types: ['customers', 'members'], note: 'internal note' },
+    { method: 'POST', template: '/api/v1/quotes', cell: { resource: 'customer_wallets', level: 'write' }, types: ['customers'] },
+    { method: 'GET', template: '/api/v1/assets', cell: null, types: ['members'] },
+    { method: 'GET', template: '/api/v1/unpublished', cell: null, types: ['customers'] },
+  ];
+  writeFileSync(routes, JSON.stringify({ allow, refusals: [{ template: '/api/v1/session', reason: 'internal reason' }] }));
+  const synced = run();
+  assert.equal(synced.status, 0, synced.output);
+  const text = readFileSync(page, 'utf8');
+  const customer = text.split('<Accordion title="Customer app">')[1].split('</Accordion>')[0];
+  const member = text.split('<Accordion title="Member app">')[1].split('</Accordion>')[0];
+  assert.ok(customer.includes('| Get current credential<br />GET `/api/v1/me` | Any app key |'));
+  assert.ok(customer.includes('| Request quotes<br />POST `/api/v1/quotes` | `customerWallets` at write |'));
+  assert.ok(!customer.includes('/api/v1/assets'));
+  assert.ok(member.includes('/api/v1/assets') && !member.includes('/api/v1/quotes'));
+  assert.doesNotMatch(text, /internal|unpublished/);
+  writeFileSync(routes, JSON.stringify({ allow: [{ ...allow[0], types: ['partners'] }] }));
+  assert.match(run().output, /APP_ROUTES_INVALID GET \/api\/v1\/me/);
+});
+
 // Catches a generated page that search cannot find: each carries a title, a description and keywords.
 test('every generated reference page has title, description and keywords frontmatter', () => {
   const { run, site } = fixture(scopedSpec());

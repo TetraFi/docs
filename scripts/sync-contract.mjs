@@ -33,18 +33,42 @@ const check = process.argv.includes('--check');
 // any other failed read throws rather than passing for an empty contract.
 const rfqRoot = path.join(root, '..', 'tetrafi-rfq');
 const fromHead = !process.env.TETRAFI_RFQ_API_DOCS && existsSync(path.join(rfqRoot, '.git'));
-function sourceText(relative) {
-  if (!fromHead) {
-    const file = path.join(source, relative);
-    return existsSync(file) ? readFileSync(file, 'utf8') : null;
-  }
+function repoText(relative, scratchFile) {
+  if (!fromHead) return existsSync(scratchFile) ? readFileSync(scratchFile, 'utf8') : null;
   try {
-    return execFileSync('git', ['-C', rfqRoot, 'show', `HEAD:docs/api/${relative}`],
+    return execFileSync('git', ['-C', rfqRoot, 'show', `HEAD:${relative}`],
       { encoding: 'utf8', maxBuffer: 512 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (error) {
     if (/does not exist in|exists on disk, but not in/.test(String(error.stderr ?? ''))) return null;
-    throw new Error(`CONTRACT_SOURCE_UNREADABLE docs/api/${relative} at tetrafi-rfq HEAD`);
+    throw new Error(`CONTRACT_SOURCE_UNREADABLE ${relative} at tetrafi-rfq HEAD`);
   }
+}
+function sourceText(relative) {
+  return repoText(`docs/api/${relative}`, path.join(source, relative));
+}
+
+// The routes an app's own key may call, by app type, from the table the API enforces. Only its `allow`
+// rows are read: the refusals carry internal notes. Where that table lives is an internal path, so it is
+// named in the private repository beside the leak terms; a scratch source keeps the table beside the spec.
+function appRoutes() {
+  let relative = null;
+  if (fromHead) {
+    relative = JSON.parse(readFileSync(path.join(root, '..', 'tetrafi-docs', 'public-site', 'contract-sources.json'), 'utf8')).appRoutes;
+    if (!relative) throw new Error('APP_ROUTES_SOURCE_UNNAMED contract-sources.json has no appRoutes');
+  }
+  const text = repoText(relative, path.join(source, 'integrator/integration-routes.json'));
+  if (text === null) {
+    if (fromHead) throw new Error(`APP_ROUTES_MISSING ${relative} at tetrafi-rfq HEAD`);
+    return null;
+  }
+  const { allow } = JSON.parse(text);
+  for (const row of Array.isArray(allow) ? allow : [{}]) {
+    if (!row.method || !row.template || !row.types?.length || row.types.some((type) => !['customers', 'members'].includes(type)) ||
+        (row.cell !== null && !(row.cell?.resource && ['read', 'write'].includes(row.cell.level)))) {
+      throw new Error(`APP_ROUTES_INVALID ${row.method} ${row.template}`);
+    }
+  }
+  return allow;
 }
 
 // Every generated page carries the same frontmatter a hand-written guide does: its title, a one-sentence
@@ -802,6 +826,36 @@ function permissionsPage() {
     const text = labels && Object.hasOwn(labels, scope) ? unfold(labels[scope]?.description) : undefined;
     return typeof text === 'string' && text.trim() ? cell(text) : '';
   };
+  // What an app's own key may call: the published operations of the API's route table, one list per app type.
+  const nameless = (route) => route.replace(/\{[^}]*\}/g, '{}');
+  const appAllowed = appRoutes();
+  const appRow = (op) => {
+    const { cell: needs } = appAllowed.find((entry) => entry.method === op.method && nameless(entry.template) === nameless(op.route));
+    const resource = needs?.resource.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
+    return `| ${endpointName(op.method, op.route)}<br />${op.method} ${code(op.route)} | ${needs ? `${code(resource)} at ${needs.level}` : 'Any app key'} |`;
+  };
+  const appCalls = (type) => {
+    const allowed = new Set(appAllowed.filter((entry) => entry.types.includes(type)).map((entry) => `${entry.method} ${nameless(entry.template)}`));
+    return operations.filter((op) => allowed.has(`${op.method} ${nameless(op.route)}`)).sort((a, b) => tags.indexOf(a.tag) - tags.indexOf(b.tag) || byRoute(a, b));
+  };
+  const appSection = !appAllowed ? [] : [
+    "## Calls an app key can make",
+    '',
+    "The key of an [app](/integrations/overview) can make only the calls listed for its type. The app and the key both need the permission shown. Any other call on this page is refused with `403 INTEGRATION_ROUTE_NOT_ALLOWED` or `403 ASSURANCE_REQUIRED`. A customer app's pricing calls are in [Charge your customers a markup](/monetize).",
+    '',
+    '<AccordionGroup>',
+    ...[['customers', 'Customer app'], ['members', 'Member app']].flatMap(([type, title]) => [
+      `<Accordion title="${title}">`,
+      '',
+      '| Call | App permission |',
+      '| :--- | :--- |',
+      ...appCalls(type).map(appRow),
+      '',
+      '</Accordion>',
+    ]),
+    '</AccordionGroup>',
+    '',
+  ];
   return { page: [
     ...heading,
     'Each API operation below lists the API-key scopes it needs. A key names its scopes when you create it ([Authentication](/authentication#permissions)); each scope is `<resource>_read` or `<resource>_write`.',
@@ -810,7 +864,7 @@ function permissionsPage() {
     '| :--- | :--- |',
     '| Two scopes in one cell | The key needs both. |',
     '| Scopes joined by “or” | Either set is enough. |',
-    '| **None** | Any valid key may call it; it still needs authentication. |',
+    `| **None** | Any valid key may call it; it still needs authentication.${appAllowed ? " An app's key also needs the call on [its own list](#calls-an-app-key-can-make)." : ''} |`,
     '| **Session only** | Signed-in app users only; an API key is refused. |',
     '| **No API key required** | Called without an API key; the request carries its own credentials. |',
     '',
@@ -821,6 +875,7 @@ function permissionsPage() {
     '| :--- | :--- | :--- |',
     ...listedScopes.map((scope) => `| ${code(scope)} | ${permission(scope)} | ${described(scope)} |`),
     '',
+    ...appSection,
     '## Operations',
     '',
     'Open an area to see what each of its operations needs.',
