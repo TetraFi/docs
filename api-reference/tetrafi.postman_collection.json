@@ -859,6 +859,59 @@
       "response": []
     },
     {
+      "name": "Decide order review",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "<Idempotency-Key>",
+            "disabled": false,
+            "description": "Required. Repeating the same key and body answers the first answer again and writes nothing twice; another body under the same key is 409 IDEMPOTENCY_CONFLICT."
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "description": "Decide an order's review\n\nMarks a working order's missing stop (`review.reason` `stopLost`) handled: you have dealt with the position left without a stop. It records who and when in the order's events (`reviewHandled`, with the amount the review stated then) and clears only that cause: funds, status and fills are unchanged, and any other review cause stays with what it blocks. A later loss larger than the one handled flags the order again. Needs the right to trade the order (`PlaceOrder`; an API key also `orders:write`). The answer is the order as it reads now.",
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/orders/:orderId/decisions",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "orders",
+            ":orderId",
+            "decisions"
+          ],
+          "variable": [
+            {
+              "key": "orderId",
+              "value": "<orderId>",
+              "description": "The identifier accepted by `GET /orders/{orderId}`"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"decision\": \"<decision>\",\n  \"reason\": \"<reason>\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
       "name": "List order fills",
       "request": {
         "method": "GET",
@@ -1216,16 +1269,16 @@
               "description": "Optional: connected (default), the sources the workspace may use; all adds every public book as access reference, outside the merged book. [Rules](https://tetrafi.mintlify.app/search/price-books#sources)"
             },
             {
-              "key": "executable",
-              "value": "<executable>",
+              "key": "priceKind",
+              "value": "<priceKind>",
               "disabled": true,
-              "description": "Optional: any (default) merges every live source; now merges only sources that execute now at their prices. sources always lists all. [Rules](https://tetrafi.mintlify.app/search/price-books#the-merged-book)"
+              "description": "Optional, comma-separated firm, executable, estimate: merges only live sources of those kinds (default: every kind, unavailable included). \"Firm only\" is priceKind=firm,executable; a route joins only when estimate is asked for. sources always lists all. The retired key executable is refused (INVALID_REQUEST). [Rules](https://tetrafi.mintlify.app/search/price-books#the-merged-book)"
             },
             {
               "key": "aggregate",
               "value": "<aggregate>",
               "disabled": true,
-              "description": "Optional, comma-separated: estimates adds board estimates (not live) to the merged book and sweep; routes adds the live, orderable route sources (kind route, all-in pricing only; a route never shares a fill with one of its hop venues); omit it to add nothing"
+              "description": "Optional, comma-separated, added to the merged book and sweep: estimates (board estimates, not live), routes (live and orderable; all-in pricing only). Default: neither"
             },
             {
               "key": "network",
@@ -1279,7 +1332,7 @@
               "key": "mode",
               "value": "<mode>",
               "disabled": true,
-              "description": "Optional, with limitPrice or (market only) slippageBps: limit (bound on venue price before fees) or market (bound on all-in price); all-in only, so pricing=raw is refused"
+              "description": "Optional: the order kind to bound the all-in price for: limit (with limitPrice) or market (with limitPrice or slippageBps). Refused with pricing=raw"
             },
             {
               "key": "limitPrice",
@@ -1452,8 +1505,8 @@
               "description": "As GET /prices, applied to every pair"
             },
             {
-              "key": "executable",
-              "value": "<executable>",
+              "key": "priceKind",
+              "value": "<priceKind>",
               "disabled": true,
               "description": "As GET /prices, applied to every pair"
             },
@@ -1712,7 +1765,7 @@
             "value": "application/json"
           }
         ],
-        "description": "List workspaces.\n\nA person: the workspaces it is a current member of, most recently used first. An integration's API key (type customers, holding customers read): the workspaces under its integration, newest first unless sort says otherwise, filtered by the parameters marked for it; any other parameter is 400. A person naming a customer app of its workspace in integrationId (that workspace in X-Workspace-Id, holding customers read there, also while its serve ability is off): the same list of that app's workspaces, contact included. Pages by limit (1 to 100, default 20) and cursor, the previous page's nextCursor with the same filters and sort; any other cursor is 400 CURSOR_INVALID. Under view=full a standing that could not be read leaves it out of every item and names it in unreachable (WORKSPACE_STANDING_UNAVAILABLE). Any include value is 400 INCLUDE_UNKNOWN: the workspace declares no relation.",
+        "description": "List workspaces.\n\nA person: the workspaces it is a current member of (at most one business and one individual, told apart by kind), the business one first. An integration's API key (type customers, holding customers read): the workspaces under its integration, newest first unless sort says otherwise, filtered by the parameters marked for it; any other parameter is 400. A person naming a customer app of its workspace in integrationId (that workspace in X-Workspace-Id, holding customers read there, also while its serve ability is off): the same list of that app's workspaces, contact included. Pages by limit (1 to 100, default 20) and cursor, the previous page's nextCursor with the same filters and sort; any other cursor is 400 CURSOR_INVALID. Under view=full a standing that could not be read leaves it out of every item and names it in unreachable (WORKSPACE_STANDING_UNAVAILABLE). Any include value is 400 INCLUDE_UNKNOWN: the workspace declares no relation.",
         "url": {
           "raw": "{{baseUrl}}/api/v1/workspaces",
           "host": [
@@ -1808,14 +1861,14 @@
             "key": "Idempotency-Key",
             "value": "<Idempotency-Key>",
             "disabled": true,
-            "description": "Optional retry key, 1-255 bytes. The same key and body replay the stored answer for 24 hours; the same key with another body is 409 IDEMPOTENCY_CONFLICT."
+            "description": "Optional retry key, 1-255 bytes. For 24 hours the same key and body create nothing more: a person's session gets the stored answer, an app's key the workspace as it stands now; the same key with another body is 409 IDEMPOTENCY_CONFLICT."
           },
           {
             "key": "Content-Type",
             "value": "application/json"
           }
         ],
-        "description": "Create a workspace.\n\nA person creates its own workspace and becomes its Owner: only a Company is self-creatable, by a\nlogin with a verified business email that is not yet in a workspace (one login, one workspace).\nAn integration's API key (type customers, holding customers write) creates a workspace under its\nintegration, or returns the one its `reference` names: 201 when created, 200 when the reference\nnames a workspace whose sent fields all equal its own (nothing is written), 409\nWORKSPACE_FIELDS_DIFFER when one differs. The reference is the idempotency key, so a retry needs\nno Idempotency-Key. A body naming `wallets` also needs customer wallets write.",
+        "description": "Create a workspace.\n\nA person creates its own workspace, individual or business, and becomes its Owner: a login with a\nverified business email that is not yet in a workspace of that kind (a login belongs to at most one\nbusiness and one individual workspace). It starts able\nto trade; making prices, serving customers and issuing are switched on afterwards.\nAn integration's API key (type customers, holding customers write) creates a workspace under its\nintegration, or returns the one its `reference` names: 201 when created, 200 when the reference\nnames a workspace whose sent fields all equal its own (nothing is written), 409\nWORKSPACE_FIELDS_DIFFER when one differs. The reference is the idempotency key, so a retry needs\nno Idempotency-Key. A body naming `wallets` also needs customer wallets write.",
         "url": {
           "raw": "{{baseUrl}}/api/v1/workspaces",
           "host": [
@@ -2319,6 +2372,67 @@
       "response": []
     },
     {
+      "name": "Close workspace",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "<Idempotency-Key>",
+            "disabled": true,
+            "description": "Optional retry key, 1-255 bytes. For 24 hours the same key and body change nothing more and answer the workspace as it stands now; the same key with another body is 409 IDEMPOTENCY_CONFLICT."
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "description": "Close a customer.\n\nClose a customer under your app for good, named in confirmReference (its reference, or its id when it has none). It stays readable and takes no further edit. A workspace with open work is not closed: 409 WORKSPACE_HAS_OPEN_WORK counts it. Needs the app's customers permission at write.",
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/workspaces/:workspaceId/close",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "workspaces",
+            ":workspaceId",
+            "close"
+          ],
+          "query": [
+            {
+              "key": "integrationId",
+              "value": "<integrationId>",
+              "disabled": true,
+              "description": "A person's session: a customer app of the workspace in X-Workspace-Id; acts on a workspace under that app, by our id or its reference. An integration's key that sends it is refused 400 INVALID_REQUEST (field integrationId, reason notAccepted)."
+            }
+          ],
+          "variable": [
+            {
+              "key": "workspaceId",
+              "value": "<workspaceId>",
+              "description": "A workspace under the caller's app"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"confirmReference\": \"client-1042\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
       "name": "Get workspace credit",
       "request": {
         "method": "GET",
@@ -2580,6 +2694,202 @@
       "response": []
     },
     {
+      "name": "List identity evidence",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "description": "List identity evidence.\n\nThe attestations your app recorded for a customer, newest first, each with its status: live, superseded, revoked or expired. A page holds 1 to 100 rows, 25 by default.",
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/workspaces/:workspaceId/evidence",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "workspaces",
+            ":workspaceId",
+            "evidence"
+          ],
+          "query": [
+            {
+              "key": "limit",
+              "value": "0",
+              "disabled": true,
+              "description": "1 to 100; default 25"
+            },
+            {
+              "key": "cursor",
+              "value": "<cursor>",
+              "disabled": true,
+              "description": "Opaque cursor returned by this workspace's previous page"
+            },
+            {
+              "key": "integrationId",
+              "value": "<integrationId>",
+              "disabled": true,
+              "description": "A person's session: a customer app of the workspace in X-Workspace-Id; acts on a workspace under that app, by our id or its reference. An integration's key that sends it is refused 400 INVALID_REQUEST (field integrationId, reason notAccepted)."
+            }
+          ],
+          "variable": [
+            {
+              "key": "workspaceId",
+              "value": "<workspaceId>",
+              "description": "A workspace under the caller's app"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Create identity evidence",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "<Idempotency-Key>",
+            "disabled": true,
+            "description": "Optional retry identity; the same key and body replay the first answer"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "description": "Record identity evidence.\n\nRecord what your own provider verified about a customer under your app, a person or a company. A new attestation replaces the live one of the same subject kind, which stays readable as superseded. Send what you verified and when, never a document.",
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/workspaces/:workspaceId/evidence",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "workspaces",
+            ":workspaceId",
+            "evidence"
+          ],
+          "variable": [
+            {
+              "key": "workspaceId",
+              "value": "<workspaceId>",
+              "description": "A workspace under the caller's app"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"subjectKind\": \"person\",\n  \"provider\": \"example-kyc\",\n  \"verificationId\": \"check-88213\",\n  \"verifiedFields\": [\n    \"fullName\",\n    \"dateOfBirth\"\n  ],\n  \"verifiedOn\": \"2026-12-01\",\n  \"riskRating\": \"low\",\n  \"declarationVersion\": \"integrator-identity-declaration/v1\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Get identity evidence",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "description": "Get one piece of identity evidence.\n\nOne attestation your app recorded for a customer, with its status.",
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/workspaces/:workspaceId/evidence/:evidenceId",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "workspaces",
+            ":workspaceId",
+            "evidence",
+            ":evidenceId"
+          ],
+          "query": [
+            {
+              "key": "integrationId",
+              "value": "<integrationId>",
+              "disabled": true,
+              "description": "A person's session: a customer app of the workspace in X-Workspace-Id; acts on a workspace under that app, by our id or its reference. An integration's key that sends it is refused 400 INVALID_REQUEST (field integrationId, reason notAccepted)."
+            }
+          ],
+          "variable": [
+            {
+              "key": "workspaceId",
+              "value": "<workspaceId>",
+              "description": "A workspace under the caller's app"
+            },
+            {
+              "key": "evidenceId",
+              "value": "<evidenceId>",
+              "description": ""
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Revoke identity evidence",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "description": "Revoke identity evidence.\n\nRevoke one attestation: it stops counting towards the customer's standing and stays readable with status revoked. Revoking it again answers the same record.",
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/workspaces/:workspaceId/evidence/:evidenceId/revoke",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "workspaces",
+            ":workspaceId",
+            "evidence",
+            ":evidenceId",
+            "revoke"
+          ],
+          "variable": [
+            {
+              "key": "workspaceId",
+              "value": "<workspaceId>",
+              "description": "A workspace under the caller's app"
+            },
+            {
+              "key": "evidenceId",
+              "value": "<evidenceId>",
+              "description": ""
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
       "name": "Get fee schedule",
       "request": {
         "method": "GET",
@@ -2797,6 +3107,103 @@
               "key": "movementId",
               "value": "<movementId>",
               "description": "The movement id: its kind and the source record's own id, joined by a colon"
+            }
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Pause workspace",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "description": "Pause a customer.\n\nPause a customer under your app: its platformStatus becomes suspended and it stops trading until you resume it. Its own members see that it is paused and by whom, never why. Pausing a paused workspace changes nothing. Needs the app's pause permission at write.",
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/workspaces/:workspaceId/pause",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "workspaces",
+            ":workspaceId",
+            "pause"
+          ],
+          "query": [
+            {
+              "key": "integrationId",
+              "value": "<integrationId>",
+              "disabled": true,
+              "description": "A person's session: a customer app of the workspace in X-Workspace-Id; acts on a workspace under that app, by our id or its reference. An integration's key that sends it is refused 400 INVALID_REQUEST (field integrationId, reason notAccepted)."
+            }
+          ],
+          "variable": [
+            {
+              "key": "workspaceId",
+              "value": "<workspaceId>",
+              "description": "A workspace under the caller's app"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"reason\": \"complianceReview\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "Resume workspace",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          }
+        ],
+        "description": "Resume a customer.\n\nResume a customer your app paused: its platformStatus becomes active again. A suspension the platform made is not yours to lift (403 WORKSPACE_SUSPENSION_NOT_LIFTABLE). Resuming an active workspace changes nothing. Needs the app's pause permission at write.",
+        "url": {
+          "raw": "{{baseUrl}}/api/v1/workspaces/:workspaceId/resume",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "workspaces",
+            ":workspaceId",
+            "resume"
+          ],
+          "query": [
+            {
+              "key": "integrationId",
+              "value": "<integrationId>",
+              "disabled": true,
+              "description": "A person's session: a customer app of the workspace in X-Workspace-Id; acts on a workspace under that app, by our id or its reference. An integration's key that sends it is refused 400 INVALID_REQUEST (field integrationId, reason notAccepted)."
+            }
+          ],
+          "variable": [
+            {
+              "key": "workspaceId",
+              "value": "<workspaceId>",
+              "description": "A workspace under the caller's app"
             }
           ]
         }
@@ -3067,6 +3474,12 @@
               "value": "<ids>",
               "disabled": true,
               "description": "Optional, taker only: up to 100 comma-separated tradeIds. Answers those matching the other filters on one page, without a cursor. Not with CSV"
+            },
+            {
+              "key": "integrationId",
+              "value": "<integrationId>",
+              "disabled": true,
+              "description": "A person's session: a customer app of the workspace in X-Workspace-Id, with view_customer_deals there; reads the trades of the workspace in the path, a customer under that app (by our id or its reference), as the customer sees them: amounts, status and delivery, never the venue, liquidity provider, counterparty, fees or member. Filters and sorts on a hidden field, include, ids and format=csv answer 400 naming the parameter; the cursor resumes only that customer's list. INTEGRATION_NOT_FOUND or WORKSPACE_NOT_FOUND (404) otherwise. Not an API key's"
             }
           ],
           "variable": [
@@ -4204,7 +4617,7 @@
             "value": "application/json"
           }
         ],
-        "description": "List webhooks\n\nList your workspace's webhook endpoints, a page at a time.",
+        "description": "List webhooks\n\nList your workspace's webhook endpoints, a page at a time. The webhooks an app owns are listed with `integrationId`; an app's key lists its own.",
         "url": {
           "raw": "{{baseUrl}}/api/v1/workspaces/:workspaceId/webhooks",
           "host": [
@@ -4228,7 +4641,13 @@
               "key": "cursor",
               "value": "<cursor>",
               "disabled": true,
-              "description": "Opaque nextCursor from this workspace's webhook list"
+              "description": "Opaque nextCursor from this workspace's webhook list, with the same integrationId"
+            },
+            {
+              "key": "integrationId",
+              "value": "<integrationId>",
+              "disabled": true,
+              "description": "Show the webhooks this app of the workspace owns. Without it, a member sees the workspace's own webhooks, and an app's key always sees its app's."
             }
           ],
           "variable": [
@@ -4262,7 +4681,7 @@
             "value": "application/json"
           }
         ],
-        "description": "Create a webhook\n\nRegister an HTTPS endpoint for the events you choose. The answer carries its signing secret once: store it before anything else.",
+        "description": "Create a webhook\n\nRegister an HTTPS endpoint for the events you choose. An app's key creates webhooks its app owns; a member with Manage credentials can create one for an app with `integrationId`. The answer carries its signing secret once: store it before anything else.",
         "url": {
           "raw": "{{baseUrl}}/api/v1/workspaces/:workspaceId/webhooks",
           "host": [

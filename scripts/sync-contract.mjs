@@ -317,7 +317,7 @@ function errorCodesPage() {
   const AREAS = [
     ['Requests, keys and access', 'Malformed requests, credentials, request signing, permissions, workspaces, idempotency, paging and batch reads.', [
       'ABILITY', 'ACCESS', 'ACCOUNT_KEY', 'API_KEY_ID', 'API_KEY_UNAVAILABLE', 'AUTH', 'AUTHORIZATION', 'BATCH', 'CALLER', 'CATEGORY', 'CHANNEL',
-      'CREDENTIAL', 'CSV', 'CURSOR',
+      'CREDENTIAL', 'CSV', 'CURSOR', 'CODE', 'CUSTOM_ROLE', 'CUSTOMER_STANDING', 'INVITATION', 'MEMBERS', 'SANDBOX_KEY',
       'EMAIL', 'EXPORT', 'FORBIDDEN', 'IDEMPOTENCY', 'IDEMPOTENT', 'INCLUDE', 'INSUFFICIENT_PERMISSION', 'INSUFFICIENT_SCOPE',
       'INSUFFICIENT_WORKSPACE_PERMISSION', 'INTEGRATION', 'INVALID', 'IP', 'JWT', 'KEY', 'METADATA', 'METHOD', 'MFA', 'MISSING',
       'LIMIT', 'MEMBER', 'NOT', 'ON_BEHALF_OF', 'PROGRAMMATIC', 'RATE', 'READ_REFRESH', 'REPLAY', 'REQUEST_BODY_TOO_LARGE', 'REQUEST_UNPROCESSABLE', 'RESOURCE', 'RETURN_URL', 'SCHEMA', 'SCOPE',
@@ -334,7 +334,7 @@ function errorCodesPage() {
       'INSUFFICIENT_BALANCE', 'INSUFFICIENT_LIQUIDITY', 'INSUFFICIENT_LP_BALANCE', 'LAST_LOOK', 'LEGACY', 'LEVEL', 'MARKET', 'MIN', 'NEAR_INTENTS', 'OPENED', 'OPERATION', 'ORDER', 'OWN_ORDER',
       'PERIOD', 'PILOT', 'POST_ONLY', 'PREFLIGHT', 'PRICE', 'PROTECTION', 'QUANTITY', 'RECORDED', 'RECOVERY', 'REFIRM', 'REMAINDER', 'REPLACEMENT',
       'REPRICING', 'RESTING', 'RETRY', 'REVIEW', 'ROUTE', 'SELF', 'SMART_ROUTING', 'SOURCE', 'STRAY_ORDER', 'SUBMIT', 'SWAP', 'TIME_IN_FORCE', 'TOO_MANY_OPEN_ORDERS', 'TRADING',
-      'TRANSPORT', 'VENUE_ACCOUNT_ORDER_PLACING', 'VENUE_QUOTE', 'WORKSPACE_SLIPPAGE']],
+      'TRANSPORT', 'VENUE_ACCOUNT_ORDER_PLACING', 'UNCONFIRMED_SHARE', 'VENUE_QUOTE', 'WORKSPACE_SLIPPAGE']],
     ['Signing and grants', 'Signing grants, wallet signatures, signed steps and owner authorizations.', [
       'EIP712', 'EXPIRED', 'FUNDER', 'GRANT', 'NATIVE', 'OWNER', 'PERMIT', 'RELEASE', 'SIGNATURE', 'SIGNED', 'SIGNER', 'SIGNING',
       'PREPARATION', 'STEP', 'TRADER']],
@@ -343,10 +343,10 @@ function errorCodesPage() {
       'ACCOUNT', 'ACTIVATION', 'AGENT', 'BASE', 'COMPANY', 'CONNECTION', 'COUNTERPARTY_STANDING', 'EDD', 'INVENTORY', 'KYC', 'LP', 'NONCE', 'OBSERVATION',
       'ONBOARDED', 'PERMISSION_NOT_REPORTED', 'PERMISSION_REPORTED', 'PERMISSION_UNSCOPED', 'PROFILE', 'TAKER', 'VENUE']],
     ['Wallets and custody', 'Organisation, personal and custody wallets, and which wallet a key may trade from.', [
-      'API_KEY_ORGANISATION_WALLET', 'API_KEY_WALLET', 'AUTO', 'CUSTODIAN', 'CUSTODY', 'DELEGATION', 'DESTINATION', 'ONCHAIN', 'PERSONAL', 'TARGET',
+      'API_KEY_ORGANISATION_WALLET', 'API_KEY_WALLET', 'AUTO', 'CUSTODIAN', 'CUSTODY', 'DELEGATION', 'DESTINATION', 'ONCHAIN', 'OWNERSHIP', 'PERSONAL', 'TARGET',
       'WALLET']],
     ['Funding, balances and treasury', 'Funding shortfalls, pay-ins, deposits, withdrawals, bank and fiat legs, and fees.', [
-      'BALANCE', 'BANK', 'DEPOSIT', 'FEE', 'FIAT', 'FUNDING', 'LINKED_BANK', 'MOVEMENT', 'MOVEMENTS', 'PAY', 'PAYOUT', 'TESTNET', 'TREASURY', 'WHITELIST', 'WITHDRAWAL']],
+      'BALANCE', 'BANK', 'DEPOSIT', 'FEE', 'FIAT', 'FUNDING', 'LINKED_BANK', 'MOVEMENT', 'MOVEMENTS', 'PAY', 'PAYOUT', 'INSUFFICIENT_AVAILABLE', 'OCCURRENCE', 'PAYMENT', 'REMINDER', 'REMINDERS', 'SEND_AT', 'TESTNET', 'TREASURY', 'WHITELIST', 'WITHDRAWAL']],
     ['Settlement, credit and trades', 'Settlement windows and obligations, credit, the ledger and trade records.', [
       'CREDIT', 'DEFERRED', 'LEDGER', 'RECORDS', 'RUN', 'SETTLEMENT', 'TRADE', 'VIEW_CREDIT']],
     ['Webhooks', 'Creating, testing and redelivering webhook endpoints.', ['MAX_WEBHOOKS', 'WEBHOOK']],

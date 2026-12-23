@@ -14,7 +14,7 @@
 //   List <records>                       a collection (paged)
 //   Count <records>                      a collection's :aggregate
 //   Update / Delete <record>
-//   <Action> <record>                    a transition: Adjust, Cancel, Retry, Resume, Rotate, Send, Batch
+//   <Action> <record>                    a transition: Adjust, Cancel, Close, Decide, Pause, Resume, Retry, Revoke, Rotate, Send, Batch
 //   Stream <records>                     a long-lived connection
 // No articles, 2 to 4 words, unique across the API. Inside a resource the operations follow that order
 // (checked); an operation on a sub-collection of the resource (`sub`) comes after the resource's own.
@@ -100,6 +100,7 @@ export const REFERENCE = [
       ['POST /api/v1/orders:cancel', 'Cancel orders', { guide: '/trade/cancel-order' }],
       ['POST /api/v1/orders/{orderId}/retry', 'Retry order', { guide: '/trade/cancel-order' }],
       ['POST /api/v1/orders/{orderId}/steps/{stepId}', 'Send order step', { guide: '/trade/sign-with-your-own-wallet' }],
+      ['POST /api/v1/orders/{orderId}/decisions', 'Decide order review'],
       ['GET /api/v1/orders/{orderId}/fills', 'List order fills', SUB],
       ['GET /api/v1/ws', 'Stream order changes', { guide: '/trade/streaming' }],
     ] },
@@ -154,9 +155,18 @@ export const REFERENCE = [
       [`GET ${W}`, 'Get workspace'],
       ['GET /api/v1/workspaces', 'List workspaces'],
       [`PATCH ${W}`, 'Update workspace'],
+      [`POST ${W}/pause`, 'Pause workspace'],
+      [`POST ${W}/resume`, 'Resume workspace'],
+      [`POST ${W}/close`, 'Close workspace'],
       [`POST ${W}/erasure-requests`, 'Create erasure request', SUB],
       [`GET ${W}/erasure-requests/{requestId}`, 'Get erasure request', SUB],
       [`GET ${W}/erasure-requests`, 'List erasure requests', SUB],
+    ] },
+    { resource: 'Identity evidence', guide: '/integrations/customers', ops: [
+      [`POST ${W}/evidence`, 'Create identity evidence'],
+      [`GET ${W}/evidence/{evidenceId}`, 'Get identity evidence'],
+      [`GET ${W}/evidence`, 'List identity evidence'],
+      [`POST ${W}/evidence/{evidenceId}/revoke`, 'Revoke identity evidence'],
     ] },
     { resource: 'Capabilities', guide: '/before-you-trade', ops: [[`GET ${W}/capabilities`, 'Get capabilities']] },
     { resource: 'Fee schedule', guide: '/trade/fees', ops: [[`GET ${W}/fee-schedule`, 'Get fee schedule']] },
@@ -187,7 +197,7 @@ export const REFERENCE = [
 ];
 
 // Where a name's first word puts its operation inside a resource.
-const RANK = { Create: 0, Place: 0, Request: 0, Get: 1, List: 2, Count: 3, Update: 4, Delete: 5, Adjust: 6, Cancel: 6, Retry: 6, Resume: 6, Rotate: 6, Send: 6, Batch: 6, Stream: 9 };
+const RANK = { Create: 0, Place: 0, Request: 0, Get: 1, List: 2, Count: 3, Update: 4, Delete: 5, Adjust: 6, Cancel: 6, Close: 6, Decide: 6, Pause: 6, Resume: 6, Retry: 6, Revoke: 6, Rotate: 6, Send: 6, Batch: 6, Stream: 9 };
 const SUB_RANK = 7;
 
 // Letters only, 2 to 4 words: safe in YAML frontmatter, Markdown tables and Postman.

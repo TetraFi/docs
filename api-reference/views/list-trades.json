@@ -338,6 +338,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "integrationId",
+            "in": "query",
+            "description": "A person's session: a customer app of the workspace in X-Workspace-Id, with view_customer_deals there; reads the trades of the workspace in the path, a customer under that app (by our id or its reference), as the customer sees them: amounts, status and delivery, never the venue, liquidity provider, counterparty, fees or member.\n\n<details><summary>What each code means</summary>\n\n- Filters and sorts on a hidden field, include, ids and format=csv answer 400 naming the parameter; the cursor resumes only that customer's list.\n- INTEGRATION_NOT_FOUND or WORKSPACE_NOT_FOUND (404) otherwise.\n- Not an API key's\n\n</details>",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -781,7 +790,7 @@
             }
           },
           "404": {
-            "description": "WORKSPACE_NOT_FOUND: the path names a workspace other than the caller's",
+            "description": "WORKSPACE_NOT_FOUND: the path names a workspace other than the caller's (with integrationId: not a customer under that app, or the person lacks view_customer_deals there); INTEGRATION_NOT_FOUND: integrationId is not a customer app of the session's workspace",
             "content": {
               "application/json": {
                 "schema": {
@@ -812,6 +821,36 @@
           },
           "408": {
             "description": "The request timed out before a response was ready.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "headers": {
+              "x-request-id": {
+                "description": "The request's id: the caller's valid `X-Request-Id`, or a generated UUID v4. Quote it when asking for support.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit-Policy": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.5: quota and window in seconds, for example `100;w=60`.\n\n<details><summary>Rules</summary>\n\n- Sent on every status when a finite limiter counted the request.\n- A token-bucket limiter (the API key's, and per route such as `GET /prices`) reports its burst as the quota and the time to refill that burst at its sustained rate as the window, so `remaining` always counts against this quota: `GET /prices` (240 a minute, at most 40 at once) reads `40;w=10`, the same 4 a second.\n- The applicable policy closest to exhaustion is reported (section 3.2): lowest remaining, then longest reset.\n- On a limiter's 429 this is exactly the policy that refused; if a venue discloses no quota, the headers are absent.\n\n</details>",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "RateLimit": {
+                "description": "draft-ietf-httpapi-ratelimit-headers-07 section 3.1 structured dictionary, for example `limit=100, remaining=41, reset=19`.\n\n<details><summary>Rules</summary>\n\n- Remaining is the admitted decision's headroom; reset is whole seconds until quota next becomes available, not an epoch or a promise of a full burst refill.\n- On a limiter's 429 remaining is 0 and reset equals Retry-After.\n- Accepted key, route and per-address policies are compared by lowest remaining, then longest reset.\n- A venue refusal without a known quota makes no rate-limit header claim.\n\n</details>",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "With integrationId: INTEGRATION_NOT_ACTIVE (details.integrationStatus revoked): a revoked app's customers' trades are not read through it",
             "content": {
               "application/json": {
                 "schema": {
@@ -908,7 +947,7 @@
             }
           },
           "503": {
-            "description": "SERVICE_UNAVAILABLE (details.reason tradeViewUnavailable): the projection's owner is not installed on this stack",
+            "description": "SERVICE_UNAVAILABLE (details.reason tradeViewUnavailable): the projection's owner is not installed on this stack; with integrationId, INTEGRATION_STATUS_UNAVAILABLE: the app's status could not be read",
             "content": {
               "application/json": {
                 "schema": {
@@ -1528,7 +1567,7 @@
           "tetrafi"
         ],
         "x-extensible-enum": true,
-        "description": "Who must act to lift a requirement: `integrator` (the integration the workspace lives under), `customer` (the customer itself, such as proving a wallet) or `tetrafi` (such as a screening alert or a platform suspension).\n\n<details><summary>Rules</summary>\n\nAn open set: tolerate unknown values.\n\n</details>"
+        "description": "Who must act to lift a requirement.\n\n<details><summary>What each value means</summary>\n\n- `integrator`: the integration the workspace lives under.\n- `customer`: the customer itself, such as proving a wallet.\n- `tetrafi`: TetraFi, such as a screening alert or a platform suspension.\n- An open set: tolerate unknown values.\n\n</details>"
       },
       "BridgeTransferMode": {
         "type": "string",
@@ -1616,7 +1655,7 @@
                 "$ref": "#/components/schemas/CapabilityNextAction"
               }
             ],
-            "description": "The call that lifts it, made as given: one this reader can make now, with its credential and permissions.\n\nAbsent when the reader can make none; `awaitingActionFrom` then says who can act.",
+            "description": "The call that lifts it, made as given.\n\nAbsent when the reader can make none; `awaitingActionFrom` then says who can act.\n\n<details><summary>Rules</summary>\n\nThis reader can make it now, with its credential and permissions.\n\n</details>",
             "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator.",
             "type": [
               "object",
@@ -1656,7 +1695,7 @@
           "OWNER_SCOPE_REQUIRED",
           "VENUE_OPERATION_UNSUPPORTED",
           "TAKER_ONBOARDING_INCOMPLETE",
-          "TAKER_ADMISSION_UNAVAILABLE",
+          "ABILITY_STATUS_UNAVAILABLE",
           "IDENTITY_EVIDENCE_REQUIRED",
           "WALLET_PROOF_REQUIRED",
           "WALLET_SCREENING_REFUSED"
@@ -2253,7 +2292,7 @@
             "items": {
               "$ref": "#/components/schemas/TradeDeal"
             },
-            "description": "The deals the order made: one for each child order sent at a venue, named by its `childId`, in the order they were made.\n\nAbsent while nothing was sent, and on children sent before deals were recorded."
+            "description": "The deals the order made, in the order they were made.\n\nAbsent while nothing was sent, and on children sent before deals were recorded.\n\n<details><summary>Rules</summary>\n\nThere is one for each child order sent at a venue, named by its `childId`.\n\n</details>"
           },
           "apiKey": {
             "$ref": "#/components/schemas/TradeApiKey",
@@ -3058,7 +3097,7 @@
                 "$ref": "#/components/schemas/OrderRouteChildLimit"
               }
             ],
-            "description": "With `noFunds` on a route: the wallet the route's part pays from, what it could spend on the route's pay network and what it still had for this route after the routes before it.",
+            "description": "With `noFunds` on a route: the wallet the route's part pays from.\n\n<details><summary>Rules</summary>\n\nIt states what the wallet could spend on the route's pay network, and what it still had for this route after the routes before it.\n\n</details>",
             "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator.",
             "type": [
               "object",
@@ -3099,7 +3138,7 @@
               "string",
               "null"
             ],
-            "description": "With `offReferencePrice` on an order: how far the source's price sits from the pair's Reference mid, in basis points of the mid, as a decimal string (its cost against the market)."
+            "description": "With `offReferencePrice` on an order: how far the source's price sits from the pair's Reference mid, in basis points of the mid.\n\n<details><summary>Rules</summary>\n\nA decimal string: its cost against the market.\n\n</details>"
           },
           "usedTodayUsd": {
             "type": [
@@ -3147,7 +3186,7 @@
           "cutBelowFloor"
         ],
         "x-extensible-enum": true,
-        "description": "What the reason concerns, as its source reason describes; also bookWarming (book still loading), orderKind (kind not placeable), timeInForce (not taken), notJudged; on a route venue, the route read's own cause (`routesRead` reasons of `GET /prices`, or routesUnread) beside the reason it maps to (noRoute, noSize, filteredOut, routeNotPricedNow or sourceUnreadable); with `noFunds` on a route: noWalletOnNetwork (the route's venue account has no trading wallet on its pay network), ambiguousAccount (two accounts at the route's first venue on this network class), walletEmpty (its wallet can spend nothing there), walletUsedUp (routes before it took all it could spend) or cutBelowFloor (what it had left was below the least part a route takes); with `walletBalanceUnreadable`, the failed read's code."
+        "description": "What the reason concerns, as its source reason describes.\n\n<details><summary>What each value means</summary>\n\n- `bookWarming`: the book is still loading.\n- `orderKind`: the kind is not placeable.\n- `timeInForce`: the time in force is not taken.\n- `notJudged`: the source was not judged.\n- On a route venue it is the route read's own cause: a `routesRead` reason of `GET /prices`, or `routesUnread`.\n- The reason beside it is then `noRoute`, `noSize`, `filteredOut`, `routeNotPricedNow` or `sourceUnreadable`.\n- The next five come with `noFunds` on a route.\n- `noWalletOnNetwork`: the route's venue account has no trading wallet on its pay network.\n- `ambiguousAccount`: two accounts at the route's first venue are on this network class.\n- `walletEmpty`: its wallet can spend nothing there.\n- `walletUsedUp`: routes before it took all it could spend.\n- `cutBelowFloor`: what it had left was below the least part a route takes.\n- With `walletBalanceUnreadable`, it is the failed read's code.\n\n</details>"
       },
       "ExcludedSourceFeeRateSource": {
         "type": "string",
@@ -4641,7 +4680,7 @@
               },
               "coverage": {
                 "$ref": "#/components/schemas/OrderCoverage",
-                "description": "Whether a waiting order's funds are there for it. Absent on an order that does not wait, or whose funds are held for it."
+                "description": "Whether a waiting order's funds are held for it.\n\n<details><summary>Rules</summary>\n\nPresent while TetraFi watches its trigger; absent on an order that does not wait, one its venue holds, and one refused at placement unless its funds are held (a limit order worked at a desk, a TWAP).\n\n</details>"
               },
               "fundingModel": {
                 "$ref": "#/components/schemas/FundingModel",
@@ -4660,7 +4699,7 @@
                 "items": {
                   "$ref": "#/components/schemas/CheckNotice"
                 },
-                "description": "Checks that could not run and that the workspace's setting let through (`warn`) for the write this response answers (a client step relayed while its wallet's screen could not run), each with a note naming why.\n\n<details><summary>Rules</summary>\n\nSet only on that write's response; absent on reads.\n\n</details>"
+                "description": "Checks that could not run and that the workspace's `warn` setting let through, for the write this response answers.\n\nAbsent on reads.\n\n<details><summary>Rules</summary>\n\n- The write is a client step relayed while its wallet's screen could not run.\n- Each check has a note naming why.\n- Set only on that write's response.\n\n</details>"
               },
               "outcomeCheck": {
                 "$ref": "#/components/schemas/OrderOutcomeCheck",
@@ -4674,9 +4713,17 @@
                 "$ref": "#/components/schemas/VenueTradePlacedBy",
                 "description": "Who placed the order: the API key by name, else the member, named only to workspace members, never to an API key.\n\nAbsent when not recorded or not shown."
               },
+              "placedByEnded": {
+                "$ref": "#/components/schemas/PlacedByEnded",
+                "description": "On an open order whose placer can no longer act for it, why and what the order will still do: the member it was placed for left or can no longer place orders, the app that placed it ended or lost the member's approval, or the API key that placed it no longer acts.\n\nAbsent while its placer can act, and on ended orders.\n\n<details><summary>Rules</summary>\n\nIt names nobody.\n\n</details>"
+              },
               "preTradeCheck": {
                 "$ref": "#/components/schemas/OrderPreTradeCheck",
                 "description": "The pre-trade compliance gate's outcome at placement. A refused order also carries `refusalCode`. Absent when not recorded."
+              },
+              "protectionNote": {
+                "type": "string",
+                "description": "On a bracket's entry TetraFi holds the exits for, in plain words: while it has filled in part and still works, how much has filled with no stop yet and when its take-profit and stop-loss start; once the whole bracket was cancelled after the entry filled, how much of that fill is left with no stop (what the exits closed before the cancel not counted).\n\n<details><summary>Rules</summary>\n\nIt is not a review.\n\nAbsent before any fill, when nothing a stop could close is left, once the exits are active or ended on their own, and on every other order (a bracket the venue holds included).\n\n</details>"
               },
               "quoteWatch": {
                 "$ref": "#/components/schemas/OrderDesk",
@@ -4705,18 +4752,18 @@
       },
       "OrderCoverage": {
         "type": "object",
-        "description": "Whether a waiting order's funds are there for it when it triggers.\n\n<details><summary>Rules</summary>\n\nAn unheld order (a stop, take-profit or trailing stop) reserves nothing while it waits.\n\n</details>",
+        "description": "Whether a waiting order's funds are held for it.\n\n<details><summary>Rules</summary>\n\nA stop, take-profit or trailing stop TetraFi watches holds what it needs from placement when the account has it free; otherwise it waits unheld and its funds are checked when it triggers.\n\n</details>",
         "required": [
           "status"
         ],
         "properties": {
           "status": {
             "$ref": "#/components/schemas/OrderCoverageStatus",
-            "description": "`covered`, `notCovered` (the account holds less than needed) or `unknown` (the balance or need could not be known, as for a buy at any price)."
+            "description": "`covered` (what it needs is held for it), `notCovered` (nothing, or too little, is held: the account had less than it needs when it was last checked, at placement or a change of the order) or `unknown` (not held, and whether the account has enough is not known: its balance could not be checked, or the order is part of a list)."
           },
           "held": {
             "$ref": "#/components/schemas/QuoteCardAmount",
-            "description": "What the venue account holds of the asset the order spends. Absent when it could not be read."
+            "description": "With `notCovered`: what the venue account had free of the asset the order spends when that was checked.\n\nAbsent when it could not be read, or the account trades on a credit line."
           },
           "needed": {
             "$ref": "#/components/schemas/QuoteCardAmount",
@@ -5024,7 +5071,7 @@
           },
           "computedAmount": {
             "$ref": "#/components/schemas/SignedDecimalAmount",
-            "description": "The TetraFi fee as its rate computed it, in `asset`; present only when billing cut `amount` below it: a fee the venue took, truncated to `asset`'s precision (one under it bills as 0), or a line a statement issued truncated before 2026-12-16."
+            "description": "The TetraFi fee as its rate computed it, in `asset`; present only when billing cut `amount` below it.\n\n<details><summary>Rules</summary>\n\nThat is a fee the venue took, truncated to `asset`'s precision (one under it bills as 0), or a line a statement issued truncated before 2026-12-16.\n\n</details>"
           },
           "network": {
             "type": "string",
@@ -5403,7 +5450,7 @@
           "retryAt": {
             "type": "string",
             "format": "date-time",
-            "description": "When TetraFi resends this cancel, while a venue or TetraFi rate limit holds it back; TetraFi keeps sending it until the venue answers."
+            "description": "When the venue or TetraFi rate limit holding this cancel back ends.\n\nAbsent when no limit holds it, or when its end isn't known: `detail` still says the cancel is waiting.\n\n<details><summary>Rules</summary>\n\nTetraFi sends the cancel as soon as the limit allows.\n\n</details>"
           },
           "code": {
             "type": "string",
@@ -5411,7 +5458,7 @@
           },
           "detail": {
             "type": "string",
-            "description": "States in plain words a position risk the code alone would hide.\n\n<details><summary>Rules</summary>\n\nFor a lost venue-held stop, it names the venue and says the position has no stop.\n\n</details>"
+            "description": "States in plain words a position risk the code alone would hide.\n\n<details><summary>Rules</summary>\n\n- For a lost venue-held stop, it names the venue and says the position has no stop.\n- While TetraFi puts a cancelled stop back, it says whether the stop is not in place yet or is being looked up at the venue.\n- While a rate limit holds a cancel back, it says the cancel has not been sent yet.\n\n</details>"
           },
           "requested": {
             "$ref": "#/components/schemas/OrderLastActionRequested",
@@ -5419,7 +5466,7 @@
           },
           "venueRefusal": {
             "$ref": "#/components/schemas/OrderVenueRefusal",
-            "description": "The venue's own refusal when the venue said no to the change: which step it refused, its code and message as it sent them, and the TetraFi request that sent it.\n\nAbsent when TetraFi refused it before sending, or the venue gave no reason."
+            "description": "The venue's own refusal, when the venue said no to the change.\n\nAbsent when TetraFi refused it before sending, or the venue gave no reason.\n\n<details><summary>Rules</summary>\n\nIt names the step it refused, its code and message as it sent them, and the TetraFi request that sent it.\n\n</details>"
           }
         }
       },
@@ -5796,6 +5843,10 @@
           "reason": {
             "$ref": "#/components/schemas/OrderReviewReason"
           },
+          "unprotectedQuantity": {
+            "type": "string",
+            "description": "On a review for a missing stop, the base amount TetraFi holds no stop for: after fees, and rounded down to what the venue takes.\n\nAbsent on every other review.\n\n<details><summary>Rules</summary>\n\n- The review's words state the same amount.\n- It is the most a new stop should be sized to, since a take-profit or stop-loss that still works covers the rest of the position.\n- Absent, never zero, when what is left is too small for the venue to take a stop, and when the position could not be read: the review's words say which.\n\n</details>"
+          },
           "lastCheckedAt": {
             "type": "string",
             "format": "date-time",
@@ -5812,7 +5863,7 @@
           },
           "detail": {
             "type": "string",
-            "description": "States in plain words a position risk the reason alone would hide.\n\nAbsent on every other review.\n\n<details><summary>Rules</summary>\n\n- On a stop that fired and was not sent because the venue's price band refused its price (`stopLost`), the band at that moment, the price its protection would have sent, and that the position has no stop.\n- On a bracket's entry that filled after its exits had ended, how much filled and that TetraFi holds no stop for it.\n\n</details>"
+            "description": "States in plain words a position risk the reason alone would hide.\n\nAbsent on every other review.\n\n<details><summary>Rules</summary>\n\n- On a stop that fired and was not sent because the venue's price band refused its price (`stopLost`), the band at that moment, the price its protection would have sent.\n- On a bracket's entry that filled after its exits had ended, or more than they cover, how much filled.\n- Every review for a missing stop also states how much TetraFi holds no stop for, or why it states no amount.\n\n</details>"
           }
         }
       },
@@ -5847,10 +5898,11 @@
           "accountUnproven",
           "siblingCancelUnresolved",
           "stopLost",
+          "cancelUnconfirmed",
           "other"
         ],
         "x-extensible-enum": true,
-        "description": "Why the order, or a venue order of it, waits for a person: `venueOrderMissing` (the venue no longer shows it), `fillUnreconciled` (an unexpected fill), `lateFillUncovered` (a fill past the held funds; new spending stops), `holdUnsettled` (an ended order's hold not settled), `debitUnsized` (a fill's cost unknown; new spending stops), `amendAfterEnd` or `replaceAfterEnd` (landed after the order ended; a replacement is cancelled), `amendTermsDiffer`, `adjustUnconfirmed`, `venueOrderAmbiguous` (several venue orders match), `strayOrderOpen` or `strayOrderCancelled` (an extra venue order of an ended order; TetraFi cancels what it cannot take back, keeping fills), `replaceFillRaced` (closes itself once the order ends reconciled), `receivedBelowMinimum` (a spend-exact buy got under minReceive; trading continues), `fundsNotHeld` (never sent unheld; see `cause`, `nextCheckAt`), `accountUnproven` (a cancel after a key change found nothing; funds stay held), `siblingCancelUnresolved` (this pair leg waits until the venue confirms the other cancelled), `stopLost` (no stop left; place one) or `other`."
+        "description": "Why the order, or a venue order of it, waits for a person: `venueOrderMissing` (the venue no longer shows it), `fillUnreconciled` (an unexpected fill), `lateFillUncovered` (a fill past the held funds; new spending stops), `holdUnsettled` (an ended order's hold not settled), `debitUnsized` (a fill's cost unknown; new spending stops), `amendAfterEnd` or `replaceAfterEnd` (landed after the order ended; a replacement is cancelled), `amendTermsDiffer`, `adjustUnconfirmed`, `venueOrderAmbiguous` (several venue orders match), `strayOrderOpen` or `strayOrderCancelled` (an extra venue order of an ended order; TetraFi cancels what it cannot take back, keeping fills), `replaceFillRaced` (closes itself once the order ends reconciled), `receivedBelowMinimum` (a spend-exact buy got under minReceive; trading continues), `fundsNotHeld` (never sent unheld; see `cause`, `nextCheckAt`), `accountUnproven` (a cancel after a key change found nothing; funds stay held), `siblingCancelUnresolved` (this pair leg waits until the venue confirms the other cancelled), `stopLost` (no stop left; place one), `cancelUnconfirmed` (the order was asked to stop several times and still works at the venue; cancel it there) or `other`."
       },
       "OrderRoute": {
         "type": "object",
@@ -5937,13 +5989,13 @@
             "items": {
               "$ref": "#/components/schemas/OrderRouteChildLimit"
             },
-            "description": "What limited this part when the order was planned: the wallet it pays from, when that wallet's spendable on the route's pay network cut the part or was all of it.\n\nEmpty when nothing but the order's own size and price limited it."
+            "description": "What limited this part when the order was planned: the wallet it pays from.\n\nEmpty when nothing but the order's own size and price limited it.\n\n<details><summary>Rules</summary>\n\nIt is listed when that wallet's spendable on the route's pay network cut the part or was all of it.\n\n</details>"
           }
         }
       },
       "OrderRouteChildLimit": {
         "type": "object",
-        "description": "A wallet that limited a route part at plan time, or left a route out (`excluded[].wallet`): its balance less its open holds on the route's pay network, as the plan read it, in the asset the part pays.",
+        "description": "A wallet that limited a route part at plan time, or left a route out (`excluded[].wallet`).\n\n<details><summary>Rules</summary>\n\n`spendable` is its balance less its open holds on the route's pay network, as the plan read it, in the asset the part pays.\n\n</details>",
         "required": [
           "walletId",
           "network",
@@ -5969,7 +6021,7 @@
           },
           "leftForPart": {
             "type": "string",
-            "description": "What the wallet still had for this part when the plan cut it, after the parts before it that pay the same asset from the same wallet: a decimal string in the same units, at most the spendable.\n\nAbsent on a record planned before it was stated."
+            "description": "What the wallet still had for this part when the plan cut it.\n\nAbsent on a record planned before it was stated.\n\n<details><summary>Rules</summary>\n\n- Parts before it that pay the same asset from the same wallet are already taken off.\n- A decimal string in the same units as `spendable`, and at most that.\n\n</details>"
           }
         }
       },
@@ -5983,7 +6035,7 @@
           "notSent"
         ],
         "x-extensible-enum": true,
-        "description": "Where one route part stands: `owed` (recorded, not sent yet), `sending` (sent, its answer not recorded yet), `placed` (its child order exists), `refused` (nothing was sent, or its child order was refused), or `notSent` (its send window passed before it was sent; it never will be)."
+        "description": "Where one route part stands.\n\n<details><summary>What each value means</summary>\n\n- `owed`: recorded, not sent yet.\n- `sending`: sent, its answer not recorded yet.\n- `placed`: its child order exists.\n- `refused`: nothing was sent, or its child order was refused.\n- `notSent`: its send window passed before it was sent, and it never will be.\n\n</details>"
       },
       "OrderSchedule": {
         "type": "object",
@@ -6025,6 +6077,10 @@
             "format": "int32",
             "description": "How many slices TetraFi skipped, each listed in `skips` with its reason. A skipped slice's share is spread over the slices left.",
             "minimum": 0
+          },
+          "unconfirmedQuantity": {
+            "type": "string",
+            "description": "Gives the base-asset quantity held back: slices the venue never confirmed and might still have filled.\n\nAbsent when nothing is held back.\n\n<details><summary>Rules</summary>\n\nOnce the order ended, what it ended without for that reason; a late fill lowers it.\n\n</details>"
           },
           "nextAt": {
             "type": "string",
@@ -6147,7 +6203,7 @@
           },
           "cause": {
             "$ref": "#/components/schemas/OrderSliceSkipCause",
-            "description": "What caused the skip, where known: why a slice was late, why the book (or the venue's own price for the account, where no public book carries it) could not price it, or the field that did not read."
+            "description": "What caused the skip, where known.\n\n<details><summary>Rules</summary>\n\n- It says why a slice was late, why the book could not price it, or which field did not read.\n- Where no public book carries the market, the venue's own price for the account takes the book's place.\n- `venueMayHaveFilled`, on a slice with too little left to send: an earlier slice was sent once and the venue never confirmed it, so its share is held back while the venue may still fill it.\n\n</details>"
           }
         }
       },
@@ -6166,7 +6222,8 @@
           "bookOneSided",
           "bookCrossed",
           "venueAccountUnavailable",
-          "venuePriceUnavailable"
+          "venuePriceUnavailable",
+          "venueMayHaveFilled"
         ],
         "x-extensible-enum": true,
         "description": "What caused a slice's skip. An open set: an unreadable field's name passes through unlisted."
@@ -6448,7 +6505,7 @@
           },
           "ownerSend": {
             "$ref": "#/components/schemas/OwnerSend",
-            "description": "Where this step's send stands while its wallet owners approve it and TetraFi's transaction manager holds it: its requests, its network fees and whether it was sent.\n\nAbsent for every other step."
+            "description": "Where this step's send stands while its wallet owners approve it and TetraFi's transaction manager holds it.\n\nAbsent for every other step.\n\n<details><summary>Rules</summary>\n\nIt states its requests, its network fees and whether it was sent.\n\n</details>"
           }
         }
       },
@@ -7253,6 +7310,7 @@
         "type": "string",
         "enum": [
           "waiting",
+          "notArmed",
           "triggered",
           "expired",
           "ended",
@@ -7340,7 +7398,7 @@
       },
       "OrderWaiting": {
         "type": "object",
-        "description": "What a working smart `gtc` or `gtd` limit order is waiting for before what is left rests at a venue.",
+        "description": "What an order is waiting for: a released stop, take-profit or slice whose next send is held back, or a working smart `gtc` or `gtd` limit before what is left rests at a venue.",
         "required": [
           "reason",
           "message"
@@ -7368,10 +7426,17 @@
           "planning",
           "readUnavailable",
           "noFunds",
-          "ownRestingOrder"
+          "ownRestingOrder",
+          "venueRateLimit",
+          "tradingPaused",
+          "venueMayHaveFilled",
+          "venuePaused",
+          "routingOff",
+          "stageClosed",
+          "accountUnderCheck"
         ],
         "x-extensible-enum": true,
-        "description": "Why a working smart limit waits: the orders taking liquidity now have not all ended (takeNowOutcomes); part of what is left rests, all the account's funds could hold, and the rest of it rests once that part fills (restingPart); what is left is being placed (planning); a venue's book or balance could not be read (readUnavailable); or the source reason no permitted account can hold it now for, as an excluded source names it (noFunds, ownRestingOrder, and any other source reason).\n\n<details><summary>Rules</summary>\n\nAn open set.\n\n</details>"
+        "description": "Why an order waits.\n\n<details><summary>What each value means</summary>\n\n- A released order's next send: `venueRateLimit`, held back by the venue's request limit, goes out as soon as there is room; `tradingPaused` goes out once trading resumes; `readUnavailable`, a check TetraFi makes before it sends could not be made yet.\n- The others are a working smart limit's.\n- `takeNowOutcomes`: the orders taking liquidity now have not all ended.\n- `restingPart`: part of what is left rests, all the account's funds could hold, and the rest of it rests once that part fills.\n- `planning`: what is left is being placed.\n- `venueMayHaveFilled`: what is left was sent once and the venue never confirmed it, so it is not placed again until the venue can no longer show it filled; on a leg of an order list, the list's other order was sent and never confirmed, so this one (a stop included) does not work until then.\n- `readUnavailable`: a venue's book or balance, a trade limit, or what is left in US dollars could not be read.\n- `noFunds`, `ownRestingOrder` or any other source reason: why no permitted account can hold it now, as an excluded source names it (a daily trade limit used up today, `keyDailyLimit`, `workspaceDailyLimit` or `venueDailyLimit`, waits for room).\n- `venuePaused`: trading is paused on the venue account it would rest at.\n- `routingOff`: routing to that venue is turned off.\n- `stageClosed`: that venue is not open for trading through TetraFi right now.\n- `accountUnderCheck`: TetraFi is checking an earlier order's debit on the venue account it would rest at.\n- Each of these, like `tradingPaused`, waits until it lifts, the order expires or it is cancelled.\n- An open set.\n\n</details>"
       },
       "OwnBankVerification": {
         "type": "object",
@@ -7728,7 +7793,7 @@
           "unavailable"
         ],
         "x-extensible-enum": true,
-        "description": "Where an owner-approved send stands, from what is recorded about it: `preparing` (nothing is asked yet, or it is being asked again), `awaiting` (the owners' approval), `providerUnknown` (an approval reached the wallet provider and its answer is not known yet: never approve or send again), `signedNotSent`, `broadcast`, `included` (in a block, not final yet), `final`, `reverted` (failed on chain, the network fee was charged), `cancelling`, `cancelled`, `blocked` (it cannot go on now; `reasonCode` says why), `ended` (it ended unsent or unproven; `reasonCode` says how) or `unavailable` (its record could not be read: nothing is known, not that nothing happened)."
+        "description": "Where an owner-approved send stands, from what is recorded about it.\n\n<details><summary>What each value means</summary>\n\n- `preparing`: nothing is asked yet, or it is being asked again.\n- `awaiting`: it waits for the owners' approval.\n- `providerUnknown`: an approval reached the wallet provider and its answer is not known yet; never approve or send again.\n- `signedNotSent`: signed, not sent.\n- `broadcast`: sent to the network.\n- `included`: in a block, not final yet.\n- `final`: final on chain.\n- `reverted`: failed on chain, and the network fee was charged.\n- `cancelling`: a cancel is under way.\n- `cancelled`: the cancel took effect.\n- `blocked`: it cannot go on now; `reasonCode` says why.\n- `ended`: it ended unsent or unproven; `reasonCode` says how.\n- `unavailable`: its record could not be read, so nothing is known; it does not mean that nothing happened.\n\n</details>"
       },
       "PayBy": {
         "type": "object",
@@ -7895,6 +7960,55 @@
           "manageDestinations"
         ],
         "x-extensible-enum": true
+      },
+      "PlacedByEnded": {
+        "type": "object",
+        "description": "On an open order, that whoever placed it can no longer act for it, and what the order will still do.\n\n<details><summary>Rules</summary>\n\n- Placed from a member's session, or by an app for a member: the member left or can no longer place orders, or the app can no longer act for them.\n- Placed with an API key: that key no longer acts (revoked, expired, past its rotation grace, its service account deleted).\n- While so, nothing new that opens or adds exposure is sent for it, and a cancel always goes out.\n\n</details>",
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/PlacedByEndedReason"
+          },
+          "fate": {
+            "$ref": "#/components/schemas/PlacedByEndedFate",
+            "description": "What this order will still do. Absent when `reason` is `notRead`: nothing is guessed."
+          }
+        }
+      },
+      "PlacedByEndedFate": {
+        "type": "string",
+        "enum": [
+          "fillsWithoutExits",
+          "firesAtVenue",
+          "notSentAtTrigger",
+          "endsAtNextSlice",
+          "endsIfUnsent",
+          "exitsNotSent",
+          "restsUntilFilledOrCancelled",
+          "worksOnAsPlaced"
+        ],
+        "x-extensible-enum": true,
+        "description": "What an open order whose placer can no longer act for it will still do. An open set."
+      },
+      "PlacedByEndedReason": {
+        "type": "string",
+        "enum": [
+          "memberLeft",
+          "memberCannotPlace",
+          "approvalWithdrawn",
+          "appEnded",
+          "keyRevoked",
+          "keyOwnerLeft",
+          "serviceAccountDeleted",
+          "keyExpired",
+          "keyRotated",
+          "keyEnded",
+          "notRead"
+        ],
+        "x-extensible-enum": true,
+        "description": "Why whoever placed the order can no longer act for it. An open set."
       },
       "PlacementEffect": {
         "type": "string",
@@ -8864,6 +8978,24 @@
           }
         }
       },
+      "RetiredBrokerRoute": {
+        "type": "object",
+        "description": "The broker of an order placed before broker affiliations ended.\n\n<details><summary>Rules</summary>\n\nIts fields are private and it has no constructor: decoding a stored record is the only way to hold one, so no quote or new order can be routed through a broker.\n\n</details>",
+        "required": [
+          "brokerWorkspaceId",
+          "brokerName"
+        ],
+        "properties": {
+          "brokerWorkspaceId": {
+            "type": "string",
+            "description": "The broker workspace that made the LP available."
+          },
+          "brokerName": {
+            "type": "string",
+            "description": "The broker's display name when the order was placed."
+          }
+        }
+      },
       "RouteFundsState": {
         "type": "string",
         "enum": [
@@ -8901,7 +9033,7 @@
             "$ref": "#/components/schemas/RoutingPathViaBroker"
           }
         ],
-        "description": "How an order reached its LP: `{\"type\": \"direct\"}`, or `viaBroker` with `brokerWorkspaceId` and `brokerName` when an affiliated broker made the LP available.",
+        "description": "How an order reached its LP: `{\"type\": \"direct\"}`.\n\n<details><summary>Rules</summary>\n\nAn order placed before broker affiliations ended may read `viaBroker` with `brokerWorkspaceId` and `brokerName`; no new order does.\n\n</details>",
         "x-extensible-enum": true,
         "discriminator": {
           "propertyName": "type",
@@ -8913,10 +9045,9 @@
       },
       "RoutingPathType": {
         "type": "string",
-        "description": "The kind of an order's routing path, as a list filter names it: `direct` or `viaBroker`.",
+        "description": "The kind of an order's routing path, as a list filter names it: `direct`.",
         "enum": [
-          "direct",
-          "viaBroker"
+          "direct"
         ]
       },
       "SettlementCadence": {
@@ -9200,7 +9331,7 @@
           "notRecorded"
         ],
         "x-extensible-enum": true,
-        "description": "Where the order's protection came from: `order` (its own bound), `workspaceMaximum`, `emergencyCeiling` (the 5% default protection of an order that set none in a workspace with no maximum: 5% from its expected price, for a sweep each venue's own), `quote` (the same order on a quote that states its own tighter minimum, such as an on-chain swap: that minimum, which the 5% default only caps), or `notRecorded` (placed before this was recorded).\n\n<details><summary>Rules</summary>\n\nAn open set.\n\n</details>"
+        "description": "Where the order's protection came from.\n\n<details><summary>What each value means</summary>\n\n- `order`: its own bound.\n- `workspaceMaximum`: the workspace's maximum slippage.\n- `emergencyCeiling`: the 5% default, for an order that set no protection in a workspace with no maximum.\n- The 5% is measured from the order's expected price, or from each venue's own on a sweep.\n- `quote`: the same order on a quote that states its own tighter minimum, such as an on-chain swap.\n- That minimum protects it, and the 5% default only caps it.\n- `notRecorded`: placed before this was recorded.\n- An open set.\n\n</details>"
       },
       "SourceOwner": {
         "type": "object",
@@ -10322,7 +10453,8 @@
           "workspace",
           "umbrella",
           "maker",
-          "settlement"
+          "settlement",
+          "customer"
         ],
         "x-extensible-enum": true,
         "description": "Which view of trades answers: the caller's own, the workspace's, a broker's umbrella, an LP's fills, or an LP's unsettled orders."
@@ -10367,7 +10499,7 @@
             }
           }
         ],
-        "description": "One taker trade: tradeId, kind, projection and its order, venue trade or venue order fields. Maker, settlement and umbrella projections need a session."
+        "description": "One taker trade: tradeId, kind, projection and its order, venue trade or venue order fields. Maker, settlement, umbrella and customer projections need a session."
       },
       "TradeRouteDisplay": {
         "type": "object",
@@ -10590,7 +10722,8 @@
           "bridge",
           "rfq",
           "orderBook",
-          "fiat"
+          "fiat",
+          "integrator"
         ],
         "x-extensible-enum": true,
         "description": "A venue's modality, from its declaration. The one owner of this concept: quote request and response types reuse it."
@@ -11271,7 +11404,7 @@
           "quotedFeeRule"
         ],
         "x-extensible-enum": true,
-        "description": "Who concluded a short refund: `operator`, or a rule that closes it without one: `networkFeeRule` (the refund transaction's own gas is the shortfall within 1%) or `quotedFeeRule` (the shortfall is no more than the fee the firm quote showed, or exactly the refund fee the venue's signed quote states)."
+        "description": "Who concluded a short refund: `operator`, or a rule that closes it without one.\n\n<details><summary>What each value means</summary>\n\n- `networkFeeRule`: the refund transaction's own gas is the shortfall within 1%.\n- `quotedFeeRule`: the shortfall is no more than the fee the firm quote showed, or exactly the refund fee the venue's signed quote states.\n\n</details>"
       },
       "VenueTradeRefundLine": {
         "type": "object",
@@ -11766,6 +11899,7 @@
           "apiKeyAdvancedWalletUnsupported",
           "apiKeyOrganisationWalletScopeRequired",
           "grantCapExceeded",
+          "sizeAboveLimit",
           "amountAboveMaximum",
           "amountBelowMinimum",
           "belowVenueMinimum",
@@ -11981,6 +12115,7 @@
           "submitOrderBlocked",
           "takerOnboardingIncomplete",
           "tierNotQuoted",
+          "tradingPaused",
           "tradePaused",
           "lpRelationshipPausedByCounterparty",
           "lpRelationshipPausedByLp",
@@ -12054,6 +12189,7 @@
           "poolPriceHeld",
           "poolReadOnRequest",
           "poolStarting",
+          "poolIdle",
           "belowObservedSize",
           "priceAboveReference",
           "missingPermission",
@@ -12075,6 +12211,7 @@
           "advancedPaysFromExternalWallet",
           "walletOwnershipUnproven",
           "tradingWalletCapReached",
+          "lpNotMaking",
           "venueEnablementRechecking",
           "venueEnablementUnavailable",
           "venueListingTimedOut",
@@ -12135,6 +12272,7 @@
           "venueRoutingOff",
           "venueRoutingStateUnavailable",
           "priceStreamKeyRejected",
+          "venueRequestsRefused",
           "priceStreamNotOpen",
           "priceStreamStale",
           "priceStreamWarming",
@@ -12185,7 +12323,7 @@
           "invalidMagic",
           "noTextLayer"
         ],
-        "description": "Known source reasons (status-dependent): `statementTimedOut`, `transactionTimedOut`, `statementOutcomeUnknown`, `clockUnavailable`, `assetUnsupported`, `relayDestinationFailed`, `relayOriginSwap`, `referenceUndeclarable`, `referenceNotAdmitted`, `referenceStale`, `referenceDepth`, `marketDataUnavailable`, `calibrationUnavailable`, `livePriceUnavailable`, `venueSitePricesOnly`, `venueKeyIncomplete`, `quoteExecutorUnavailable`, `noMarketPrice`, `lpQuoteUnavailable`, `venueMaintenance`, `venueTradingPaused`, `platformJurisdictionCountryRequired`, `platformJurisdictionUnavailable`, `platformJurisdictionBlocked`, `venueJurisdictionExcluded`, `workspaceJurisdictionRequired`, `jurisdictionRegionRequired`, `jurisdictionUnavailable`, `listingAged`, `listingTooOld`, `venueNoAnswer`, `venueNoAnswerIpAllowlist`, `venueKeyRefusedLikelyIpWhitelist`, `venueWithdrawalDestinationNotWhitelisted`, `quotePayloadNotPrepared`, `basicVenueAccountsUnavailable`, `billingPaymentOverdue`, `walletNotOnNetwork`, `venueAccountPathRequired`, `executionStageDisabled`, `jurisdictionUnproven`, `onboardedVenuesUnavailable`, `onchainAccountDefaultWalletRequired`, `onchainAccountDefaultWalletUnavailable`, `onchainAccountWalletRequired`, `onchainAssetDecimalsMismatch`, `onchainAssetIdentityMismatch`, `onchainAssetUnmapped`, `onchainAssetVariantFiltered`, `onchainWalletUnavailable`, `ownerSignedQuorumUnsupported`, `ownerSignedApproverKeyRequired`, `ownerSignedExternalKeyRequired`, `ownerSignedCoOwnerRequired`, `ownerSignedNoOwnerCanApprove`, `ownerSignedOwnerChangeUnavailable`, `ownerTermsApprovalUnavailable`, `signingMethodUnavailable`, `signingFactsUnreadable`, `walletSigningKindUnavailable`, `ownerSignedOwnersUnrecorded`, `ownerSignedConnectionDisconnected`, `turnkeyConnectionKeyIsRoot`, `turnkeyConnectionRootUnread`, `connectionKeyAwaitingRegistration`, `connectionKeyExpired`, `onchainCatalogueUnavailable`, `onchainDeliverToNotReceivingWallet`, `onchainDeliverToUnverified`, `onchainMarketsUnavailable`, `onchainMarketCatalogUnreadable`, `onchainMarketNetworkMissing`, `onchainMarketVariantRequired`, `onchainMarketTokenRequired`, `onchainSiteNetworkUnreadable`, `onchainWalletNetworkUnreadable`, `onchainWalletInactive`, `onchainWalletNotLinked`, `onchainWalletNotUsable`, `onchainWalletPickAmbiguous`, `onchainWalletWrongNetwork`, `signerLacksRight`, `signerUnavailable`, `signingGrantAmbiguous`, `signingGrantExpired`, `nativeGrantExpiryReapprovalRequired`, `nativeBalanceUnavailable`, `solanaFinalityUnavailable`, `tronSolidBlockUnavailable`, `signingGrantPolicyUnreadable`, `signingGrantPolicyChecking`, `signingGrantRequired`, `signingGrantTokenNotKept`, `signingGrantTokenNotPayable`, `solverChainUnready`, `walletNetworkMismatch`, `walletNotUsableByYou`, `walletNotVerifiedForAce`, `venueInventoryNotLive`, `walletNotWhitelisted`, `withdrawalNetworkUnsupported`, `rateLimitCapacityExhausted`, `ratePacerCapacityExhausted`, `egressLedgerUnavailable`, `nonceStateUnavailable`, `nonceGateCapacityExhausted`, `nonceKeyCapacityExhausted`, `nonceExhausted`, `accountFeeUnavailable`, `noAccount`, `accountFeeUnusable`, `makerFeeNotReported`, `makerFeeUnreadable`, `comparisonCostsUnavailable`, `otherNetwork`, `connectionListingUnavailable`, `feeUnverified`, `feeStale`, `feeBindingChanged`, `feeCheckUnavailable`, `feeBelowCharged`, `noPool`, `poolBelowFloor`, `poolFloorUnread`, `poolStateUnread`, `poolFloorUnreadable`, `networkNotServed`, `noPrice`, `noSize`, `notFilled`, `bookUnavailable`, `venueBookEmpty`, `feedDown`, `socketReadFailed`, `socketClosed`, `subscribeRefused`, `heartbeatMissed`, `venueUnqualified`, `venueSiteUnqualified`, `rateBudget`, `readOnView`, `focusRoomReserved`, `hotCapReached`, `hotCapOverflow`, `notYetPublished`, `noRoute`, `connectedOnOtherNetworkClass`, `networksNotServed`, `noTradingWalletOnNetwork`, `noRecentQuote`, `boardUnavailable`, `warming`, `conflated`, `priceArithmetic`, `priceSourceNone`, `referenceMidUnavailable`, `noPricingIdentity`, `referenceUnavailable`, `referenceTimedOut`, `referenceNotPositive`, `ammReferenceUnavailable`, `ammBlockStale`, `ammRegistryUnavailable`, `marketCoreContended`, `ownOrdersUnreadable`, `ownOrdersBeyondBound`, `noFilledPoint`, `ammStateViewMissing`, `chainFeedBehind`, `poolNotFollowed`, `ammObservationTimedOut`, `ammObservationUnavailable`, `outsideReferenceBand`, `depthExhausted`, `pastPriceStop`, `probeFailed`, `probeNotRead`, `variantReferenceUnavailable`, `referencePolicyMissing`, `accountSetupIncomplete`, `admissionUnavailable`, `advancedAccountEligibilityUnavailable`, `advancedAccountStateInconsistent`, `advancedConnectionDisabled`, `advancedConnectionNotConfigured`, `advancedConnectionPaused`, `advancedSettlementNeedsVerification`, `advancedModeDisabled`, `advancedNotAvailableForAccount`, `advancedNotEnabledForAccount`, `allowanceUnavailable`, `gasPriceUnavailable`, `chainUnknown`, `assetCatalogueUnavailable`, `venuePolicyRefused`, `fastAllowanceExceeded`, `routeCapacityExceeded`, `networkNotCarried`, `transferWalletRequired`, `walletBrowserSigningEvmOnly`, `apiKeyAdvancedWalletUnsupported`, `apiKeyOrganisationWalletScopeRequired`, `grantCapExceeded`, `amountAboveMaximum`, `amountBelowMinimum`, `belowVenueMinimum`, `slippageUnderPrecision`, `priceOutsideVenueBand`, `venueRulesUnread`, `amountUnreadable`, `amountsUnreadable`, `askFirst`, `authorityUnavailable`, `automationNeverAsks`, `availabilityUnreadable`, `backgroundNeverAsks`, `balanceUnreadable`, `cold`, `stale`, `notObserved`, `defaultsUnavailable`, `walletHasNoAddress`, `walletUnavailable`, `bondAmountUnreadable`, `bondAssetUnreadable`, `bridgeFeeShareTooHigh`, `catalogueUnavailable`, `networkFamilyUnknown`, `networkNotRecorded`, `clientSessionRequired`, `clockUnreadable`, `compositesOff`, `comingSoon`, `connectionChanged`, `connectionRevoked`, `corridorInvalid`, `venueKeyRequired`, `quarantined`, `parityMismatch`, `ownKeyQuotesOnly`, `routesNotRead`, `publicRate`, `grossOfAccountFee`, `aged`, `settledBlock`, `viewLag`, `syncReadDeadlineExceeded`, `agedOut`, `rateLimited`, `pacerRefused`, `credential`, `deadlineExceeded`, `defaultsLoading`, `deliverToCalldataUnsupported`, `deliverToTagUnsupported`, `deliverToNotPermitted`, `deliverToUnreadable`, `tradingPermissionRequired`, `directPatienceHarvest`, `economicallyInferior`, `exactAmountConflictsWithCard`, `exactAmountConflictsWithQuote`, `exactOutputDeliveryUnsupported`, `exactOutputEstimateUnavailable`, `baseSizingPriceUnavailable`, `baseSizingGridUnavailable`, `nearestStepUnavailable`, `baseSizingOutsideBounds`, `exactRouteHypothesisUnavailable`, `expiredOnArrival`, `expiryUnknown`, `feeUnreadable`, `filteredOut`, `firmAskRefused`, `firmAskFundsTimedOut`, `firmAskPreparationTimedOut`, `quotePreparationFailed`, `venueKeyRefused`, `venueMarketOffline`, `venueError`, `firmAskAdmissionTimedOut`, `quoteValidationTimedOut`, `quoteNotAvailable`, `venueQuotingStopped`, `venueQuotingDisabled`, `venueAccountQuotesNotSetUp`, `venueAccountProfileUnavailable`, `venueMarketDisabled`, `amountNotAccepted`, `sideNotAccepted`, `amountAssetNotAccepted`, `amountPrecisionUnsupported`, `amountOffIncrement`, `venueQuoteFailed`, `venueRefusedUnlisted`, `venueOutcomeIndeterminate`, `venueBodyUnreadable`, `venueResponseUnmapped`, `venueRateLimited`, `workspaceCardReads`, `venueThrottled`, `venueBlocked`, `sizeRefusedBefore`, `automaticShareSpent`, `providerEgressRequestInvalid`, `venueQuoteAdmissionExpired`, `placementSignedPastDeadline`, `quoteIdentityConflict`, `symbolUnsupported`, `marketSymbolAmbiguous`, `marketRulesUnreadable`, `firmAskPrincipalRequired`, `indicativeRequested`, `freshnessUnknown`, `workspacePolicyUnavailable`, `defaultSlippageUnavailable`, `fundingWindow`, `insufficientLiquidity`, `venueRelationship`, `venueRelationshipUnavailable`, `lpUnknown`, `mfaEnrolmentRequired`, `mfaRequired`, `minimumUnverified`, `mixedNetworks`, `netReceivedUnavailable`, `networkUnrecorded`, `noAddress`, `noCard`, `noFetcher`, `noInventory`, `noLaneForPair`, `noLegs`, `noOnChainCorridor`, `noPlannedVenue`, `noQuote`, `noRpc`, `notConnected`, `notEligible`, `notExecutable`, `orderPayloadMissing`, `outsideTopComposites`, `pairUnmapped`, `sellNetworkInvalid`, `permissionsUnreadable`, `credentialExpired`, `placeOrderNotPermitted`, `prefundingMarkerUnreadable`, `prefundingRequired`, `indicative`, `firmQuoteOnRequest`, `firmQuoteTooShort`, `timeoutTooShort`, `rarelyBestAtSize`, `declinesPair`, `typeNotRequested`, `notTrade`, `venueWithdrawn`, `priceOnRequest`, `sharedPriceNotIssued`, `sharedPriceNotLicensed`, `priceStreamNotRunning`, `priceOutOfRange`, `priceProtectionInvalid`, `pricingBookOnly`, `productNotQuoted`, `protocolNetworkMissing`, `providerFeeTreatmentUnknown`, `providerSiteUnrecorded`, `quoteIdUnissuable`, `quoteNotHeld`, `quoteStoreUnavailable`, `buyNetworkInvalid`, `buyAmountUnsupported`, `exactOutputDebitUnavailable`, `pairNotServed`, `assetVersionNotPriced`, `tokenVersionNotRouted`, `deliveryContractUnverifiable`, `exclusiveFillerUnsupported`, `accountFundingReadUnverified`, `quoteReconfirmationRequired`, `quoteRejected`, `venueMarketsUnavailable`, `discoveryNotRead`, `discoveryNotScheduled`, `discoveryFailed`, `discoveryStale`, `discoveryRegistryChanged`, `venueMarketsStale`, `venueAnsweredAfterQuoteWindow`, `venueQuoteSendWindowClosed`, `venueAnswerMismatch`, `venueQuoteIntentMismatch`, `payExactUnsupported`, `receiveWalletNotServed`, `referenceMidUnreadable`, `referencePriceUnavailable`, `referencePriceMissing`, `registryUnavailable`, `releaseRecheckUnavailable`, `requestUnbuildable`, `routeCostUnreadable`, `routeLegAssetUnknown`, `routeLegNetworkUnknown`, `routeLegUnnamed`, `routeLegUnplanned`, `routeNotOrderable`, `routeUnavailable`, `secondFactorUnreadable`, `shortfallUnmeasured`, `shortfallUnreadable`, `singleNetworkVenue`, `siteNetworkUnreadable`, `sizeNotEligible`, `submitOrderBlocked`, `takerOnboardingIncomplete`, `tierNotQuoted`, `tradePaused`, `lpRelationshipPausedByCounterparty`, `lpRelationshipPausedByLp`, `signedInMember`, `walletRead`, `walletAccountMissing`, `walletNetworks`, `signerAuthority`, `linkWrite`, `linkSnapshot`, `venueConnections`, `venueConnectionStorageUnavailable`, `venueConnectionAuthorityUnavailable`, `venueDataStale`, `venueDeclined`, `venueNotConnected`, `venueNotEnabledForWorkspace`, `venueNotListed`, `venueTradeKeyUnavailable`, `venueTradeScopeRequired`, `venueTradeUnreadable`, `venueUnavailable`, `clientSignedVenueUnsupported`, `signingWalletNetworkUnsupported`, `clientSignedAllowanceUnavailable`, `clientSignedNonceUnavailable`, `clientSignedStepUnavailable`, `walletRefused`, `withdrawalFeeUnread`, `routeNotGranted`, `apiKeyOrganisationWalletNotGranted`, `apiKeyOrganisationWalletNetworkNotGranted`, `walletAccessPolicyUnavailable`, `balanceAvailabilityUnconfirmed`, `bankDestinationUnavailable`, `assetNotTrading`, `assetNotCarried`, `priceImpactTooHigh`, `receivingWalletNotEnabled`, `tradingLinkSnapshotChanged`, `tradingLinkSnapshotUnavailable`, `networkReadUnavailable`, `venueQuoteUnreadable`, `unwrapAboveDailyCap`, `unwrapAboveTradeCap`, `venueNotEnabled`, `laneCannotCarryOrder`, `askLimitReached`, `balanceMeaningUnconfirmed`, `organisationWalletRequired`, `connectionNotConfigured`, `deliveryAccountNetworkUnavailable`, `deliveryAccountUnavailable`, `destinationCannotSendOnChain`, `dexReferencePriceUnavailable`, `firmQuoteLimited`, `fundingAccountNetworkUnavailable`, `ledgerBalanceInsufficient`, `ledgerBalanceUnavailable`, `ledgerAccountNotFound`, `ledgerControllerMismatch`, `ledgerControllerHosted`, `ledgerSiteUnsupported`, `fundingAccountUnavailable`, `insufficientDepth`, `outsideTolerance`, `firmAfterApproval`, `firmTermsMismatch`, `firmAskedOnAnotherCorridor`, `firmAttemptUnrecorded`, `poolPriceHeld`, `poolReadOnRequest`, `poolStarting`, `belowObservedSize`, `priceAboveReference`, `missingPermission`, `needsNativeGas`, `needsWallet`, `notPriced`, `payInTermsUnavailable`, `tradeCapRetired`, `executionStopped`, `executionStopsUnavailable`, `platformFeeRateUnavailable`, `pricingBookPairUnserved`, `settlementDeclarationUnavailable`, `settlementNotAvailable`, `timedOut`, `timedOutBeforeSend`, `tradingSourceNetworkUnavailable`, `tradingSourceNotLinked`, `advancedPaysFromExternalWallet`, `walletOwnershipUnproven`, `tradingWalletCapReached`, `venueEnablementRechecking`, `venueEnablementUnavailable`, `venueListingTimedOut`, `venuePoliciesUnavailable`, `venuePaused`, `walletNotWhitelistedForAsset`, `walletBlacklisted`, `venuePriceInvalid`, `priceOutOfBand`, `venuePrefundUnavailable`, `venueDailyLimitReached`, `eligibilityUnverifiable`, `walletBalanceInsufficient`, `walletFundsInsufficient`, `allowanceInsufficient`, `walletTokenAccountFrozen`, `amountInAboveMaximum`, `amountOutBelowMinimum`, `venueFeeBalanceInsufficient`, `transferFeeTokenUnsupported`, `venueParticipantUnavailable`, `pricingWalletUnavailable`, `walletPolicyUnsupported`, `destinationNotGranted`, `signingGrantNativeOnly`, `quoteRejectedCreditLine`, `quoteRejectedInsufficientBalance`, `walletGateUnreadable`, `policyBlocked`, `treasuryPolicyApprovalRequired`, `destinationTagRequired`, `destinationTagMismatch`, `destinationTagInvalid`, `laneNotEnabled`, `creditReadUnavailable`, `venueBalanceReadUnavailable`, `exactOutputFirmAskUnsupported`, `exactOutputNativePayUnsupported`, `termsFirstNativeUnsupported`, `grantEndsBeforeVenueFunding`, `jurisdictionNotServed`, `pairUnsupported`, `requesterJurisdictionUnknown`, `venueAccountHasNoKey`, `venueAssessmentRequired`, `venueConnectionInvalid`, `venueReenableRequiresNewCredentials`, `balanceNotObserved`, `notPermitted`, `balanceNotPermitted`, `walletBusy`, `gasUnchecked`, `gasNotRead`, `catalogueWaitStateUnavailable`, `routeUpgrading`, `creditOnly`, `quoteAuthorityUnavailable`, `venueRoutingOff`, `venueRoutingStateUnavailable`, `priceStreamKeyRejected`, `priceStreamNotOpen`, `priceStreamStale`, `priceStreamWarming`, `pairNotStreamed`, `tokenListingUnavailable`, `feedEnded`, `chainReorganized`, `priceUnavailable`, `refreshRefused`, `autoRefreshPaused`, `indicativeUnavailable`, `marketUnavailable`, `noReferenceMid`, `feeUnknown`, `networkFeeUnread`, `recordedBeforeAllIn`, `observationBindingUnavailable`, `quoteIdUnavailable`, `stalePrice`, `staleSource`, `unknownFeeRate`, `belowMinimum`, `noFunds`, `stageCapped`, `keyDailyLimit`, `workspaceDailyLimit`, `venueDailyLimit`, `otherNetworkClass`, `quoteOnly`, `sourceUnreadable`, `beyondChildLimit`, `notReached`, `outsideBound`, `offReferencePrice`, `routeNotPricedNow`, `walletBalanceUnreadable`, `walletReadAtPlace`, `notCombinable`, `notExecutableNow`, `venueReviewing`, `notReported`, `poolTimedOut`, `finishedInLinkedOrder`, `venueRecovered`, `fundsLocationUnreadable`, `legAttemptsUnreadable`, `decoderFailed`, `invalidMagic`, `noTextLayer`.",
+        "description": "Known source reasons (status-dependent): `statementTimedOut`, `transactionTimedOut`, `statementOutcomeUnknown`, `clockUnavailable`, `assetUnsupported`, `relayDestinationFailed`, `relayOriginSwap`, `referenceUndeclarable`, `referenceNotAdmitted`, `referenceStale`, `referenceDepth`, `marketDataUnavailable`, `calibrationUnavailable`, `livePriceUnavailable`, `venueSitePricesOnly`, `venueKeyIncomplete`, `quoteExecutorUnavailable`, `noMarketPrice`, `lpQuoteUnavailable`, `venueMaintenance`, `venueTradingPaused`, `platformJurisdictionCountryRequired`, `platformJurisdictionUnavailable`, `platformJurisdictionBlocked`, `venueJurisdictionExcluded`, `workspaceJurisdictionRequired`, `jurisdictionRegionRequired`, `jurisdictionUnavailable`, `listingAged`, `listingTooOld`, `venueNoAnswer`, `venueNoAnswerIpAllowlist`, `venueKeyRefusedLikelyIpWhitelist`, `venueWithdrawalDestinationNotWhitelisted`, `quotePayloadNotPrepared`, `basicVenueAccountsUnavailable`, `billingPaymentOverdue`, `walletNotOnNetwork`, `venueAccountPathRequired`, `executionStageDisabled`, `jurisdictionUnproven`, `onboardedVenuesUnavailable`, `onchainAccountDefaultWalletRequired`, `onchainAccountDefaultWalletUnavailable`, `onchainAccountWalletRequired`, `onchainAssetDecimalsMismatch`, `onchainAssetIdentityMismatch`, `onchainAssetUnmapped`, `onchainAssetVariantFiltered`, `onchainWalletUnavailable`, `ownerSignedQuorumUnsupported`, `ownerSignedApproverKeyRequired`, `ownerSignedExternalKeyRequired`, `ownerSignedCoOwnerRequired`, `ownerSignedNoOwnerCanApprove`, `ownerSignedOwnerChangeUnavailable`, `ownerTermsApprovalUnavailable`, `signingMethodUnavailable`, `signingFactsUnreadable`, `walletSigningKindUnavailable`, `ownerSignedOwnersUnrecorded`, `ownerSignedConnectionDisconnected`, `turnkeyConnectionKeyIsRoot`, `turnkeyConnectionRootUnread`, `connectionKeyAwaitingRegistration`, `connectionKeyExpired`, `onchainCatalogueUnavailable`, `onchainDeliverToNotReceivingWallet`, `onchainDeliverToUnverified`, `onchainMarketsUnavailable`, `onchainMarketCatalogUnreadable`, `onchainMarketNetworkMissing`, `onchainMarketVariantRequired`, `onchainMarketTokenRequired`, `onchainSiteNetworkUnreadable`, `onchainWalletNetworkUnreadable`, `onchainWalletInactive`, `onchainWalletNotLinked`, `onchainWalletNotUsable`, `onchainWalletPickAmbiguous`, `onchainWalletWrongNetwork`, `signerLacksRight`, `signerUnavailable`, `signingGrantAmbiguous`, `signingGrantExpired`, `nativeGrantExpiryReapprovalRequired`, `nativeBalanceUnavailable`, `solanaFinalityUnavailable`, `tronSolidBlockUnavailable`, `signingGrantPolicyUnreadable`, `signingGrantPolicyChecking`, `signingGrantRequired`, `signingGrantTokenNotKept`, `signingGrantTokenNotPayable`, `solverChainUnready`, `walletNetworkMismatch`, `walletNotUsableByYou`, `walletNotVerifiedForAce`, `venueInventoryNotLive`, `walletNotWhitelisted`, `withdrawalNetworkUnsupported`, `rateLimitCapacityExhausted`, `ratePacerCapacityExhausted`, `egressLedgerUnavailable`, `nonceStateUnavailable`, `nonceGateCapacityExhausted`, `nonceKeyCapacityExhausted`, `nonceExhausted`, `accountFeeUnavailable`, `noAccount`, `accountFeeUnusable`, `makerFeeNotReported`, `makerFeeUnreadable`, `comparisonCostsUnavailable`, `otherNetwork`, `connectionListingUnavailable`, `feeUnverified`, `feeStale`, `feeBindingChanged`, `feeCheckUnavailable`, `feeBelowCharged`, `noPool`, `poolBelowFloor`, `poolFloorUnread`, `poolStateUnread`, `poolFloorUnreadable`, `networkNotServed`, `noPrice`, `noSize`, `notFilled`, `bookUnavailable`, `venueBookEmpty`, `feedDown`, `socketReadFailed`, `socketClosed`, `subscribeRefused`, `heartbeatMissed`, `venueUnqualified`, `venueSiteUnqualified`, `rateBudget`, `readOnView`, `focusRoomReserved`, `hotCapReached`, `hotCapOverflow`, `notYetPublished`, `noRoute`, `connectedOnOtherNetworkClass`, `networksNotServed`, `noTradingWalletOnNetwork`, `noRecentQuote`, `boardUnavailable`, `warming`, `conflated`, `priceArithmetic`, `priceSourceNone`, `referenceMidUnavailable`, `noPricingIdentity`, `referenceUnavailable`, `referenceTimedOut`, `referenceNotPositive`, `ammReferenceUnavailable`, `ammBlockStale`, `ammRegistryUnavailable`, `marketCoreContended`, `ownOrdersUnreadable`, `ownOrdersBeyondBound`, `noFilledPoint`, `ammStateViewMissing`, `chainFeedBehind`, `poolNotFollowed`, `ammObservationTimedOut`, `ammObservationUnavailable`, `outsideReferenceBand`, `depthExhausted`, `pastPriceStop`, `probeFailed`, `probeNotRead`, `variantReferenceUnavailable`, `referencePolicyMissing`, `accountSetupIncomplete`, `admissionUnavailable`, `advancedAccountEligibilityUnavailable`, `advancedAccountStateInconsistent`, `advancedConnectionDisabled`, `advancedConnectionNotConfigured`, `advancedConnectionPaused`, `advancedSettlementNeedsVerification`, `advancedModeDisabled`, `advancedNotAvailableForAccount`, `advancedNotEnabledForAccount`, `allowanceUnavailable`, `gasPriceUnavailable`, `chainUnknown`, `assetCatalogueUnavailable`, `venuePolicyRefused`, `fastAllowanceExceeded`, `routeCapacityExceeded`, `networkNotCarried`, `transferWalletRequired`, `walletBrowserSigningEvmOnly`, `apiKeyAdvancedWalletUnsupported`, `apiKeyOrganisationWalletScopeRequired`, `grantCapExceeded`, `sizeAboveLimit`, `amountAboveMaximum`, `amountBelowMinimum`, `belowVenueMinimum`, `slippageUnderPrecision`, `priceOutsideVenueBand`, `venueRulesUnread`, `amountUnreadable`, `amountsUnreadable`, `askFirst`, `authorityUnavailable`, `automationNeverAsks`, `availabilityUnreadable`, `backgroundNeverAsks`, `balanceUnreadable`, `cold`, `stale`, `notObserved`, `defaultsUnavailable`, `walletHasNoAddress`, `walletUnavailable`, `bondAmountUnreadable`, `bondAssetUnreadable`, `bridgeFeeShareTooHigh`, `catalogueUnavailable`, `networkFamilyUnknown`, `networkNotRecorded`, `clientSessionRequired`, `clockUnreadable`, `compositesOff`, `comingSoon`, `connectionChanged`, `connectionRevoked`, `corridorInvalid`, `venueKeyRequired`, `quarantined`, `parityMismatch`, `ownKeyQuotesOnly`, `routesNotRead`, `publicRate`, `grossOfAccountFee`, `aged`, `settledBlock`, `viewLag`, `syncReadDeadlineExceeded`, `agedOut`, `rateLimited`, `pacerRefused`, `credential`, `deadlineExceeded`, `defaultsLoading`, `deliverToCalldataUnsupported`, `deliverToTagUnsupported`, `deliverToNotPermitted`, `deliverToUnreadable`, `tradingPermissionRequired`, `directPatienceHarvest`, `economicallyInferior`, `exactAmountConflictsWithCard`, `exactAmountConflictsWithQuote`, `exactOutputDeliveryUnsupported`, `exactOutputEstimateUnavailable`, `baseSizingPriceUnavailable`, `baseSizingGridUnavailable`, `nearestStepUnavailable`, `baseSizingOutsideBounds`, `exactRouteHypothesisUnavailable`, `expiredOnArrival`, `expiryUnknown`, `feeUnreadable`, `filteredOut`, `firmAskRefused`, `firmAskFundsTimedOut`, `firmAskPreparationTimedOut`, `quotePreparationFailed`, `venueKeyRefused`, `venueMarketOffline`, `venueError`, `firmAskAdmissionTimedOut`, `quoteValidationTimedOut`, `quoteNotAvailable`, `venueQuotingStopped`, `venueQuotingDisabled`, `venueAccountQuotesNotSetUp`, `venueAccountProfileUnavailable`, `venueMarketDisabled`, `amountNotAccepted`, `sideNotAccepted`, `amountAssetNotAccepted`, `amountPrecisionUnsupported`, `amountOffIncrement`, `venueQuoteFailed`, `venueRefusedUnlisted`, `venueOutcomeIndeterminate`, `venueBodyUnreadable`, `venueResponseUnmapped`, `venueRateLimited`, `workspaceCardReads`, `venueThrottled`, `venueBlocked`, `sizeRefusedBefore`, `automaticShareSpent`, `providerEgressRequestInvalid`, `venueQuoteAdmissionExpired`, `placementSignedPastDeadline`, `quoteIdentityConflict`, `symbolUnsupported`, `marketSymbolAmbiguous`, `marketRulesUnreadable`, `firmAskPrincipalRequired`, `indicativeRequested`, `freshnessUnknown`, `workspacePolicyUnavailable`, `defaultSlippageUnavailable`, `fundingWindow`, `insufficientLiquidity`, `venueRelationship`, `venueRelationshipUnavailable`, `lpUnknown`, `mfaEnrolmentRequired`, `mfaRequired`, `minimumUnverified`, `mixedNetworks`, `netReceivedUnavailable`, `networkUnrecorded`, `noAddress`, `noCard`, `noFetcher`, `noInventory`, `noLaneForPair`, `noLegs`, `noOnChainCorridor`, `noPlannedVenue`, `noQuote`, `noRpc`, `notConnected`, `notEligible`, `notExecutable`, `orderPayloadMissing`, `outsideTopComposites`, `pairUnmapped`, `sellNetworkInvalid`, `permissionsUnreadable`, `credentialExpired`, `placeOrderNotPermitted`, `prefundingMarkerUnreadable`, `prefundingRequired`, `indicative`, `firmQuoteOnRequest`, `firmQuoteTooShort`, `timeoutTooShort`, `rarelyBestAtSize`, `declinesPair`, `typeNotRequested`, `notTrade`, `venueWithdrawn`, `priceOnRequest`, `sharedPriceNotIssued`, `sharedPriceNotLicensed`, `priceStreamNotRunning`, `priceOutOfRange`, `priceProtectionInvalid`, `pricingBookOnly`, `productNotQuoted`, `protocolNetworkMissing`, `providerFeeTreatmentUnknown`, `providerSiteUnrecorded`, `quoteIdUnissuable`, `quoteNotHeld`, `quoteStoreUnavailable`, `buyNetworkInvalid`, `buyAmountUnsupported`, `exactOutputDebitUnavailable`, `pairNotServed`, `assetVersionNotPriced`, `tokenVersionNotRouted`, `deliveryContractUnverifiable`, `exclusiveFillerUnsupported`, `accountFundingReadUnverified`, `quoteReconfirmationRequired`, `quoteRejected`, `venueMarketsUnavailable`, `discoveryNotRead`, `discoveryNotScheduled`, `discoveryFailed`, `discoveryStale`, `discoveryRegistryChanged`, `venueMarketsStale`, `venueAnsweredAfterQuoteWindow`, `venueQuoteSendWindowClosed`, `venueAnswerMismatch`, `venueQuoteIntentMismatch`, `payExactUnsupported`, `receiveWalletNotServed`, `referenceMidUnreadable`, `referencePriceUnavailable`, `referencePriceMissing`, `registryUnavailable`, `releaseRecheckUnavailable`, `requestUnbuildable`, `routeCostUnreadable`, `routeLegAssetUnknown`, `routeLegNetworkUnknown`, `routeLegUnnamed`, `routeLegUnplanned`, `routeNotOrderable`, `routeUnavailable`, `secondFactorUnreadable`, `shortfallUnmeasured`, `shortfallUnreadable`, `singleNetworkVenue`, `siteNetworkUnreadable`, `sizeNotEligible`, `submitOrderBlocked`, `takerOnboardingIncomplete`, `tierNotQuoted`, `tradingPaused`, `tradePaused`, `lpRelationshipPausedByCounterparty`, `lpRelationshipPausedByLp`, `signedInMember`, `walletRead`, `walletAccountMissing`, `walletNetworks`, `signerAuthority`, `linkWrite`, `linkSnapshot`, `venueConnections`, `venueConnectionStorageUnavailable`, `venueConnectionAuthorityUnavailable`, `venueDataStale`, `venueDeclined`, `venueNotConnected`, `venueNotEnabledForWorkspace`, `venueNotListed`, `venueTradeKeyUnavailable`, `venueTradeScopeRequired`, `venueTradeUnreadable`, `venueUnavailable`, `clientSignedVenueUnsupported`, `signingWalletNetworkUnsupported`, `clientSignedAllowanceUnavailable`, `clientSignedNonceUnavailable`, `clientSignedStepUnavailable`, `walletRefused`, `withdrawalFeeUnread`, `routeNotGranted`, `apiKeyOrganisationWalletNotGranted`, `apiKeyOrganisationWalletNetworkNotGranted`, `walletAccessPolicyUnavailable`, `balanceAvailabilityUnconfirmed`, `bankDestinationUnavailable`, `assetNotTrading`, `assetNotCarried`, `priceImpactTooHigh`, `receivingWalletNotEnabled`, `tradingLinkSnapshotChanged`, `tradingLinkSnapshotUnavailable`, `networkReadUnavailable`, `venueQuoteUnreadable`, `unwrapAboveDailyCap`, `unwrapAboveTradeCap`, `venueNotEnabled`, `laneCannotCarryOrder`, `askLimitReached`, `balanceMeaningUnconfirmed`, `organisationWalletRequired`, `connectionNotConfigured`, `deliveryAccountNetworkUnavailable`, `deliveryAccountUnavailable`, `destinationCannotSendOnChain`, `dexReferencePriceUnavailable`, `firmQuoteLimited`, `fundingAccountNetworkUnavailable`, `ledgerBalanceInsufficient`, `ledgerBalanceUnavailable`, `ledgerAccountNotFound`, `ledgerControllerMismatch`, `ledgerControllerHosted`, `ledgerSiteUnsupported`, `fundingAccountUnavailable`, `insufficientDepth`, `outsideTolerance`, `firmAfterApproval`, `firmTermsMismatch`, `firmAskedOnAnotherCorridor`, `firmAttemptUnrecorded`, `poolPriceHeld`, `poolReadOnRequest`, `poolStarting`, `poolIdle`, `belowObservedSize`, `priceAboveReference`, `missingPermission`, `needsNativeGas`, `needsWallet`, `notPriced`, `payInTermsUnavailable`, `tradeCapRetired`, `executionStopped`, `executionStopsUnavailable`, `platformFeeRateUnavailable`, `pricingBookPairUnserved`, `settlementDeclarationUnavailable`, `settlementNotAvailable`, `timedOut`, `timedOutBeforeSend`, `tradingSourceNetworkUnavailable`, `tradingSourceNotLinked`, `advancedPaysFromExternalWallet`, `walletOwnershipUnproven`, `tradingWalletCapReached`, `lpNotMaking`, `venueEnablementRechecking`, `venueEnablementUnavailable`, `venueListingTimedOut`, `venuePoliciesUnavailable`, `venuePaused`, `walletNotWhitelistedForAsset`, `walletBlacklisted`, `venuePriceInvalid`, `priceOutOfBand`, `venuePrefundUnavailable`, `venueDailyLimitReached`, `eligibilityUnverifiable`, `walletBalanceInsufficient`, `walletFundsInsufficient`, `allowanceInsufficient`, `walletTokenAccountFrozen`, `amountInAboveMaximum`, `amountOutBelowMinimum`, `venueFeeBalanceInsufficient`, `transferFeeTokenUnsupported`, `venueParticipantUnavailable`, `pricingWalletUnavailable`, `walletPolicyUnsupported`, `destinationNotGranted`, `signingGrantNativeOnly`, `quoteRejectedCreditLine`, `quoteRejectedInsufficientBalance`, `walletGateUnreadable`, `policyBlocked`, `treasuryPolicyApprovalRequired`, `destinationTagRequired`, `destinationTagMismatch`, `destinationTagInvalid`, `laneNotEnabled`, `creditReadUnavailable`, `venueBalanceReadUnavailable`, `exactOutputFirmAskUnsupported`, `exactOutputNativePayUnsupported`, `termsFirstNativeUnsupported`, `grantEndsBeforeVenueFunding`, `jurisdictionNotServed`, `pairUnsupported`, `requesterJurisdictionUnknown`, `venueAccountHasNoKey`, `venueAssessmentRequired`, `venueConnectionInvalid`, `venueReenableRequiresNewCredentials`, `balanceNotObserved`, `notPermitted`, `balanceNotPermitted`, `walletBusy`, `gasUnchecked`, `gasNotRead`, `catalogueWaitStateUnavailable`, `routeUpgrading`, `creditOnly`, `quoteAuthorityUnavailable`, `venueRoutingOff`, `venueRoutingStateUnavailable`, `priceStreamKeyRejected`, `venueRequestsRefused`, `priceStreamNotOpen`, `priceStreamStale`, `priceStreamWarming`, `pairNotStreamed`, `tokenListingUnavailable`, `feedEnded`, `chainReorganized`, `priceUnavailable`, `refreshRefused`, `autoRefreshPaused`, `indicativeUnavailable`, `marketUnavailable`, `noReferenceMid`, `feeUnknown`, `networkFeeUnread`, `recordedBeforeAllIn`, `observationBindingUnavailable`, `quoteIdUnavailable`, `stalePrice`, `staleSource`, `unknownFeeRate`, `belowMinimum`, `noFunds`, `stageCapped`, `keyDailyLimit`, `workspaceDailyLimit`, `venueDailyLimit`, `otherNetworkClass`, `quoteOnly`, `sourceUnreadable`, `beyondChildLimit`, `notReached`, `outsideBound`, `offReferencePrice`, `routeNotPricedNow`, `walletBalanceUnreadable`, `walletReadAtPlace`, `notCombinable`, `notExecutableNow`, `venueReviewing`, `notReported`, `poolTimedOut`, `finishedInLinkedOrder`, `venueRecovered`, `fundsLocationUnreadable`, `legAttemptsUnreadable`, `decoderFailed`, `invalidMagic`, `noTextLayer`.",
         "x-extensible-enum": true
       },
       "AssetAmountDisplayDecimal": {
@@ -13075,15 +13213,15 @@
               },
               "buy": {
                 "$ref": "#/components/schemas/OrderAssetSide",
-                "description": "A market order's side it buys, as `sell`."
+                "description": "The side it buys, as `sell`."
               },
               "sell": {
                 "$ref": "#/components/schemas/OrderAssetSide",
-                "description": "The side a market order sells, as it asks the venue. Absent on quote and limit orders, which name `base`, `quote` and `side`."
+                "description": "The side a market order sells, as it asks the venue, or a customer's order sells to its integrator.\n\nAbsent on other quote orders and on limit orders, which name `base`, `quote` and `side`."
               },
               "buyAmount": {
                 "$ref": "#/components/schemas/DecimalAmount",
-                "description": "An order-book market order fixed by what it buys: that amount as placed, in `buy`'s Asset. Absent on every other order."
+                "description": "An order-book market order fixed by what it buys: that amount as placed, in `buy`'s Asset, or a customer's order's, as `sellAmount`.\n\nAbsent on every other order."
               },
               "protectionBasis": {
                 "$ref": "#/components/schemas/QuoteCardAmount",
@@ -13091,7 +13229,7 @@
               },
               "sellAmount": {
                 "$ref": "#/components/schemas/DecimalAmount",
-                "description": "An order-book market order fixed by what it sells: that amount as placed, in `sell`'s Asset. Absent on every other order."
+                "description": "An order-book market order fixed by what it sells: that amount as placed, in `sell`'s Asset.\n\nAbsent on every other order.\n\n<details><summary>Rules</summary>\n\nA customer's order at its integrator states both amounts.\n\n</details>"
               },
               "limitPriceBasis": {
                 "$ref": "#/components/schemas/LimitOrderPriceBasis",
@@ -13191,7 +13329,7 @@
               },
               "waiting": {
                 "$ref": "#/components/schemas/OrderWaiting",
-                "description": "What a working smart `gtc` or `gtd` limit order is waiting for before what is left rests: its take-now orders to end, or a permitted account able to hold it.\n\nAbsent once that rests in full, once the order is terminal, and on every other order."
+                "description": "What a working smart `gtc` or `gtd` limit order waits for before its remainder rests.\n\nAbsent once it all rests or the order is terminal, and on every other order.\n\n<details><summary>Rules</summary>\n\nIt waits for its take-now orders to end, or for a permitted account able to hold the remainder.\n\n</details>"
               }
             }
           },
@@ -15388,30 +15526,28 @@
         "title": "Direct"
       },
       "RoutingPathViaBroker": {
-        "type": "object",
-        "description": "The LP is available through an affiliated broker.",
-        "required": [
-          "brokerWorkspaceId",
-          "brokerName",
-          "type"
-        ],
-        "properties": {
-          "brokerWorkspaceId": {
-            "type": "string",
-            "description": "Identifier of the broker workspace through which the liquidity provider is available."
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RetiredBrokerRoute",
+            "description": "History only: an affiliated broker made the LP available."
           },
-          "type": {
-            "type": "string",
-            "enum": [
-              "viaBroker"
+          {
+            "type": "object",
+            "required": [
+              "type"
             ],
-            "x-extensible-enum": true
-          },
-          "brokerName": {
-            "type": "string",
-            "description": "Display name of the broker through which this route is available."
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "viaBroker"
+                ],
+                "x-extensible-enum": true
+              }
+            }
           }
-        },
+        ],
+        "description": "History only: an affiliated broker made the LP available.",
         "title": "Via broker"
       },
       "SettlementCadenceIntraday": {
