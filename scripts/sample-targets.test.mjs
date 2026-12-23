@@ -166,7 +166,7 @@ test('oauth.sh accepts a trailing slash and this machine over http', () => {
 test('the journey samples send an unsigned key only to the API origin', () => {
   const id = '11111111-1111-4111-8111-111111111111';
   const env = { TETRAFI_SIGNING_SECRET: '', TETRAFI_WORKSPACE_ID: id, MEMBER_WITH_LOGIN: id, OTHER_CUSTOMER_ID: id, RUN_ID: 'synthetic' };
-  for (const script of ['journey-member-integration.sh', 'journey-wallet-integrator.sh']) {
+  for (const script of ['journey-broker.sh', 'journey-member-integration.sh', 'journey-wallet-integrator.sh']) {
     for (const base of ['https://api.synthetic.test@other.example', 'https://api.synthetic.test/prefix', 'http://other.example']) {
       const { status, calls } = run(script, { env: { ...env, TETRAFI_BASE_URL: base } });
       assert.notEqual(status, 0, `${script} ${base}`);
