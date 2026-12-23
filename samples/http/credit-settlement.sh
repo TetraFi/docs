@@ -3,7 +3,7 @@
 # Credit and settlement: monitor each venue account's credit, read its ledger, then follow what it owes
 # through the settlement plan, its windows, its obligations, the movements that pay them and one trade's
 # settlement. Reads only: agreeing, disputing, marking a payment sent and paying are done by signed-in
-# members in the app, and an API key calling them gets 403 JWT_REQUIRED.
+# members in the app, and an API key calling them gets 403 ASSURANCE_REQUIRED.
 #
 # Needs bash, curl, jq and openssl. Reads:
 #   TETRAFI_BASE_URL          https://api.tetrafi.io in production
