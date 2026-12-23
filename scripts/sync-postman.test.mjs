@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { collectionFromSpec, main, signingScript } from './sync-postman.mjs';
+import { captureScript, collectionFromSpec, main, signingScript } from './sync-postman.mjs';
 
 // The fixture spec's routes are not the API's, so it names them itself.
 const namesFile = path.join(mkdtempSync(path.join(tmpdir(), 'postman-names-')), 'endpoint-names.json');
@@ -28,24 +28,71 @@ const spec = { openapi: '3.1.0', paths: {
   quoteId: { type: 'string' }, optional: { type: 'boolean' },
 } } } } };
 
-test('collection has every operation, three empty-safe variables, inherited auth and signing', () => {
+const requests = (collection) => collection.item.flatMap((folder) => folder.item);
+
+test('collection has every operation in a folder, ids as variables, inherited auth and signing', () => {
   const collection = collectionFromSpec(spec);
   assert.match(collection.info.schema, /collection\/v2\.1\.0/);
   assert.deepEqual(collection.variable.map(({ key, value }) => [key, value]), [
-    ['baseUrl', 'https://api.tetrafi.io'], ['apiKey', ''], ['signingSecret', ''],
+    ['baseUrl', 'https://api.tetrafi.io'], ['apiKey', ''], ['signingSecret', ''], ['id', ''], ['etag', ''],
   ]);
-  assert.equal(collection.item.length, 3);
+  assert.equal(requests(collection).length, 3);
   assert.equal(collection.auth.type, 'apikey');
   assert.equal(collection.auth.apikey.find((entry) => entry.key === 'key').value, 'X-API-Key');
   assert.equal(collection.event[0].script.exec.join('\n'), signingScript);
   assert.equal(collection.protocolProfileBehavior.disableUrlEncoding, true);
-  const assets = collection.item.find((item) => item.name === 'List assets').request;
+  const assets = requests(collection).find((item) => item.name === 'List assets').request;
   assert.equal(assets.header.some((entry) => entry.key === 'X-Workspace-Id'), false);
   assert.equal(assets.url.query[0].disabled, true);
-  const order = collection.item.find((item) => item.name === 'Place order').request;
-  assert.equal(order.url.path.at(-1), ':id');
-  assert.equal(order.url.variable[0].value, '<id>');
-  assert.deepEqual(JSON.parse(order.body.raw), { quoteId: '<quoteId>' });
+  const order = requests(collection).find((item) => item.name === 'Place order').request;
+  assert.equal(order.url.raw, '{{baseUrl}}/api/v1/orders/{{id}}');
+  assert.deepEqual(JSON.parse(order.body.raw), { quoteId: '{{quoteId}}' });
+});
+
+test('a write sends a new key each time, an update the version read last, and nothing cancels everything by default', () => {
+  const header = (name) => ({ name, in: 'header', required: true, schema: { type: 'string' } });
+  const body = { content: { 'application/json': { example: {} } } };
+  process.env.TETRAFI_ENDPOINT_NAMES = path.join(path.dirname(namesFile), 'writes.json');
+  writeFileSync(process.env.TETRAFI_ENDPOINT_NAMES, JSON.stringify({ 'POST /api/v1/orders:cancel': 'Cancel orders',
+    'PATCH /api/v1/hooks': 'Update hook', 'GET /api/v1/prices/stream': 'Stream prices', 'GET /api/v1/ws': 'Stream orders' }));
+  try {
+    const all = Object.fromEntries(requests(collectionFromSpec({ ...spec, paths: {
+      '/api/v1/orders:cancel': { post: { parameters: [header('Idempotency-Key')], requestBody: body } },
+      '/api/v1/hooks': { patch: { parameters: [header('If-Match')], requestBody: body } },
+      '/api/v1/prices/stream': { get: { responses: { 200: { content: { 'text/event-stream': {} } }, 400: { content: { 'application/json': {} } } } } },
+      '/api/v1/ws': { get: { responses: { 101: {}, 401: {} } } },
+    } })).map((item) => [item.name, item.request]));
+    const value = (name, key) => all[name].header.find((entry) => entry.key === key).value;
+    assert.equal(value('Cancel orders', 'Idempotency-Key'), '{{$guid}}');
+    assert.deepEqual(JSON.parse(all['Cancel orders'].body.raw), { clientOrderId: '<clientOrderId>' });
+    assert.equal(value('Update hook', 'If-Match'), '{{etag}}');
+    assert.equal(value('Stream prices', 'Accept'), 'text/event-stream');
+    assert.equal(all['Stream orders'], undefined, 'a WebSocket is not an HTTP request');
+  } finally { process.env.TETRAFI_ENDPOINT_NAMES = namesFile; }
+});
+
+// Runs the script that keeps ids, as Postman does after an answer.
+function capture(name, answer, { code = 200, etag = null, kept = {} } = {}) {
+  const ids = { 'List orders': 'orderId', 'Place order': 'orderId', 'Create webhook': 'webhookId' };
+  vm.runInNewContext(captureScript(ids), { pm: { info: { requestName: name },
+    response: { code, headers: { get: () => etag }, json: () => { if (answer === undefined) throw new Error('no JSON'); return answer; } },
+    collectionVariables: { get: (key) => kept[key], set: (key, value) => { kept[key] = value; } } } });
+  return kept;
+}
+
+test('an answer fills the ids later requests need, and a list never replaces a chosen one', () => {
+  assert.deepEqual(capture('Get current credential', { keyId: 'k', workspaceId: 'w1' }), { workspaceId: 'w1' });
+  assert.deepEqual(capture('List orders', { items: [{ orderId: 'o1' }, { orderId: 'o2' }] }), { orderId: 'o1' });
+  assert.deepEqual(capture('List orders', { items: [{ orderId: 'o1' }] }, { kept: { orderId: 'mine' } }), { orderId: 'mine' });
+  assert.deepEqual(capture('Place order', { orderId: 'o3' }, { kept: { orderId: 'mine' } }), { orderId: 'o3' });
+  assert.deepEqual(capture('Create webhook', { secret: 's', webhook: { id: 'h1' } }), { webhookId: 'h1' });
+  assert.deepEqual(capture('Request quotes', { quoteRequestId: 'r1', quotes: [{ quoteId: 'q1', executable: 'no' }, { quoteId: 'q2' }] }),
+    { quoteRequestId: 'r1', quoteId: 'q2' });
+  assert.deepEqual(capture('List accounts', { items: [{ kind: 'wallet' }, { kind: 'venueAccount', ref: { resourceId: 'v1' }, connections: [{ connectionId: 'c1' }] }] }),
+    { venueAccountId: 'v1', connectionId: 'c1' });
+  assert.deepEqual(capture('Get order', { orderId: 'x' }, { etag: '"7"' }), { etag: '"7"' });
+  assert.deepEqual(capture('List orders', { error: 'NOT_FOUND', items: [{ orderId: 'o1' }] }, { code: 404 }), {});
+  assert.deepEqual(capture('List orders', undefined), {});
 });
 
 test('generator honors the source override and drift fails until regeneration', () => {
@@ -90,7 +137,7 @@ test('default source reads committed HEAD and ignores uncommitted source edits',
   writeFileSync(source, JSON.stringify({ ...spec, paths: { '/uncommitted': { get: {} } } }));
   assert.equal(main({ siteRoot, env: {}, check: false, log: () => {} }), 0);
   const collection = JSON.parse(readFileSync(path.join(siteRoot, 'api-reference/tetrafi.postman_collection.json'), 'utf8'));
-  assert.equal(collection.item.length, 3);
+  assert.equal(requests(collection).length, 3);
 });
 
 test('unresolved references and unsupported request bodies fail closed', () => {
@@ -103,7 +150,7 @@ test('a form-encoded anonymous operation sends a raw form of every field without
   const form = { ...spec, paths: { '/api/v1/oauth/token': { post: { security: [{}], requestBody: { content: {
     'application/x-www-form-urlencoded': { schema: { type: 'object', properties: {
       client_id: { type: ['string', 'null'] }, grant_type: { type: 'string', example: 'client_credentials' } } } } } } } } } };
-  const [item] = collectionFromSpec(form).item;
+  const [item] = requests(collectionFromSpec(form));
   assert.deepEqual(item.request.auth, { type: 'noauth' });
   assert.deepEqual(item.request.body, { mode: 'raw', raw: 'client_id=<client_id>&grant_type=client_credentials' });
   assert.ok(item.request.header.some(({ key, value }) => key === 'Content-Type' && value === 'application/x-www-form-urlencoded'));

@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { endpointName } from './endpoint-names.mjs';
+import { endpointName, endpointResources } from './endpoint-names.mjs';
 import { allowedInternalNames, rulesFor, scanText } from './leak-rules.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -55,6 +55,50 @@ if (secret) {
   pm.request.headers.upsert({ key: 'X-Signature', value: signature });
 }`;
 
+// Runs after every answer and keeps the id a later request needs, so nobody copies one by hand. `ids` names, per
+// request, the variable its own record fills. A record just created or read replaces the variable; a list fills it
+// only while it is empty, so an id someone chose stays. `workspaceId` is always the key's own.
+export const captureScript = (ids) => `const idName = ${JSON.stringify(ids)}[pm.info.requestName];
+const keep = (name, value) => { if (typeof value === 'string' && value) pm.collectionVariables.set(name, value); };
+const fill = (name, value) => { if (!pm.collectionVariables.get(name)) keep(name, value); };
+let answer = null;
+if (pm.response.code >= 200 && pm.response.code < 300) {
+  keep('etag', pm.response.headers.get('ETag'));
+  try { answer = pm.response.json(); } catch (error) { answer = null; }
+}
+if (answer && typeof answer === 'object') {
+  if (answer.keyId) {
+    keep('workspaceId', answer.workspaceId);
+    keep('integrationId', answer.integration && answer.integration.id);
+  }
+  if (answer.quoteRequestId) {
+    keep('quoteRequestId', answer.quoteRequestId);
+    const firm = (answer.quotes || []).find((quote) => quote.executable !== 'no');
+    keep('quoteId', firm && firm.quoteId);
+  }
+  const rows = Array.isArray(answer.items) ? answer.items : [];
+  if (idName) {
+    const id = (record) => record && (record[idName] || record.id);
+    const record = [answer, ...Object.values(answer).filter((value) => value && !Array.isArray(value))].find(id);
+    if (record) keep(idName, id(record)); else fill(idName, id(rows[0]));
+  }
+  const venueAccount = rows.find((row) => row && row.kind === 'venueAccount');
+  if (venueAccount) {
+    fill('venueAccountId', venueAccount.ref && venueAccount.ref.resourceId);
+    fill('connectionId', venueAccount.connections && venueAccount.connections[0] && venueAccount.connections[0].connectionId);
+  }
+}`;
+
+// A bare send of these acts on everything at once; the collection asks which one instead.
+const SAFE_BODIES = { 'POST /api/v1/orders:cancel': { clientOrderId: '<clientOrderId>' } };
+
+// The variable a request's own record fills: `/orders` fills what `/orders/{orderId}` asks for.
+function idNameOf(routes, route) {
+  if (route === '/api/v1/workspaces') return undefined;
+  const child = routes.find((other) => other.startsWith(`${route}/{`));
+  return child?.slice(route.length + 2).split('}')[0];
+}
+
 function resolve(spec, node) {
   if (!node?.$ref) return node ?? {};
   if (!node.$ref.startsWith('#/')) throw new Error(`POSTMAN_REFERENCE_UNSUPPORTED ${node.$ref}`);
@@ -89,18 +133,25 @@ function example(spec, input, name = 'value', seen = new Set()) {
 
 export function collectionFromSpec(spec) {
   if (!spec.openapi?.startsWith('3.') || !spec.paths) throw new Error('POSTMAN_SPEC_INVALID expected OpenAPI 3 paths');
-  const items = [];
+  const requests = new Map(), variables = new Map(), ids = {};
+  const routes = Object.keys(spec.paths);
   for (const [route, input] of Object.entries(spec.paths).sort(([a], [b]) => a.localeCompare(b, 'en'))) {
     const pathItem = resolve(spec, input);
     for (const method of methods) {
       if (!pathItem[method]) continue;
       const operation = resolve(spec, pathItem[method]);
+      const key = `${method.toUpperCase()} ${route}`;
+      const success = Object.entries(operation.responses ?? {}).filter(([status]) => status < '400');
+      // A connection upgrade (the WebSocket) is no HTTP request: Postman opens one from its own request type.
+      if (success.length && success.every(([status]) => status === '101')) continue;
+      const answers = success.flatMap(([, response]) => Object.keys(resolve(spec, response).content ?? {}));
       const parameters = new Map();
       for (const input of [...(pathItem.parameters ?? []), ...(operation.parameters ?? [])]) {
         const parameter = resolve(spec, input);
         parameters.set(`${parameter.in}:${parameter.name}`, parameter);
       }
-      const query = [], header = [{ key: 'Accept', value: 'application/json' }];
+      const query = [];
+      const header = [{ key: 'Accept', value: answers.length && !answers.includes('application/json') ? answers[0] : 'application/json' }];
       for (const parameter of parameters.values()) {
         const value = String(parameter.example ?? example(spec, parameter.schema, parameter.name));
         if (parameter.in === 'query') query.push({ key: parameter.name, value,
@@ -108,20 +159,21 @@ export function collectionFromSpec(spec) {
         // API keys imply the workspace. Do not require a fourth variable because
         // the shared session/API-key spec marks its session-only header required.
         if (parameter.in === 'header' && !['x-workspace-id', 'x-api-key', 'x-timestamp', 'x-nonce', 'x-signature'].includes(parameter.name.toLowerCase())) {
-          header.push({ key: parameter.name, value, disabled: !parameter.required, description: parameter.description ?? '' });
+          // One new key per send. Repeating a write whose answer never came needs the first send's key.
+          const own = { 'idempotency-key': '{{$guid}}', 'if-match': '{{etag}}' }[parameter.name.toLowerCase()];
+          header.push({ key: parameter.name, value: own ?? value, disabled: !parameter.required, description: parameter.description ?? '' });
         }
       }
-      const routePath = route.replace(/\{([^}]+)\}/g, ':$1');
+      // An id is a collection variable, filled once and used by every request that names it.
+      const routePath = route.replace(/\{([^}]+)\}/g, '{{$1}}');
+      for (const [, name] of route.matchAll(/\{([^}]+)\}/g)) {
+        if (!variables.has(name)) variables.set(name, parameters.get(`path:${name}`)?.description ?? '');
+      }
       const request = {
         method: method.toUpperCase(), header,
         description: [operation.summary, operation.description].filter(Boolean).join('\n\n'),
         url: { raw: `{{baseUrl}}${routePath}`, host: ['{{baseUrl}}'], path: routePath.slice(1).split('/'),
-          ...(query.length ? { query } : {}),
-          ...(/\{/.test(route) ? { variable: [...route.matchAll(/\{([^}]+)\}/g)].map(([, key]) => {
-            const parameter = parameters.get(`path:${key}`);
-            return { key, value: String(parameter?.example ?? example(spec, parameter?.schema, key)), description: parameter?.description ?? '' };
-          }) } : {}),
-        },
+          ...(query.length ? { query } : {}) },
       };
       // An empty requirement is the spec's "no credential" (the OAuth token exchange
       // carries its key in the form), so the request must not inherit X-API-Key.
@@ -134,9 +186,9 @@ export function collectionFromSpec(spec) {
         const form = body.content?.['application/x-www-form-urlencoded'];
         if (media) {
           const firstExample = Object.values(media.examples ?? {})[0];
-          const value = media.example ?? (firstExample ? resolve(spec, firstExample).value : undefined) ?? example(spec, media.schema);
+          const value = SAFE_BODIES[key] ?? media.example ?? (firstExample ? resolve(spec, firstExample).value : undefined) ?? example(spec, media.schema);
           request.header.push({ key: 'Content-Type', value: 'application/json' });
-          request.body = { mode: 'raw', raw: JSON.stringify(value, null, 2), options: { raw: { language: 'json' } } };
+          request.body = { mode: 'raw', raw: JSON.stringify(value?.quoteId ? { ...value, quoteId: '{{quoteId}}' } : value, null, 2), options: { raw: { language: 'json' } } };
         } else if (form) {
           // Raw, not Postman's urlencoded mode: the signing script hashes raw bytes only.
           // A form is flat, so every field is shown, not just the required ones.
@@ -148,23 +200,34 @@ export function collectionFromSpec(spec) {
           throw new Error(`POSTMAN_BODY_UNSUPPORTED ${method.toUpperCase()} ${route}`);
         }
       }
-      items.push({ name: endpointName(method, route), request, response: [] });
+      const name = endpointName(method, route);
+      const idName = idNameOf(routes, route);
+      if (idName) ids[name] = idName;
+      requests.set(key, { name, request, response: [] });
     }
   }
-  if (!items.length) throw new Error('POSTMAN_SPEC_EMPTY no operations');
+  if (!requests.size) throw new Error('POSTMAN_SPEC_EMPTY no operations');
+  const item = endpointResources()
+    .map(({ resource, keys }) => ({ name: resource, item: keys.map((key) => requests.get(key)).filter(Boolean) }))
+    .filter((folder) => folder.item.length);
+  const grouped = item.reduce((count, folder) => count + folder.item.length, 0);
+  if (grouped !== requests.size) throw new Error(`POSTMAN_UNGROUPED ${requests.size - grouped} operations are in no folder`);
   return {
     info: { name: 'TetraFi API', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json',
-      description: 'Generated from the TetraFi integrator specification. Set baseUrl, apiKey and signingSecret in your local collection variables. Start with GET /api/v1/assets. Replace angle-bracket placeholders with real values before sending other requests; review each write rather than running the entire collection. Never share populated credentials.' },
+      description: 'Generated from the TetraFi integrator specification. Set baseUrl, apiKey and signingSecret in your local collection variables, then send Get current credential: it fills workspaceId. Lists and new records fill the other ids. Replace angle-bracket placeholders with real values; review each write rather than running the entire collection. Never share populated credentials.' },
     auth: { type: 'apikey', apikey: [{ key: 'key', value: 'X-API-Key', type: 'string' },
       { key: 'value', value: '{{apiKey}}', type: 'string' }, { key: 'in', value: 'header', type: 'string' }] },
     variable: [
       { key: 'baseUrl', value: 'https://api.tetrafi.io', type: 'string' },
       { key: 'apiKey', value: '', type: 'string' },
       { key: 'signingSecret', value: '', type: 'string' },
+      ...[...variables].map(([key, description]) => ({ key, value: '', type: 'string', description })),
+      { key: 'etag', value: '', type: 'string', description: 'The version of the record you read last, for the request that updates it.' },
     ],
     protocolProfileBehavior: { disableUrlEncoding: true },
-    event: [{ listen: 'prerequest', script: { type: 'text/javascript', exec: signingScript.split('\n') } }],
-    item: items,
+    event: [{ listen: 'prerequest', script: { type: 'text/javascript', exec: signingScript.split('\n') } },
+      { listen: 'test', script: { type: 'text/javascript', exec: captureScript(ids).split('\n') } }],
+    item,
   };
 }
 

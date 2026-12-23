@@ -233,6 +233,13 @@ export function referenceNav() {
   return testNames() ? null : REFERENCE;
 }
 
+// Each resource with its operations in reference order: `[{ resource, keys: ['GET /api/v1/…'] }]`. A fixture is one group.
+export function endpointResources() {
+  const fixture = testNames();
+  if (fixture) return [{ resource: 'Fixture', keys: Object.keys(fixture) }];
+  return resources().filter((r) => r.ops.length).map((r) => ({ resource: r.resource, keys: r.ops.map(([key]) => key) }));
+}
+
 // The guide that walks through an operation: its own, else its resource's.
 export function endpointGuide(method, route) {
   if (testNames()) return null;
