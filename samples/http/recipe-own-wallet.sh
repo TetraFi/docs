@@ -78,7 +78,8 @@ quote=$(jq -c 'first((.quotes + .marketQuotes)[] | select(.next.kind == "order" 
 
 if [[ -z $quote ]]; then
   jq -c --arg a "$address" '{address: $a, orderable: false,
-    reasons: [.sources[] | select(.status == "unavailable") | {venue: .venue.id, reason}]}' <<<"$quotes"
+    quotes: [(.quotes + .marketQuotes)[] | {venue: .legs[0].venue.id, next: .next.kind, readiness}],
+    reasons: [.sources[] | select(.status == "unavailable") | {venue: .venue.id, reason, detail}]}' <<<"$quotes"
   exit 0
 fi
 quote_id=$(jq -r '.quoteId // .marketQuoteId' <<<"$quote")

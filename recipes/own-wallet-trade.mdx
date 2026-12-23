@@ -2,12 +2,8 @@
 title: "Move stablecoins from your own wallet"
 sidebarTitle: "Own-wallet stablecoins"
 keywords: ["own wallet", "self-custody", "sign approval", "deposit", "cross-chain"]
-description: "Move USDC from Base to Ethereum from a wallet whose key only you hold (not live yet)."
+description: "Move USDC from Base to Ethereum from a wallet whose key only you hold, or rehearse it as a testnet swap."
 ---
-
-<Info>
-Not live yet: these shapes are the contract being built, and field names can still change. Today a key trades on-chain from organisation wallets that TetraFi signs for ([Move stablecoins across chains](/recipes/cross-chain-stablecoins)).
-</Info>
 
 At the end, 100 USDC has moved from Base to Ethereum through a bridge, from a wallet only you sign for and pay gas from.
 
@@ -39,7 +35,7 @@ flowchart LR
 - A signer, [Foundry](https://getfoundry.sh)'s `cast` or [viem](https://viem.sh), plus a Base RPC endpoint.
 
 <Warning>
-This recipe moves funds out of your wallet once it is live. Keep the private key out of code: the snippets read it from `SIGNER_PRIVATE_KEY`. Load it from your secret manager, or use a hardware or remote signer that signs the same transaction.
+This recipe moves funds out of your wallet. Keep the private key out of code: the snippets read it from `SIGNER_PRIVATE_KEY`. Load it from your secret manager, or use a hardware or remote signer that signs the same transaction.
 </Warning>
 
 <Steps>
@@ -202,11 +198,29 @@ Before the step's `signBy`, submit `{"kind":"declined"}` on the step endpoint. T
 | --- | --- | --- |
 | A fresh step 1 | The chain moved; nothing relayed | Sign and submit `next.step`. |
 | `410 SIGNING_STEP_EXPIRED` | Answered after `signBy` | The order ends `unfilled` once finality shows the nonce did not move, and the wallet stays held until then ([How it ends](/trade/signing-steps#how-it-ends)). Then quote again. |
+| `409 SIGNING_STEP_PRICE_MOVED` | The price passed your `minReceive` or `maxPay` | At the order, quote again. At a later step, decline it, then quote again once the wallet is free. |
+| `409 FUNDING_SHORTFALL`, `SIGNING_WALLET_FUNDS_SHORT` | Too little of the token, or of the network's coin for gas | The message names both amounts. Fund the wallet, then quote again. |
+| `409 QUOTE_ALREADY_ORDERED` | You sent the quote again under another key | Read `details.orderId`; never order again. |
+| `422 SIGNING_STEP_MISMATCH`, `SIGNED_BYTES_MISMATCH` | Signed for another network, or changed | `details.field` says what. Sign the step unchanged. |
 | `409 PROTECTION_CHANGED` | Your protection is not the quote's `minReceive` | Send the quote's own. |
 | `409 SIGNING_TRANSACTION_NOT_FOUND` | Your broadcast is not on-chain yet | Retry with backoff. |
 | Other refusals | Nothing relayed for that submission | Read [what may already be on-chain](/trade/signing-steps), then the [refusals](/trade/sign-with-your-own-wallet#if-it-fails). |
 
 </Accordion>
+
+## Rehearse on a testnet
+
+Production lists mainnet only. On a TetraFi test environment, the same script swaps 0.1 test USDC for EURC on Base Sepolia, both steps in about 15 seconds. The wallet needs test USDC ([Circle's faucet](https://faucet.circle.com)) and a little Base Sepolia ETH for gas.
+
+```bash
+export TETRAFI_VENUE=uniswap-v3 TETRAFI_BUY_ASSET=EURC TETRAFI_AMOUNT=0.1
+export TETRAFI_FROM_CHAIN=eip155:84532 TETRAFI_TO_CHAIN=eip155:84532
+export SIGNER_RPC_URL=https://sepolia.base.org
+bash recipe-own-wallet.sh                          # prints the quote, orders nothing
+TETRAFI_PLACE_ORDER=1 bash recipe-own-wallet.sh    # signs and orders
+```
+
+If the script prints `poolIdle`, `poolStarting` or `venueUnavailable`, nobody asked for that pair recently. Your request started its price, so run it again a few seconds later.
 
 <Accordion title="Broadcast it yourself">
   Broadcast the signed transaction, then submit `{"kind":"transactionHash","txHash":"0x…"}`. TetraFi reads it from the chain and applies the same checks.
