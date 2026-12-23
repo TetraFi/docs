@@ -72,8 +72,8 @@ check '.integration.type == "customers" and .integration.status == "active"'
 # region journey-broker-business
 reference="qa-run-$RUN_ID"
 business=$(jq -cn --arg ref "$reference" '
-  {reference:$ref,kind:"business",name:"Example Trading",
-   profile:{legalName:"Example Trading Ltd",country:"GB"},
+  {reference:$ref,kind:"business",name:"Plumbridge Orchard",
+   profile:{legalName:"Plumbridge Orchard Supplies Ltd",country:"GB"},
    metadata:{desk:"emea"}}')
 request create-business 201 POST /api/v1/workspaces "$business"
 id=$(jq -er '.id' <<<"$reply")
