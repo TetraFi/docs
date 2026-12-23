@@ -108,7 +108,7 @@ async function* stream(method, path, body, extra = {}) {
 }
 // #endregion
 
-export { call, stream };
+export { call, signedRequest, stream, target };
 
 if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv.includes('--self-test')) {
   // Offline: a fixed clock, the example secret, and no network.

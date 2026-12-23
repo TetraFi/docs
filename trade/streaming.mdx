@@ -5,6 +5,9 @@ description: "Receive every change to your orders live over the WebSocket, and r
 keywords: ["WebSocket", "GET /api/v1/ws", "stream", "subscribe", "orders topic", "seq", "resumeFrom", "resync", "heartbeat", "orderUpdated", "orderDisplay", "close codes", "streamOrders"]
 ---
 
+import RequestHelper from '/snippets/samples/request-helper.mdx';
+import OrderStreamFollow from '/snippets/samples/order-stream-follow.mdx';
+
 You receive each change to your workspace's orders as it happens, numbered so that you can resume after a drop without a gap.
 
 **Needs:** Read orders ([permissions](/authentication#choose-key-permissions)), and a WebSocket client that can send headers on the upgrade request.
@@ -26,7 +29,7 @@ You receive each change to your workspace's orders as it happens, numbered so th
 
 <Steps>
   <Step title="Connect">
-    Send your credential on the upgrade request, as on any call: `X-API-Key`, signed when the key signs, or `Authorization: Bearer <token>`.
+    Send your credential on the upgrade request: `X-API-Key`, or `Authorization: Bearer <token>`. When your key signs, [sign the upgrade as a read](/sign-requests): method `GET`, path `/api/v1/ws`, an empty body and no nonce.
 
     <Warning>Never put a credential in the URL: `?token=` is always refused with `401 WS_TICKET_REQUIRED`, even beside a valid header.</Warning>
   </Step>
@@ -39,6 +42,21 @@ You receive each change to your workspace's orders as it happens, numbered so th
     A change to the order sends an event, but a moving price does not. A waiting stop's `trigger.currentLevel` is the price at its last change. For the price as it moves, read the order or [stream prices](/search/prices) ([how far from triggering](/trade/stop-orders#read-the-waiting-stop)).
   </Step>
 </Steps>
+
+This client does all three steps, then resumes after a drop:
+
+<RequestHelper />
+
+<OrderStreamFollow />
+
+An order placed and cancelled during a drop arrives after the resume:
+
+```text Output (shortened)
+closed 1006
+resumed
+event 71ef4774-ccca-4c90-8b17-d5a40b3fd715 working version 4
+event 71ef4774-ccca-4c90-8b17-d5a40b3fd715 cancelled version 6
+```
 
 ## The frames you send and receive
 
@@ -55,7 +73,7 @@ Frames as you send them and as they arrive:
 {"type": "subscribed", "topic": "orders:*", "stream": "os_8d1f0c2a9b7e4f61a3c5d9e2b4f6a8c0", "seq": 0, "resumed": false}
 {"type": "event", "topic": "orders:<orderId>", "event": "orderUpdated", "stream": "os_8d1f0c2a9b7e4f61a3c5d9e2b4f6a8c0", "seq": 42, "data": {"orderId": "…", "kind": "limit", "mode": "basic", "status": "partiallyFilled", "terminal": false, "version": 5, "…": "…"}}
 {"type": "heartbeat", "at": "2026-12-03T10:01:00Z", "streams": [{"topic": "orders:*", "stream": "os_8d1f0c2a9b7e4f61a3c5d9e2b4f6a8c0", "seq": 42}]}
-{"type": "resync", "topic": "orders:*", "reason": "resumeUnavailable"}
+{"type": "resync", "topic": "orders:*", "reason": "resumeUnavailable", "stream": "os_2c7e4b1f9d3a4e8fb6c0a1d5e7f92b34", "seq": 0}
 {"type": "error", "code": "INVALID_TOPIC", "message": "..."}
 {"type": "pong"}
 ```
@@ -78,8 +96,8 @@ Every `event` frame carries `stream` and its `seq`, which rises by exactly 1 per
 
 | What you see | What to do |
 | --- | --- |
-| The connection dropped | Subscribe again with `resumeFrom: {stream, seq}`. Within 5 minutes, every change you missed follows in order, once, then live frames. `subscribed` says `resumed: true`. |
-| `resync`, reason `resumeUnavailable` | The server cannot prove the gap, so it sends a new stream. Re-read your orders with the [catch-up read](/trade/read-orders#catch-up-after-a-gap). Nothing is replayed in part. |
+| The connection dropped | Subscribe again to each topic with that topic's own `resumeFrom: {stream, seq}`. An event names its order in `topic`, so tell your topics apart by `stream`. Within 5 minutes, every change you missed follows in order, once, then live frames. `subscribed` says `resumed: true`. |
+| `resync`, reason `resumeUnavailable` | The server cannot prove the gap, so the frame names a new `stream`: resume from that one next time. Re-read your orders with the [catch-up read](/trade/read-orders#catch-up-after-a-gap). Nothing is replayed in part. |
 | `resync`, reason `missed`, an unknown `reason`, or a `seq` gap you observe | Treat it like `resumeUnavailable`. |
 | No frame for about 60 seconds | Reconnect and resume. A `heartbeat` arrives every 30 seconds, with each stream's current `seq`. |
 

@@ -57,6 +57,7 @@ that the page does not show.
 | `*/conventions.*` | Conventions: paging, your own request id and the rate-limit headers, decimal values |
 | `*/errors.*` | Errors (read a refusal, the wrong workspace) and Rate limits (wait out a 429) |
 | `node/price-stream.mjs` | Prices: follow the stream and apply each delta (Node.js only) |
+| `node/order-stream.mjs` | Order stream: connect, follow and resume the WebSocket (Node.js only) |
 | `answers/*.json`, `answers/*.http` | The answer under each snippet of the same name |
 
 An answer file may carry a second line `// status: 409` for a refusal; a `.http` answer shows the status
