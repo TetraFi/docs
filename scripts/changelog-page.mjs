@@ -1,7 +1,9 @@
 // The changelog page's newest entries, generated from the API changelog the rfq export assembles
 // (docs/api/CHANGELOG.md, one entry per changelog.d fragment), so the page can never lag the contract.
 // Entries up to CUTOVER were curated by hand on the page and stay there as written; every later date
-// becomes one <Update> generated between the page's markers.
+// becomes one <Update> generated between the page's markers: its Breaking changes, one line each, and how
+// many others there were. The full texts stand on that date's own page (`changelog/<date>`): a release holds
+// more than a thousand, which no single page can show.
 
 export const CUTOVER = '2026-12-11';
 export const START = '{/* changelog: generated from the API changelog fragments, newest first; do not edit between these markers */}';
@@ -182,7 +184,7 @@ export function leftOutReport({ shown, leftOut }) {
 }
 
 // The one plain line an entry shows: its area, then its first sentence with bracketed asides dropped, at most
-// LINE_WORDS words. The entry's whole text stays in the date's toggle, so the line may stop short with "…".
+// LINE_WORDS words. The entry's whole text stays on the date's page, so the line may stop short with "…".
 // An entry with no words of its own is refused: an empty line on a public page tells a reader nothing.
 export function entryLine({ date, label, text }) {
   const { area, body: rest } = areaAndBody(text);
@@ -200,42 +202,78 @@ export function entryLine({ date, label, text }) {
   return `  - **${label}** · ${mdxText(`${lead}${line.charAt(0).toUpperCase()}${line.slice(1)}`)}`;
 }
 
-// One <Update> per date after CUTOVER: one plain line per entry (Breaking first), then every entry in full in one toggle.
-export function generatedUpdates(shown) {
-  const byDate = new Map();
+// The entries by date, newest first, each date's Breaking ones first.
+function byDate(shown) {
+  const dates = new Map();
   for (const entry of shown) {
-    if (!byDate.has(entry.date)) byDate.set(entry.date, []);
-    byDate.get(entry.date).push(entry);
+    if (!dates.has(entry.date)) dates.set(entry.date, { breaking: [], other: [] });
+    dates.get(entry.date)[/^breaking\b/i.test(entry.label) ? 'breaking' : 'other'].push(entry);
   }
-  const blocks = [];
-  for (const date of [...byDate.keys()].sort().reverse()) {
-    const entries = byDate.get(date);
-    const breaking = entries.filter((e) => /^breaking\b/i.test(e.label));
-    const other = entries.filter((e) => !/^breaking\b/i.test(e.label));
-    const ordered = [...breaking, ...other];
-    const counts = [breaking.length && `${breaking.length} breaking`, other.length && `${other.length} other`].filter(Boolean).join(', ');
-    blocks.push([
-      `<Update label="${date}" description="${counts} ${entries.length === 1 ? 'change' : 'changes'}">`,
-      '',
-      ...ordered.map(entryLine),
-      '',
-      `  <Accordion title="${entries.length === 1 ? 'This change in full, with what to do' : `All ${entries.length} changes in full, with what to do`}">`,
-      '',
-      ...ordered.map(bullet),
-      '',
-      '  </Accordion>',
-      '</Update>',
-    ].join('\n'));
-  }
-  return blocks.join('\n\n');
+  return [...dates].sort(([a], [b]) => (a < b ? 1 : -1)).map(([date, { breaking, other }]) => ({ date, breaking, other }));
 }
 
-// The page with its generated region replaced; the region is created above the first <Update> once.
-export function changelogPage(page, shown) {
-  const out = withRegion(page, `${START}\n\n${generatedUpdates(shown)}\n\n${END}`);
-  const admin = out.split('\n').findIndex((line) => ADMIN_ROUTE.test(line));
-  if (admin >= 0) throw new Error(`CHANGELOG_ADMIN_ROUTE changelog.mdx:${admin + 1}`);
-  return out;
+const changes = (count, kind = '') => `${count} ${kind}${count === 1 ? 'change' : 'changes'}`;
+const countsOf = ({ breaking, other }) => [breaking.length && `${breaking.length} breaking`, other.length && `${other.length} other`]
+  .filter(Boolean).join(', ') + (breaking.length + other.length === 1 ? ' change' : ' changes');
+
+// A page of full texts is cut here, between two entries: a longer one is slow to open and hard to search.
+const DATE_PAGE_LIMIT = 300_000;
+
+// Each date's full texts: [file, page] per page, `changelog/<date>.mdx`, then `changelog/<date>-2.mdx` and on.
+export function datePages(shown, limit = DATE_PAGE_LIMIT) {
+  return byDate(shown).flatMap((day) => {
+    const parts = [[]];
+    let size = 0;
+    for (const line of [...day.breaking, ...day.other].map(bullet)) {
+      const bytes = Buffer.byteLength(line) + 1;
+      if (size && size + bytes > limit) { parts.push([]); size = 0; }
+      parts.at(-1).push(line);
+      size += bytes;
+    }
+    return parts.map((lines, i) => [`changelog/${day.date}${i ? `-${i + 1}` : ''}.mdx`, [
+      '---',
+      `title: "Changes of ${day.date}${parts.length > 1 ? `, part ${i + 1} of ${parts.length}` : ''}"`,
+      `description: "${countsOf(day)}, each in full, with what to do."`,
+      '---',
+      '',
+      `Every change of this day in full, Breaking first. The [Changelog](/changelog#${day.date}) has one line for each Breaking change.`,
+      '',
+      ...lines,
+      '',
+    ].join('\n')]);
+  });
+}
+
+// One <Update> per date after CUTOVER: one plain line per Breaking entry, the count of the rest, and the date's page.
+export function generatedUpdates(shown, limit = DATE_PAGE_LIMIT) {
+  const files = datePages(shown, limit).map(([file]) => file.replace(/\.mdx$/, ''));
+  // The one line is what a reader scans, so an entry with no words of its own stops the sync whatever its label.
+  shown.forEach(entryLine);
+  return byDate(shown).map((day) => {
+    const [first, ...more] = files.filter((file) => file === `changelog/${day.date}` || file.startsWith(`changelog/${day.date}-`));
+    const total = day.breaking.length + day.other.length;
+    const rest = day.other.length ? `${day.breaking.length ? `And ${changes(day.other.length, 'other ')}.` : `${changes(day.other.length)}, none Breaking.`} ` : '';
+    const full = `[${total === 1 ? 'Read it' : 'Read them all'} in full, with what to do](/${first})${more.map((file, i) => `, [part ${i + 2}](/${file})`).join('')}`;
+    return [
+      `<Update label="${day.date}" description="${countsOf(day)}">`,
+      '',
+      ...day.breaking.map(entryLine),
+      ...(day.breaking.length ? [''] : []),
+      `  ${rest}${full}.`,
+      '</Update>',
+    ].join('\n');
+  }).join('\n\n');
+}
+
+// Every generated file, the changelog page first, with its generated region replaced; the region is created above
+// the first <Update> once.
+export function changelogPages(page, shown, limit = DATE_PAGE_LIMIT) {
+  const pages = [['changelog.mdx', withRegion(page, `${START}\n\n${generatedUpdates(shown, limit)}\n\n${END}`)], ...datePages(shown, limit)];
+  for (const [file, text] of pages) {
+    const admin = text.split('\n').findIndex((line) => ADMIN_ROUTE.test(line));
+    if (admin >= 0) throw new Error(`CHANGELOG_ADMIN_ROUTE ${file}:${admin + 1}`);
+  }
+  return pages;
 }
 
 function withRegion(page, region) {

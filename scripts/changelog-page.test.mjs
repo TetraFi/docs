@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { changelogEntries, changelogPage, CUTOVER, END, entryLine, generatedUpdates, leftOutReason, leftOutReport, mdxText, publishedReference, readerEntries, START, withoutAdminRoutes } from './changelog-page.mjs';
+import { changelogEntries, changelogPages, CUTOVER, datePages, END, entryLine, generatedUpdates, leftOutReason, leftOutReport, mdxText, publishedReference, readerEntries, START, withoutAdminRoutes } from './changelog-page.mjs';
 
 const shown = (text) => changelogEntries(text).filter(({ date }) => date > CUTOVER);
 const changelog = [
@@ -26,17 +26,27 @@ test('a bracketed internal reference is dropped from an entry; other brackets st
   assert.equal(changelogEntries(cited)[1].text, '(orders) a new field, kept (see below) on two lines.');
 });
 
-// Catches an entry lost from the toggle, a line with no label, or a date out of order.
-test('one Update per date after the cutover: one labelled line per entry, breaking first, every entry in full in a toggle', () => {
+// Catches an entry lost from its date's page, a line with no label, a date out of order, or a link to no page.
+test('one Update per date after the cutover: a line per breaking entry, the count of the rest, and the page with every entry in full', () => {
   const out = generatedUpdates(shown(changelog));
   assert.match(out, /<Update label="2026-12-14" description="1 breaking, 1 other changes">/);
   assert.match(out, /<Update label="2026-12-13" description="1 other change">/);
   assert.doesNotMatch(out, /2026-12-11/);
   assert.ok(out.indexOf('<Update label="2026-12-14"') < out.indexOf('<Update label="2026-12-13"'));
-  assert.ok(out.indexOf('  - **Breaking** · Orders: `POST /api/v1/orders` answers within 15 s.') < out.indexOf('  - **Additive** · Orders: A new field on two lines.'));
-  assert.ok(out.indexOf('  - **Additive** · Orders:') < out.indexOf('<Accordion title="All 2 changes in full, with what to do">'));
-  assert.ok(out.includes('  - **Breaking:** (orders) `POST /api/v1/orders` answers within 15 s. What to do: retry.'));
-  assert.ok(out.includes('<Accordion title="This change in full, with what to do">'));
+  assert.ok(out.includes('  - **Breaking** · Orders: `POST /api/v1/orders` answers within 15 s.\n\n  And 1 other change. [Read them all in full, with what to do](/changelog/2026-12-14).'));
+  assert.ok(out.includes('  1 change, none Breaking. [Read it in full, with what to do](/changelog/2026-12-13).'));
+  assert.ok(!out.includes('**Additive**') && !out.includes('<Accordion'));
+  const pages = datePages(shown(changelog));
+  assert.deepEqual(pages.map(([file]) => file), ['changelog/2026-12-14.mdx', 'changelog/2026-12-13.mdx']);
+  const [, day] = pages[0];
+  assert.ok(day.includes('  - **Breaking:** (orders) `POST /api/v1/orders` answers within 15 s. What to do: retry.\n  - **Additive:** (orders) a new field on two lines.'));
+});
+
+test('a date too long for one page is cut between entries, and every part is linked', () => {
+  const pages = datePages(shown(changelog), 60);
+  assert.deepEqual(pages.map(([file]) => file), ['changelog/2026-12-14.mdx', 'changelog/2026-12-14-2.mdx', 'changelog/2026-12-13.mdx']);
+  assert.match(pages[1][1], /title: "Changes of 2026-12-14, part 2 of 2"/);
+  assert.ok(generatedUpdates(shown(changelog), 60).includes('(/changelog/2026-12-14), [part 2](/changelog/2026-12-14-2).'));
 });
 
 test('an entry line drops asides and stops at twenty words with an ellipsis, never inside a code span', () => {
@@ -74,7 +84,7 @@ test('an admin-only entry is dropped; a mixed one loses only the admin route', (
 
 test('a page that would still name an admin route is refused, curated entries included', () => {
   const page = '<Update label="2026-12-11" description="hand">\n`GET /api/v1/admin/orders`\n</Update>\n';
-  assert.throws(() => changelogPage(page, shown(changelog)), /CHANGELOG_ADMIN_ROUTE changelog\.mdx:\d+/);
+  assert.throws(() => changelogPages(page, shown(changelog)), /CHANGELOG_ADMIN_ROUTE changelog\.mdx:\d+/);
 });
 
 test('MDX hazards outside code spans become literal; code spans stay as written', () => {
@@ -83,9 +93,10 @@ test('MDX hazards outside code spans become literal; code spans stay as written'
 
 test('the generated region is inserted once, then replaced in place', () => {
   const page = '---\ntitle: "Changelog"\n---\n\nIntro.\n\n<Update label="2026-12-11" description="hand">\n</Update>\n';
-  const once = changelogPage(page, shown(changelog));
+  const [[file, once]] = changelogPages(page, shown(changelog));
+  assert.equal(file, 'changelog.mdx');
   assert.ok(once.indexOf(START) < once.indexOf(END) && once.indexOf(END) < once.indexOf('label="2026-12-11"'));
-  assert.equal(changelogPage(once, shown(changelog)), once);
+  assert.equal(changelogPages(once, shown(changelog))[0][1], once);
 });
 
 const reference = publishedReference({

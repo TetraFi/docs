@@ -7,7 +7,7 @@
 //   - a JSON "reason": "<token>" pair;
 //   - prose "the reason `<token>`" or "reason `<token>`";
 //   - a table cell "`<status>`, `<token>`" whose status is a source outcome.
-// The changelog's generated entries are not read: they are the rfq changelog fragments verbatim, which also
+// The changelog's generated entries (its date pages, and the main page between its markers) are not read: they are the rfq changelog fragments verbatim, which also
 // record values on surfaces outside the integrator contract and values a later entry retires.
 // A missing or unreadable catalogue, or a site with no reasons at all, fails rather than passes.
 //
@@ -105,6 +105,7 @@ function publishedPages() {
     .map((l) => l.replace(/^\//, '').replace(/\/$/, ''));
   return execFileSync('git', ['-C', root, 'ls-files', '*.mdx'], { encoding: 'utf8' }).split('\n').filter(Boolean)
     .filter((f) => !ignored.some((i) => f === i || f.startsWith(`${i}/`)))
+    .filter((f) => !f.startsWith('changelog/'))
     // A tracked page moved to .archive but not yet committed is not published.
     .filter((f) => existsSync(path.join(root, f)));
 }

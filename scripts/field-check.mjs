@@ -80,7 +80,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (const [, id] of fs.readFileSync(path.join(ROOT, 'reference/webhook-events.mdx'), 'utf8').matchAll(/<span id="([a-z][A-Za-z.]*)"/g)) values.add(id);
   const pages = [];
   const visit = (dir) => { for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (['node_modules', 'changelog.mdx', 'netting-api', 'collateral-api'].includes(entry.name) || entry.name.startsWith('.')) continue;
+    if (['node_modules', 'changelog', 'changelog.mdx', 'netting-api', 'collateral-api'].includes(entry.name) || entry.name.startsWith('.')) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) visit(full); else if (entry.name.endsWith('.mdx')) pages.push(full);
   } };

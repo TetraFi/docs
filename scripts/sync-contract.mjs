@@ -15,7 +15,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { changelogPage, leftOutReport, publishedReference, readerEntries } from './changelog-page.mjs';
+import { changelogPages, leftOutReport, publishedReference, readerEntries } from './changelog-page.mjs';
 import { checkEndpointNames, checkSplit, endpointGuide, endpointName, endpointSplit, referenceNav, splitSlug } from './endpoint-names.mjs';
 import { allowedInternalNames, rulesFor, scanText } from './leak-rules.mjs';
 import { listedValues } from './open-enum.mjs';
@@ -1401,7 +1401,8 @@ const changelog = (() => {
     errorCodes: JSON.parse(sourceText('integrator/error-codes.json') ?? '{}'),
     webhookEvents: (catalogue?.events ?? []).filter((row) => row.subscribable === true).map((row) => row.event) }));
 })();
-if (changelog) outputs.push(['changelog.mdx', changelogPage(readFileSync(path.join(root, 'changelog.mdx'), 'utf8'), changelog.shown)]);
+const changelogOutputs = changelog ? changelogPages(readFileSync(path.join(root, 'changelog.mdx'), 'utf8'), changelog.shown) : [];
+outputs.push(...changelogOutputs);
 if (errorCodes.page) outputs.push([path.join('reference', 'error-codes.mdx'), errorCodes.page], ...errorCodes.pages, ['error-anchor.js', errorAnchorScript()]);
 if (webhookEvents.page) outputs.push([path.join('reference', 'webhook-events.mdx'), webhookEvents.page]);
 if (permissions.page) outputs.push([path.join('reference', 'permissions.mdx'), permissions.page]);
@@ -1415,6 +1416,10 @@ const staleEndpointPages = endpoints.stubs ? apiPages().filter((f) => ![...endpo
 const staleErrorPages = errorCodes.pages && existsSync(path.join(root, 'reference', 'errors'))
   ? readdirSync(path.join(root, 'reference', 'errors')).filter((f) => f.endsWith('.mdx')).map((f) => `reference/errors/${f}`)
     .filter((f) => !errorCodes.pages.some(([page]) => page === f)) : [];
+// A date page the changelog no longer fills (its entries moved to another date, or need fewer parts) is stale too.
+const staleChangelogPages = changelog && existsSync(path.join(root, 'changelog'))
+  ? readdirSync(path.join(root, 'changelog')).filter((f) => f.endsWith('.mdx')).map((f) => `changelog/${f}`)
+    .filter((f) => !changelogOutputs.some(([page]) => page === f)) : [];
 
 const staleReference = !reference.spec && existsSync(path.join(root, 'api-reference', 'openapi.json'));
 const staleErrorCodes = !errorCodes.page && existsSync(path.join(root, 'reference', 'error-codes.mdx'));
@@ -1478,9 +1483,10 @@ if (check) {
   if (stalePermissions) console.log('CONTRACT_DRIFT reference/permissions.mdx (present while the permissions are withheld)');
   for (const file of staleEndpointPages) console.log(`CONTRACT_DRIFT ${file} (no current operation has this page: renamed or removed; archive it)`);
   for (const file of staleErrorPages) console.log(`CONTRACT_DRIFT ${file} (no error-code area has this page: renamed or merged; archive it)`);
+  for (const file of staleChangelogPages) console.log(`CONTRACT_DRIFT ${file} (no changelog entry has this page; archive it)`);
   reportWithheld();
   console.log(`sync-contract --check: ${outputs.length} files, ${drift.length} drifted`);
-  process.exit(drift.length || staleEndpointPages.length || staleErrorPages.length || staleReference || errorCodes.withheld || staleErrorCodes || errorCodes.unexplained?.length || staleWebhookEvents || webhookEvents.unexplained?.length || stalePermissions || permissions.missingLabels.length ? 1 : 0);
+  process.exit(drift.length || staleEndpointPages.length || staleErrorPages.length || staleChangelogPages.length || staleReference || errorCodes.withheld || staleErrorCodes || errorCodes.unexplained?.length || staleWebhookEvents || webhookEvents.unexplained?.length || stalePermissions || permissions.missingLabels.length ? 1 : 0);
 }
 for (const [file, content] of outputs) {
   writeIfChanged(file, content);
@@ -1502,6 +1508,10 @@ for (const file of staleEndpointPages) {
 }
 for (const file of staleErrorPages) {
   console.log(`${file} is not a current error-code area page (renamed or merged); archive it.`);
+  process.exitCode = 1;
+}
+for (const file of staleChangelogPages) {
+  console.log(`${file} has no changelog entry any more; archive it.`);
   process.exitCode = 1;
 }
 console.log(`sync-contract: wrote ${outputs.length} files`);
