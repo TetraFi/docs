@@ -223,7 +223,7 @@ export const SHAPES = {
       '`first` and `then` are single orders (`market`, `limit`, `stop`, `takeProfit`, `trailingStop` or `twap`), never a list, on one pair.',
       '`thenSizing: matchFill` works only when `then` sells what `first` buys (LIST_LEGS_INVALID naming `thenSizing`).',
       'Absent `thenSizing`: `matchFill` when `then` sells what `first` buys, else `fixed`.',
-      'A `first` that sells needs a venue account that trades on its own funds, not on credit ([Sell first](/trade/order-lists#sell-first)).',
+      'On a venue account that trades on credit, a `first` that sells is refused when some of the sale could stay owed ([Sell first](/trade/order-lists#sell-first)).',
       'The list is named by `first`\'s `clientOrderId`: send none on `then`.',
     ],
   },
