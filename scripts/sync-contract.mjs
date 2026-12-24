@@ -279,6 +279,19 @@ function responseCodes(responses) {
   return found;
 }
 
+// The product areas of the error pages, in page order, with the code prefixes each owns.
+function errorCodeAreas() {
+  const file = 'integrator/error-code-areas.json';
+  const text = sourceText(file);
+  if (text === null) throw new Error(`ERROR_CODE_AREAS_MISSING ${file} at tetrafi-rfq HEAD`);
+  const { areas } = JSON.parse(text);
+  const words = (value) => typeof value === 'string' && value.trim();
+  if (!Array.isArray(areas) || !areas.length || areas.some((area) => !words(area.name) || !words(area.covers) || !area.prefixes?.length || !area.prefixes.every(words))) {
+    throw new Error(`ERROR_CODE_AREAS_INVALID ${file}: every area has a name, what it covers and its prefixes`);
+  }
+  return areas;
+}
+
 function errorCodesPage() {
   const from = path.join(source, 'integrator', 'error-codes.json');
   const raw = sourceText('integrator/error-codes.json');
@@ -329,8 +342,9 @@ function errorCodesPage() {
   // Codes are grouped by product area, in the order an integration meets them, so a reader holding
   // a code from one task finds its neighbours. Status is a column: a code's status says what kind of
   // refusal it is, its area says where it came from. An area owns a code by its longest matching
-  // prefix (the whole code, or the code up to an underscore). A code no area claims refuses the page
-  // (ERROR_CODE_AREA_UNMAPPED): name it here, never let it fall into a catch-all.
+  // prefix (the whole code, or the code up to an underscore). The list is rfq's (error-code-areas.json),
+  // where a commit that adds a code without an area is refused. One that still has none refuses the page
+  // (ERROR_CODE_AREA_UNMAPPED), never a catch-all.
   const STATUS = {
     400: 'Bad request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not found', 405: 'Method not allowed',
     408: 'Request timeout', 409: 'Conflict', 410: 'Gone', 412: 'Precondition failed', 413: 'Payload too large', 414: 'URI too long',
@@ -338,52 +352,7 @@ function errorCodesPage() {
     429: 'Too many requests', 500: 'Internal error', 501: 'Not implemented', 502: 'Bad gateway',
     503: 'Unavailable', 504: 'Gateway timeout',
   };
-  const AREAS = [
-    ['Requests, keys and access', 'Malformed requests, credentials, request signing, permissions, workspaces, idempotency, paging and batch reads.', [
-      'INDIVIDUAL_WORKSPACE', 'REVISION', 'VERSION', 'ABILITY', 'ACCESS', 'ACCOUNT_KEY', 'API_KEY_ID', 'ASSURANCE', 'API_KEY_UNAVAILABLE', 'AUTH', 'AUTHORIZATION', 'BATCH', 'CALLER', 'CATEGORY', 'CHANNEL',
-      'CREDENTIAL', 'CSV', 'CURSOR', 'CODE', 'CUSTOM_ROLE', 'CUSTOMER_STANDING', 'INVITATION', 'MEMBERS', 'SANDBOX_KEY',
-      'EMAIL', 'EXPORT', 'FORBIDDEN', 'IDEMPOTENCY', 'IDEMPOTENT', 'INCLUDE', 'INSUFFICIENT_PERMISSION', 'INSUFFICIENT_SCOPE',
-      'INSUFFICIENT_WORKSPACE_PERMISSION', 'INTEGRATION', 'INVALID', 'IP', 'KEY', 'METADATA', 'METHOD', 'MFA', 'MISSING',
-      'LIMIT', 'MEMBER', 'NOT', 'ON_BEHALF_OF', 'PROGRAMMATIC', 'RATE', 'READ_REFRESH', 'REPLAY', 'REQUEST_BODY_TOO_LARGE', 'REQUEST_UNPROCESSABLE', 'RESOURCE', 'RETURN_URL', 'SCHEMA', 'SCOPE',
-      'SECOND_FACTOR', 'SECOND_PROOF', 'SERVICE_ACCOUNT', 'SESSION', 'SIGNED_KEY', 'STAFF_WORKSPACE', 'STEP_UP', 'SUB', 'SUBSCRIPTION', 'TOKEN', 'UNSUPPORTED', 'USER', 'VALIDATION', 'WORKSPACE', 'WORKSPACES',
-      'WS']],
-    ['Quotes, prices and assets', 'Asking venues for quotes, requoting, prices, assets, networks and routes.', [
-      'AGGREGATION', 'ALL', 'ALLOWANCE', 'AMOUNT', 'ASSET', 'ASSETS', 'BRIDGE', 'BUDGET', 'CHAIN', 'CONVERSION', 'CORRIDOR', 'COUNTERPARTY_NOT_READY', 'DELIVER',
-      'DESK', 'DISPLAY', 'ELIGIBILITY', 'EXACT', 'FOCUS', 'GAS', 'HOT_CAP', 'MORE', 'NETWORK', 'NO', 'PAIR', 'PRICES', 'PRODUCT', 'QUOTE', 'REFERENCE', 'REQUOTE', 'RFQ', 'ROUTING', 'SAME',
-      'UNKNOWN', 'USABLE', 'VENUE_QUOTE_RATE_LIMITED']],
-    ['Orders', 'Placing, following and cancelling an order: protection, slippage, time in force, limits, caps, the source it trades from and its execution.', [
-      'BOOK', 'LIST_REPLACE', 'PLACEMENT', 'STANDING_ORDER', 'MAPPING', 'NOTIONAL',
-      'ABOVE', 'ACCEPT', 'ADJUST', 'ADVANCED', 'ALLOCATION', 'CUSTOMER', 'HEDGE', 'LATE', 'MINIMUM', 'PIECE', 'PRIVATE', 'REST_WAIT', 'UNWRAP', 'WASTED', 'WATCHED', 'WRAPPED', 'ARCHIVED_ATTEMPT', 'AUTOMATION', 'BELOW', 'BROWSER', 'CANCEL', 'CLIENT', 'DEFAULT_SLIPPAGE', 'DEV_MAINNET', 'DIRECT', 'END', 'EXECUTION', 'EXPIRE',
-      'EXPIRY', 'FILL', 'FIRM', 'FOK', 'HELD', 'HIGH', 'IOC', 'LIST_LEGS', 'REFUSAL', 'REPLACE', 'SYSTEM', 'TRAILING', 'TRIGGER', 'TWAP', 'WORKING',
-      'INSUFFICIENT_BALANCE', 'INSUFFICIENT_LIQUIDITY', 'INSUFFICIENT_LP_BALANCE', 'LAST_LOOK', 'LEGACY', 'LEVEL', 'MARKET', 'MIN', 'NEAR_INTENTS', 'OPENED', 'OPERATION', 'ORDER', 'OWN_ORDER',
-      'PERIOD', 'PILOT', 'POST_ONLY', 'PREFLIGHT', 'PRICE', 'PROTECTION', 'QUANTITY', 'RECORDED', 'RECOVERY', 'REFIRM', 'REMAINDER', 'REPLACEMENT',
-      'REPRICING', 'RESTING', 'RETRY', 'REVIEW', 'ROUTE', 'SELF', 'SLIPPAGE', 'SMART_ROUTING', 'SOURCE', 'STOP', 'STRAY_ORDER', 'SUBMIT', 'SWAP', 'TIME_IN_FORCE', 'TOO_MANY_OPEN_ORDERS', 'TRADING',
-      'TRANSPORT', 'VENUE_ACCOUNT_ORDER_PLACING', 'UNCONFIRMED_SHARE', 'VENUE_QUOTE', 'WORKSPACE_SLIPPAGE']],
-    ['Signing and grants', 'Signing grants, wallet signatures, signed steps and owner authorizations.', [
-      'EIP712', 'EXPIRED', 'FUNDER', 'GRANT', 'NATIVE', 'OWNER', 'PERMIT', 'RELEASE', 'SIGN', 'SIGNATURE', 'SIGNED', 'SIGNER', 'SIGNING',
-      'PREPARATION', 'RENEWAL', 'STEP', 'TRADER']],
-    ['Venues and accounts', 'Connecting and reading venue and LP accounts, onboarding and company details.', [
-      'ALLOWLIST', 'DESTINATIONS', 'FIX', 'INDEPENDENT', 'MECHANISM', 'PERMISSION_DISABLED', 'VERIFICATION', 'PUBLIC_RFQ', 'CURRENT_ACCOUNT',
-      'ACCOUNT', 'ACTIVATION', 'AGENT', 'BASE', 'COMPANY', 'CONNECTION', 'COUNTERPARTY_STANDING', 'EDD', 'INVENTORY', 'KYC', 'LP', 'NONCE', 'OBSERVATION',
-      'ONBOARDED', 'PERMISSION_NOT_REPORTED', 'PERMISSION_REPORTED', 'PERMISSION_UNSCOPED', 'PROFILE', 'TAKER', 'VENUE']],
-    ['Wallets and custody', 'Organisation, personal and custody wallets, and which wallet a key may trade from.', [
-      'API_KEY_ORGANISATION_WALLET', 'API_KEY_WALLET', 'AUTO', 'CUSTODIAN', 'CUSTODY', 'DELEGATE', 'DELEGATION', 'DESTINATION', 'ONCHAIN', 'OWNERSHIP', 'PERSONAL', 'TARGET',
-      'WALLET']],
-    ['Funding, balances and treasury', 'Funding shortfalls, pay-ins, deposits, withdrawals, bank and fiat legs, and fees.', [
-      'API_KEY_MAY_NOT_PAY', 'API_KEY_REVOKED', 'INITIATOR', 'SEND_CHECKS', 'SENDER', 'BALANCE', 'BANK', 'DEPOSIT', 'FEE', 'FIAT', 'FUNDING', 'LINKED_BANK', 'MOVEMENT', 'MOVEMENTS', 'PAY', 'PAYOUT', 'INSUFFICIENT_AVAILABLE', 'OCCURRENCE', 'PAYMENT', 'PLATFORM_FEE', 'REMINDER', 'REMINDERS', 'SEND_AT', 'TESTNET', 'TREASURY', 'WHITELIST', 'WITHDRAWAL']],
-    ['Settlement, credit and trades', 'Settlement windows and obligations, credit, the ledger and trade records.', [
-      'CREDIT', 'DEAL', 'DEFERRED', 'LEDGER', 'RECORDS', 'RUN', 'SETTLEMENT', 'TRADE', 'VIEW_CREDIT']],
-    ['Webhooks', 'Creating, testing and redelivering webhook endpoints.', ['MAX_WEBHOOKS', 'WEBHOOK']],
-    ['Compliance', 'Capabilities, jurisdiction, screening, compliance policy, identity evidence and data erasure.', [
-      'ADDRESS', 'ATTESTATION', 'JURISDICTION', 'CAPABILITIES', 'CAPABILITY', 'COMPLIANCE', 'ERASURE', 'IDENTITY_EVIDENCE', 'PLATFORM_JURISDICTION', 'PLATFORM_POLICY', 'POLICY', 'SCREENING',
-      'WORKSPACE_COMPLIANCE', 'WORKFLOW']],
-    ['Availability', 'TetraFi or an upstream provider could not answer: retry as each row says.', [
-      'CLOCK', 'COHORT', 'DATABASE', 'EGRESS', 'EVENTS', 'INTEGRITY', 'INTERNAL', 'PAUSED', 'PLATFORM_PROVIDER', 'PROVIDER', 'REQUEST_TIMEOUT', 'RESPONSE', 'SERIALIZATION', 'SERVER',
-      'RPC', 'SERVICE_BUSY', 'SERVICE_UNAVAILABLE', 'STORAGE', 'SYNC', 'TYCHO_HOSTED_ENDPOINT', 'UPSTREAM']],
-    ['Other execution', 'Route continuations, server-side source execution and escrow settlement, mostly Advanced, which is not open yet.', [
-      'ON_CHAIN', 'PROCESS', 'RECEIPT', 'SVM',
-      'CONTINUATION', 'COUNTERPARTY_ROUTER', 'DELEGATED', 'DEPLOYMENT', 'PROGRAMMABLE', 'ROUTER', 'SOLANA', 'SOLVER']],
-  ];
+  const AREAS = errorCodeAreas().map(({ name, covers, prefixes }) => [name, covers, prefixes]);
   const owner = new Map();
   for (const [index, [, , prefixes]] of AREAS.entries()) for (const prefix of prefixes) {
     if (owner.has(prefix)) throw new Error(`ERROR_CODE_AREA_DUPLICATE ${prefix}`);
@@ -395,7 +364,7 @@ function errorCodesPage() {
       const prefix = parts.slice(0, length).join('_');
       if (owner.has(prefix)) return owner.get(prefix);
     }
-    throw new Error(`ERROR_CODE_AREA_UNMAPPED ${code}: name its prefix in sync-contract.mjs AREAS`);
+    throw new Error(`ERROR_CODE_AREA_UNMAPPED ${code}: name its prefix in tetrafi-rfq docs/api/integrator/error-code-areas.json`);
   };
   const codes = contract.codes.filter(keep('code'));
   const groups = new Map();
@@ -1229,7 +1198,7 @@ function endpointMap() {
     if (!/^sidebarTitle:\s*"Overview"\s*$/m.test(frontmatterOf(page))) throw new Error(`REFERENCE_INTRO_TITLE ${page} (set sidebarTitle: "Overview")`);
   }
   // The error pages' group lists exactly the pages this run generates, in their order, so an area
-  // added, renamed or merged in AREAS is never missing from the sidebar or left there as a dead page.
+  // added, renamed or merged in rfq's list is never missing from the sidebar or left there as a dead page.
   const errorGroup = sections.flatMap((s) => s.items).find((item) => item.intro === 'reference/error-codes');
   if (errorGroup && errorCodes.pages) {
     const want = errorCodes.pages.map(([file]) => file.replace(/\.mdx$/, ''));
@@ -1442,7 +1411,7 @@ const apiPages = () => (existsSync(path.join(root, 'api-reference')) ? readdirSy
   .filter((entry) => entry.isDirectory() && entry.name !== 'intros')
   .flatMap((dir) => readdirSync(path.join(root, 'api-reference', dir.name)).filter((f) => f.endsWith('.mdx') || f.endsWith('.json')).map((f) => `api-reference/${dir.name}/${f}`));
 const staleEndpointPages = endpoints.stubs ? apiPages().filter((f) => ![...endpoints.stubs, ...endpoints.splitSpecs].some(([stub]) => stub === f)) : [];
-// An area page AREAS no longer names (renamed or merged) is stale too.
+// An area page rfq's list no longer names (renamed or merged) is stale too.
 const staleErrorPages = errorCodes.pages && existsSync(path.join(root, 'reference', 'errors'))
   ? readdirSync(path.join(root, 'reference', 'errors')).filter((f) => f.endsWith('.mdx')).map((f) => `reference/errors/${f}`)
     .filter((f) => !errorCodes.pages.some(([page]) => page === f)) : [];

@@ -209,7 +209,7 @@ const ranks = {
     links: { common: ['connections'] },
   }),
   MovementsPage: ranked({ what: { essential: ['items'] }, links: { rare: ['included'] }, paging: { common: ['nextCursor'] } }),
-  Movement: ranked({
+  MovementCommon: ranked({
     identity: { essential: ['id', 'accountId'], common: ['venueAccountId', 'tradeId'] },
     what: { essential: ['direction', 'asset'], common: ['network'], rare: ['networkUnreadable'] },
     howMuch: { essential: ['amount'], rare: ['amountUnreadable'] },
@@ -575,9 +575,9 @@ const exampleChecks = {
   BALANCES: { value: BALANCES, schema: ref('WorkspaceBalancesResponse') },
   ACCOUNT_PAGE: { value: ACCOUNT_PAGE, schema: ref('InventoryAccountsResponse') },
   ACCOUNT: { value: ACCOUNT, schema: ref('InventoryAccountDto') },
-  // A movement's `kind` and `data` come from its kind's record, which the Movement schema offers as a choice.
-  MOVEMENT: { value: MOVEMENT, schema: { allOf: [ref('MovementRecordTreasuryTransfer'), ref('Movement')] } },
-  MOVEMENT_PAGE_ROWS: { value: MOVEMENT_PAGE.items, schema: { type: 'array', items: { allOf: [ref('MovementRecordTreasuryTransfer'), ref('Movement')] } } },
+  // A movement's `kind` and `data` come from its kind's record, which MovementTreasuryTransfer joins with the shared fields.
+  MOVEMENT: { value: MOVEMENT, schema: ref('MovementTreasuryTransfer') },
+  MOVEMENT_PAGE_ROWS: { value: MOVEMENT_PAGE.items, schema: { type: 'array', items: ref('MovementTreasuryTransfer') } },
   DEPOSIT_INSTRUCTIONS: { value: DEPOSIT_INSTRUCTIONS, schema: ref('VenueConnectionDeposits') },
   DEPOSIT_HISTORY: { value: DEPOSIT_HISTORY, schema: ref('VenueAccountDepositHistoryPage') },
   LEDGER: { value: LEDGER, schema: ref('VenueAccountLedgerResponse') },

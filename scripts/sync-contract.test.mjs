@@ -21,6 +21,15 @@ const AUTH_CODES = [{ code: 'AUTH_REQUIRED', status: [401], meaning: 'Authentica
 
 // A throwaway site and contract source. In fixture mode (TETRAFI_ENDPOINT_NAMES) the generator names
 // operations from the fixture's names file, groups the reference tab by spec tag and links no guide.
+// rfq's areas file, with the prefixes these fixtures' codes need.
+const AREAS = [
+  ['Requests, keys and access', ['AUTH', 'IDEMPOTENCY', 'INSUFFICIENT_PERMISSION', 'INSUFFICIENT_SCOPE', 'INVALID', 'RATE', 'STEP_UP', 'VALIDATION']],
+  ['Quotes, prices and assets', ['ASSET', 'QUOTE', 'VENUE_QUOTE_RATE_LIMITED']],
+  ['Orders', ['ORDER', 'TOO_MANY_OPEN_ORDERS']],
+  ['Wallets and custody', ['API_KEY_ORGANISATION_WALLET', 'WALLET']],
+  ['Webhooks', ['WEBHOOK']],
+].map(([name, prefixes]) => ({ name, covers: `What ${name.toLowerCase()} covers.`, prefixes }));
+
 function fixture(spec, names = NAMES, codes = AUTH_CODES, { files = {}, env = {}, readValues = [] } = {}) {
   const workspace = mkdtempSync(path.join(tmpdir(), 'contract-permissions-'));
   const site = path.join(workspace, 'docs');
@@ -65,6 +74,7 @@ function fixture(spec, names = NAMES, codes = AUTH_CODES, { files = {}, env = {}
     readValues,
     sourceReasons: [{ reason: 'unavailable', meaning: 'No quote is available.', remedy: 'Try later.', retryable: true }],
   }));
+  writeFileSync(path.join(source, 'integrator/error-code-areas.json'), JSON.stringify({ areas: AREAS }));
   const run = (...args) => {
     const result = spawnSync(process.execPath, [path.join(site, 'scripts/sync-contract.mjs'), ...args], {
       encoding: 'utf8',

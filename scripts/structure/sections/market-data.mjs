@@ -659,7 +659,7 @@ export default {
         ['GET /api/v1/prices/stream', 'follow the book live instead of asking again'],
       ],
       webhooks: [],
-      likely: ['ASSET_UNKNOWN', 'INVALID_REQUEST', 'VENUE_UNKNOWN', 'INSUFFICIENT_SCOPE', 'RATE_LIMITED', 'TAKER_ONBOARDING_INCOMPLETE', 'PRICES_ELIGIBILITY_WARMING', 'PRICES_ELIGIBILITY_UNAVAILABLE'],
+      likely: ['ASSET_UNKNOWN', 'INVALID_REQUEST', 'VENUE_UNKNOWN', 'INSUFFICIENT_SCOPE', 'RATE_LIMITED', 'PRICES_ELIGIBILITY_WARMING', 'PRICES_ELIGIBILITY_UNAVAILABLE'],
     },
     'GET /api/v1/prices/stream': {
       purpose: 'Receive live indicative prices for up to 25 pairs as they change.',
