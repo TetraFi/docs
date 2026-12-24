@@ -25,7 +25,7 @@ const ORDER = ranked({
   fees: { essential: ['fees'], rare: ['feesInPrice', 'unrecordedFees'] },
   settlement: { common: ['settlementStatus', 'settlesBy'], rare: ['settlementStatement', 'settlementCarriedInto', 'settlementUntrackedReason', 'fundingModel', 'settlement', 'fundingAccount', 'creditReservation', 'payIn'] },
   when: { essential: ['createdAt'], common: ['updatedAt', 'endedAt', 'timeInForce', 'expireAt'], rare: ['sendBy', 'nextAttemptAt', 'verifiedAt'] },
-  how: { common: ['venue', 'venues', 'children', 'routing'], rare: ['postOnly', 'route', 'executionMethod', 'handledBy', 'handledByReason', 'quoteWatch', 'excluded', 'operation', 'tradingSource', 'deliverTo'] },
+  how: { common: ['venue', 'venues', 'parts', 'routing'], rare: ['postOnly', 'route', 'executionMethod', 'handledBy', 'handledByReason', 'quoteWatch', 'excluded', 'operation', 'tradingSource', 'deliverTo'] },
   links: { essential: ['next'], common: ['actions', 'statusUrl'], rare: ['signing'] },
   diagnostics: { rare: ['refusalDetailCode', 'refusalOtherOrderId', 'refusalRetryAfter', 'refusalFix', 'travelRule'] },
 });
@@ -190,7 +190,8 @@ export const SHAPES = {
       '`schedule.intervalSeconds` runs from 10 to 86400 and at most `schedule.durationSeconds`, which is at most 604800 (seven days).',
       'A schedule makes at most 10000 slices, each at or above the venue\'s minimum order (TWAP_SCHEDULE_INVALID).',
       'Every slice is protected: `slippageBps` (1 to 9999), or the workspace\'s default. `protection: none` is refused.',
-      'Name one venue account in `venues`, at a venue whose route offers TWAP.',
+      'Name 1 to 8 venue accounts in `venues`, at venues whose routes offer TWAP. Each slice goes to whichever gives the best price when it is due, or is split between them. A desk that quotes its own price takes a TWAP alone.',
+      '`limitPrice` is optional: the worst price any slice may fill at, fees counted. A slice that cannot fill within it is skipped.',
     ],
   },
   AdjustOrderRequest: {
