@@ -126,6 +126,9 @@ const firstSentence = (text) => String(text ?? '').replace(/\s+/g, ' ').trim().s
 const firstClause = (text) => String(text ?? '').replace(/\s+/g, ' ').replace(/\s*\([^)]*\)/g, '').trim().split(/(?<=\.)\s+|;\s+/)[0].replace(/[.;:]?$/, '.');
 const cell = (value) => String(value).replace(/\|/g, '&#124;').replace(/\{/g, '&#123;').replace(/\}/g, '&#125;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+// A code with no HTTP status arrives inside a 200 answer: no call was refused, so there is none to repeat with its key.
+export const retryCell = (row) => (!row.retryable ? 'No' : row.status?.length ? 'Yes, same key' : 'Yes, see **Do**');
+
 // "Placed anything?" and "Safe to retry?" from the catalogue; a read places nothing, so it shows no such column.
 export function likelyErrorsTable(codes, catalogue, { write, href }) {
   const rows = codes.map((c) => catalogue.get(c));
@@ -136,7 +139,7 @@ export function likelyErrorsTable(codes, catalogue, { write, href }) {
       const status = row.status?.length ? `${row.status.join(', ')} ` : '';
       const said = `${cell(firstClause(row.meaning))} ${cell(firstClause(row.remedy))}`;
       const placed = row.definitelyNotSent ? 'No' : 'Check';
-      const retry = row.retryable ? 'Yes, same key' : 'No';
+      const retry = retryCell(row);
       return `| ${status}[${code(row.code)}](${href(row.code)}) | ${said} | ${write ? `${placed} | ` : ''}${retry} |`;
     }),
   ];

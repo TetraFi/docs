@@ -19,7 +19,7 @@ import { changelogPage, leftOutReport, publishedReference, readerEntries } from 
 import { checkEndpointNames, checkSplit, endpointGuide, endpointName, endpointSplit, referenceNav, splitSlug } from './endpoint-names.mjs';
 import { allowedInternalNames, rulesFor, scanText } from './leak-rules.mjs';
 import { listedValues } from './open-enum.mjs';
-import { blockAbove, checkStructure, generatedPage, likelyErrorsTable, nextLines, objectPage, prunedSpec, shapePage } from './reference-pages.mjs';
+import { blockAbove, checkStructure, generatedPage, likelyErrorsTable, nextLines, objectPage, prunedSpec, retryCell, shapePage } from './reference-pages.mjs';
 import { specView, unfold } from './spec-view.mjs';
 import { ENDPOINTS, EXAMPLE_CHECKS, GENERATED_PAGES, MEMBER_ONLY_HEADERS, OBJECTS, PAGE_EXAMPLES, PARAMETER_ORDER, RANKS, SHAPES } from './structure/index.mjs';
 
@@ -438,7 +438,6 @@ function errorCodesPage() {
   const toggleNeeded = (row) => firstSentence(row.meaning) !== flat(row.meaning) || firstSentence(row.remedy) !== flat(row.remedy)
     || (Array.isArray(row.reasons) && row.reasons.length > 0);
   const said = (name, row) => `${cell(firstSentence(row.meaning))}${row.remedy ? ` **Do:** ${cell(firstSentence(row.remedy))}` : ''}${toggleNeeded(row) ? ` [In full](#${name}-in-full)` : ''}`;
-  const retryCell = (row) => (row.retryable ? 'Yes, same key' : 'No');
   // Placed anything: No when the catalogue promises nothing was sent; n/a when only reads answer with the code;
   // otherwise Check (read the resource back before acting).
   const placedCell = (row) => (row.definitelyNotSent === true ? 'No' : onlyReads(row.code) ? 'n/a' : 'Check');
@@ -601,6 +600,7 @@ function errorCodesPage() {
     '## Retry safely',
     '',
     '- **Retry?** is the code\'s `retryable`. "Yes, same key" means wait (`Retry-After` when sent), then send the same request with the same `Idempotency-Key`. "No" means fix what the row says first.',
+    '- "Yes, see **Do**" marks a code that arrives inside a `200` answer, such as why an order ended. No call was refused, so there is none to repeat: do what the row says. **A new order needs a new `Idempotency-Key`**; the old key answers with the order that ended.',
     '- **Placed anything?** "No" marks a code catalogued `definitelyNotSent`. Nothing reached a venue and no order exists, so fix the request and send it again.',
     '- "Check" means there is no such promise. On an order, a timeout or `5xx` leaves the outcome unknown until you [recover the order by its quote](/trade/orders#retries-and-recovery).',
     '- "n/a" means only reads answer with the code, so nothing can have been placed.',

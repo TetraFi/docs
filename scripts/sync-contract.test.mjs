@@ -396,7 +396,7 @@ test('a lower-case read value in codes refuses the page; in readValues it gets i
   const { run, site } = fixture(scopedSpec(), NAMES, AUTH_CODES, { readValues: [stale] });
   assert.equal(run().status, 0);
   // Read values get their own page, linked from the overview after the source reasons.
-  assert.match(readFileSync(path.join(site, 'reference/read-values.mdx'), 'utf8'), /^\| <span id="stale"[^\n]* \| The balance answer was out of date\. \*\*Do:\*\* Read again\. \| Yes, same key \|$/m);
+  assert.match(readFileSync(path.join(site, 'reference/read-values.mdx'), 'utf8'), /^\| <span id="stale"[^\n]* \| The balance answer was out of date\. \*\*Do:\*\* Read again\. \| Yes, see \*\*Do\*\* \|$/m);
   const overview = readFileSync(path.join(site, 'reference/error-codes.mdx'), 'utf8');
   assert.ok(overview.indexOf('| [Read values](/reference/read-values) | 1 |') > overview.indexOf('| [Source reasons](/reference/source-reasons) |'));
   // Without read values there is no page and no row.
