@@ -11,7 +11,8 @@
 # Optional:
 #   TETRAFI_VENUE           the venue id of your exchange account (default: the venue of the best
 #                           off-chain quote a plain search returns)
-#   TETRAFI_SELL, TETRAFI_BUY, TETRAFI_AMOUNT  the pair and the amount you sell (default 5 USDC for USDT)
+#   TETRAFI_SELL, TETRAFI_BUY, TETRAFI_AMOUNT  the pair and the amount you sell (default 10 USDC for
+#                           USDT; Binance refuses an order worth less than 5)
 #   TETRAFI_SLIPPAGE_BPS    on a market quote, how far below its estimate you accept, in basis points (default 50)
 #   TETRAFI_PLACE_ORDER=1   places the order (yes also works); without it the script stops before ordering
 #
@@ -51,7 +52,7 @@ quote() {
 
 sell=${TETRAFI_SELL:-USDC}
 buy=${TETRAFI_BUY:-USDT}
-amount=${TETRAFI_AMOUNT:-5}
+amount=${TETRAFI_AMOUNT:-10}
 
 # region recipe-exchange-venue
 # Without TETRAFI_VENUE, find your exchange accounts' venues from one off-chain search: only your
@@ -145,10 +146,9 @@ for _ in $(seq 1 30); do
   wait=$(jq -r '.next | select(.kind == "wait") | .retryAfter | capture("^PT(?<s>[0-9]+)S$").s' <<<"$trade" 2>/dev/null || true)
   sleep "${wait:-10}"
 done
-# The venue's own detail is under operation. Amounts can be null when the venue has not reported
-# them. Bounds are limits, not a fill.
-jq -c '.operation | {executionStatus, legsSettlementStatus, bounds: (.bounds | {sell, buy}),
-  dispatch: (.dispatch | if . == null then null else {inputSpent, outputReceived, venueOrderId} end)}' <<<"$trade" >&2
+# What the venue did is under children, one row for each order it was sent.
+jq -c '{filledQuoteAmount, children: [.children[]? | {venueOrderId, status,
+  fees: [.fees[]? | {amount, asset, takenFrom}]}]}' <<<"$trade" >&2
 # endregion
 
 jq -c --arg q "$quote_id" --arg v "$venue" --arg k "$idempotency_key" --argjson t "$trade" \
