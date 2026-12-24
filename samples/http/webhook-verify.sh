@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Webhooks: verify a delivery's Standard Webhooks signature before you trust its body.
-# Checks the verifier against the published Standard Webhooks example delivery, then two
-# deliveries it must refuse: a changed body and a stale timestamp.
+# Checks the verifier against the published Standard Webhooks example delivery, then three
+# deliveries it must refuse: a changed body, a stale timestamp and one that is no number.
 #
 # Needs bash and openssl. Calls no API. The last line printed is one JSON summary.
 set -euo pipefail
@@ -15,7 +15,9 @@ set -euo pipefail
 verify() {
   local secret=$1 id=$2 timestamp=$3 body=$4 signatures=$5
   local now=${6:-$(date +%s)}
-  (( timestamp > now - 300 && timestamp < now + 300 )) || return 1
+  # Digits only, checked first: bash arithmetic would run a command written in the header.
+  [[ $timestamp =~ ^[0-9]{1,12}$ ]] || return 1
+  (( 10#$timestamp > now - 300 && 10#$timestamp < now + 300 )) || return 1
   local key expected candidate
   key=$(printf '%s' "${secret#whsec_}" | openssl base64 -d -A \
     | od -An -v -tx1 | tr -d ' \n')
@@ -60,4 +62,9 @@ fi
 if verify "$secret" "$id" "$timestamp" "$body" "$signature" "$((timestamp + 301))"; then
   echo '{"error":"STALE_TIMESTAMP_ACCEPTED"}' >&2; exit 1
 fi
-echo '{"valid":"accepted","changedBody":"refused","staleTimestamp":"refused"}'
+# A timestamp that is not a number is refused before bash reads it: nothing in it runs.
+ran=$(mktemp -u)
+if verify "$secret" "$id" "a[\$(: >$ran)0]" "$body" "$signature" "$timestamp" || [[ -e $ran ]]; then
+  echo '{"error":"TIMESTAMP_TEXT_READ_AS_CODE"}' >&2; exit 1
+fi
+echo '{"valid":"accepted","changedBody":"refused","staleTimestamp":"refused","textTimestamp":"refused"}'
