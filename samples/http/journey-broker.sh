@@ -277,6 +277,11 @@ request resume 200 POST "/api/v1/workspaces/$id/resume"
 check '.platformStatus == "active"'
 # endregion
 
+# Prices are open to them again.
+pace
+headers=("On-Behalf-Of: $reference")
+request price-resumed 200 POST /api/v1/quotes "$firm"
+
 request revoke-evidence 200 POST \
   "/api/v1/workspaces/$id/evidence/$evidence_id/revoke"
 check '.status == "revoked"'
