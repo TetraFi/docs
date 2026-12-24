@@ -11,6 +11,7 @@
 # TETRAFI_ACCOUNT_ID names your exchange account (acct_…).
 set -euo pipefail
 source "$(dirname "$0")/request-helper.sh"
+source "$(dirname "$0")/order-helper.sh"
 : "${TETRAFI_ACCOUNT_ID:=acct_0123456789abcdef0123456789abcdef}"
 
 # region market-order-quote
@@ -37,46 +38,42 @@ if [[ ${TETRAFI_PLACE_ORDER:-} != 1 ]]; then
 fi
 
 # region market-order-place
-# The first market quote you can order now. Save the key with the body
-# before you send: a retry sends exactly these.
+# The first market quote you can order now. No answer? place_order market-1
+# sends the same order again, never a second one.
 mq=$(jq -r 'first(.marketQuotes[] | select(.next.kind == "order"))
   | .marketQuoteId' <<<"$quotes")
 body='{"kind":"market","marketQuoteId":"'$mq'","slippageBps":50}'
-key=$(openssl rand -hex 16)
-order=$(tetrafi POST /api/v1/orders "$body" -H "Idempotency-Key: $key")
+order=$(place_order market-1 "$body")
 echo "$order"
 # endregion
 
 # region rfq-order
 q=$(jq -r 'first(.quotes[] | select(.next.kind == "order")) | .quoteId' \
   <<<"$firm")
-key=$(openssl rand -hex 16)
-tetrafi POST /api/v1/orders '{"kind":"quote","quoteId":"'$q'"}' \
-  -H "Idempotency-Key: $key"
+place_order quote-1 \
+  '{"kind":"quote","quoteId":"'$q'"}'
 # endregion
 
 # region limit-order-place
 body='{"kind":"limit","base":"ETH","quote":"USDT","side":"buy",
-  "quantity":"0.002","limitPrice":"1449.4","timeInForce":"gtc",
+  "quantity":"0.01","limitPrice":"1200","timeInForce":"gtc",
   "venues":["'$TETRAFI_ACCOUNT_ID'"]}'
-key=$(openssl rand -hex 16)
-tetrafi POST /api/v1/orders "$body" -H "Idempotency-Key: $key"
+place_order limit-1 "$body"
 # endregion
 
 # region limit-order-expire-at
+end=$(jq -nr 'now + 3600 | todate') # one hour from now
 body='{"kind":"limit","base":"ETH","quote":"USDT","side":"buy",
-  "quantity":"0.002","limitPrice":"1385","timeInForce":"gtc",
-  "expireAt":"2026-12-14T20:34:00Z","venues":["'$TETRAFI_ACCOUNT_ID'"]}'
-key=$(openssl rand -hex 16)
-tetrafi POST /api/v1/orders "$body" -H "Idempotency-Key: $key"
+  "quantity":"0.01","limitPrice":"1200","timeInForce":"gtc",
+  "expireAt":"'$end'","venues":["'$TETRAFI_ACCOUNT_ID'"]}'
+place_order limit-2 "$body"
 # endregion
 
 # region stop-order-place
 body='{"kind":"stop","sell":{"asset":"ETH"},"buy":{"asset":"USDT"},
-  "sellAmount":"0.002","venues":["'$TETRAFI_ACCOUNT_ID'"],
-  "trigger":{"price":"1436.9","reference":"bid"},"then":{"kind":"market"}}'
-key=$(openssl rand -hex 16)
-stop=$(tetrafi POST /api/v1/orders "$body" -H "Idempotency-Key: $key")
+  "sellAmount":"0.01","venues":["'$TETRAFI_ACCOUNT_ID'"],
+  "trigger":{"price":"1200","reference":"bid"},"then":{"kind":"market"}}'
+stop=$(place_order stop-1 "$body")
 echo "$stop"
 # endregion
 
@@ -86,42 +83,38 @@ tetrafi GET "$(jq -r .statusUrl <<<"$stop")"
 
 # region trailing-stop-place
 body='{"kind":"trailingStop","sell":{"asset":"ETH"},"buy":{"asset":"USDT"},
-  "sellAmount":"0.002","venues":["'$TETRAFI_ACCOUNT_ID'"],
-  "trigger":{"trailing":{"offsetBps":9},"reference":"bid"},
+  "sellAmount":"0.01","venues":["'$TETRAFI_ACCOUNT_ID'"],
+  "trigger":{"trailing":{"offsetBps":100},"reference":"bid"},
   "then":{"kind":"market"}}'
-key=$(openssl rand -hex 16)
-tetrafi POST /api/v1/orders "$body" -H "Idempotency-Key: $key"
+place_order trailing-1 "$body"
 # endregion
 
 # region order-list-place
 # A bracket: buy at a limit, then sell above (takeProfit) or below
 # (stopLoss), whichever triggers first.
-exit_leg='"sell":{"asset":"ETH"},"buy":{"asset":"USDC"},"sellAmount":"0.00499",
+exit_leg='"sell":{"asset":"ETH"},"buy":{"asset":"USDC"},"sellAmount":"0.0099",
   "venues":["'$TETRAFI_ACCOUNT_ID'"],"then":{"kind":"market","slippageBps":20}'
 body='{"kind":"bracket",
   "entry":{"kind":"limit","base":"ETH","quote":"USDC","side":"buy",
-    "quantity":"0.005","limitPrice":"1419.09","timeInForce":"gtc",
-    "venues":["'$TETRAFI_ACCOUNT_ID'"]},
-  "takeProfit":{'$exit_leg',"trigger":{"price":"1420.59","reference":"bid"}},
+    "quantity":"0.01","limitPrice":"1200","timeInForce":"gtc",
+    "venues":["'$TETRAFI_ACCOUNT_ID'"],"clientOrderId":"entry-1"},
+  "takeProfit":{'$exit_leg',"trigger":{"price":"2000","reference":"bid"}},
   "stopLoss":{"kind":"stop",'$exit_leg',
-    "trigger":{"price":"1417.18","reference":"bid"}}}'
-key=$(openssl rand -hex 16)
-tetrafi POST /api/v1/orders "$body" -H "Idempotency-Key: $key"
+    "trigger":{"price":"1000","reference":"bid"}}}'
+place_order bracket-1 "$body"
 # endregion
 
 # region twap-place
 body='{"kind":"twap","sell":{"asset":"USDT"},"buy":{"asset":"ETH"},
-  "buyAmount":"0.004","venues":["'$TETRAFI_ACCOUNT_ID'"],
+  "buyAmount":"0.02","venues":["'$TETRAFI_ACCOUNT_ID'"],
   "schedule":{"durationSeconds":120,"intervalSeconds":60}}'
-key=$(openssl rand -hex 16)
-tetrafi POST /api/v1/orders "$body" -H "Idempotency-Key: $key"
+place_order twap-1 "$body"
 # endregion
 
 # region sweep-place
 body='{"kind":"market","sell":{"asset":"USDC"},"buy":{"asset":"USDT"},
   "sellAmount":"6","slippageBps":50,"routing":"smart","timeInForce":"ioc"}'
-key=$(openssl rand -hex 16)
-sweep=$(tetrafi POST /api/v1/orders "$body" -H "Idempotency-Key: $key")
+sweep=$(place_order smart-1 "$body")
 echo "$sweep"
 # endregion
 
@@ -140,10 +133,8 @@ while IFS= read -r line; do
   best=$(jq -r '.best[0].executableNow // empty' <<<"${line#data: }")
   if [[ -n $best ]]; then break; fi
 done < <(tetrafi POST /api/v1/quotes "$body" -N -H 'Accept: text/event-stream')
-key=$(openssl rand -hex 16)
-tetrafi POST /api/v1/orders \
-  '{"kind":"market","marketQuoteId":"'$best'","slippageBps":30}' \
-  -H "Idempotency-Key: $key"
+place_order best-1 \
+  '{"kind":"market","marketQuoteId":"'$best'","slippageBps":30}'
 # endregion
 : "${TETRAFI_MARKET_QUOTE_ID:=$best}"
 
@@ -151,8 +142,7 @@ tetrafi POST /api/v1/orders \
 # The latest marketQuoteId your subscription pushed, at 30 basis points.
 body='{"kind":"market","marketQuoteId":"'$TETRAFI_MARKET_QUOTE_ID'",
   "slippageBps":30}'
-key=$(openssl rand -hex 16)
-tetrafi POST /api/v1/orders "$body" -H "Idempotency-Key: $key"
+place_order latest-1 "$body"
 # endregion
 
 # region slippage-pay-exact
@@ -163,6 +153,5 @@ body='{"kind":"pair","sell":{"asset":"USDT"},"buy":{"asset":"USDC"},
 exact=$(tetrafi POST /api/v1/quotes "$body" | jq -r 'first(.marketQuotes[]
   | select(.exactness.kind == "exact")) | .marketQuoteId')
 body='{"kind":"market","marketQuoteId":"'$exact'","slippageBps":30}'
-key=$(openssl rand -hex 16)
-tetrafi POST /api/v1/orders "$body" -H "Idempotency-Key: $key"
+place_order exact-1 "$body"
 # endregion

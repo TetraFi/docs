@@ -6,7 +6,7 @@
 // Reads TETRAFI_API_KEY and TETRAFI_SIGNING_SECRET; TETRAFI_BASE_URL is optional. Every call that
 // places an order runs only with TETRAFI_PLACE_ORDER=1; without it the script reads the pair and
 // asks for quotes, then stops. TETRAFI_ACCOUNT_ID names your exchange account (acct_…).
-import { randomBytes } from 'node:crypto';
+import { placeOrder } from './order-helper.mjs';
 import { call, stream } from './request-helper.mjs';
 
 process.env.TETRAFI_ACCOUNT_ID ??= 'acct_0123456789abcdef0123456789abcdef';
@@ -38,52 +38,50 @@ if (process.env.TETRAFI_PLACE_ORDER !== '1') {
 }
 
 // #region market-order-place
-// The first market quote you can order now. Save the key with the body
-// before you send: a retry sends exactly these.
+// The first market quote you can order now. No answer?
+// placeOrder('market-1') sends the same order again, never a second one.
 const quote = quotes.marketQuotes.find((q) => q.next.kind === 'order');
 const body = {
   kind: 'market', marketQuoteId: quote.marketQuoteId, slippageBps: 50,
 };
-const key = randomBytes(16).toString('hex');
-const order = await call('POST', '/api/v1/orders', body, {
-  'Idempotency-Key': key,
-});
+const order = await placeOrder('market-1', body);
 console.log(JSON.stringify(order, null, 2));
 // #endregion
 
 // #region rfq-order
 const firmQuote = firm.quotes.find((q) => q.next.kind === 'order');
-const accepted = await call('POST', '/api/v1/orders', {
+const accepted = await placeOrder('quote-1', {
   kind: 'quote', quoteId: firmQuote.quoteId,
-}, { 'Idempotency-Key': randomBytes(16).toString('hex') });
+});
 console.log(JSON.stringify(accepted, null, 2));
 // #endregion
 
 // #region limit-order-place
-const limit = await call('POST', '/api/v1/orders', {
+const limit = await placeOrder('limit-1', {
   kind: 'limit', base: 'ETH', quote: 'USDT', side: 'buy',
-  quantity: '0.002', limitPrice: '1449.4', timeInForce: 'gtc',
+  quantity: '0.01', limitPrice: '1200', timeInForce: 'gtc',
   venues: [process.env.TETRAFI_ACCOUNT_ID],
-}, { 'Idempotency-Key': randomBytes(16).toString('hex') });
+});
 console.log(JSON.stringify(limit, null, 2));
 // #endregion
 
 // #region limit-order-expire-at
-const dated = await call('POST', '/api/v1/orders', {
+const end = new Date(Date.now() + 3600e3); // one hour from now
+const dated = await placeOrder('limit-2', {
   kind: 'limit', base: 'ETH', quote: 'USDT', side: 'buy',
-  quantity: '0.002', limitPrice: '1385', timeInForce: 'gtc',
-  expireAt: '2026-12-14T20:34:00Z', venues: [process.env.TETRAFI_ACCOUNT_ID],
-}, { 'Idempotency-Key': randomBytes(16).toString('hex') });
+  quantity: '0.01', limitPrice: '1200', timeInForce: 'gtc',
+  expireAt: end.toISOString(), venues: [process.env.TETRAFI_ACCOUNT_ID],
+});
 console.log(JSON.stringify(dated, null, 2));
 // #endregion
 
 // #region stop-order-place
-let stop = await call('POST', '/api/v1/orders', {
+let stop = await placeOrder('stop-1', {
   kind: 'stop', sell: { asset: 'ETH' }, buy: { asset: 'USDT' },
-  sellAmount: '0.002', venues: [process.env.TETRAFI_ACCOUNT_ID],
-  trigger: { price: '1436.9', reference: 'bid' },
+  sellAmount: '0.01', venues: [process.env.TETRAFI_ACCOUNT_ID],
+  trigger: { price: '1200', reference: 'bid' },
   then: { kind: 'market' },
-}, { 'Idempotency-Key': randomBytes(16).toString('hex') });
+});
 console.log(JSON.stringify(stop, null, 2));
 // #endregion
 
@@ -93,12 +91,12 @@ console.log(JSON.stringify(stop, null, 2));
 // #endregion
 
 // #region trailing-stop-place
-const trailing = await call('POST', '/api/v1/orders', {
+const trailing = await placeOrder('trailing-1', {
   kind: 'trailingStop', sell: { asset: 'ETH' }, buy: { asset: 'USDT' },
-  sellAmount: '0.002', venues: [process.env.TETRAFI_ACCOUNT_ID],
-  trigger: { trailing: { offsetBps: 9 }, reference: 'bid' },
+  sellAmount: '0.01', venues: [process.env.TETRAFI_ACCOUNT_ID],
+  trigger: { trailing: { offsetBps: 100 }, reference: 'bid' },
   then: { kind: 'market' },
-}, { 'Idempotency-Key': randomBytes(16).toString('hex') });
+});
 console.log(JSON.stringify(trailing, null, 2));
 // #endregion
 
@@ -106,40 +104,40 @@ console.log(JSON.stringify(trailing, null, 2));
 // A bracket: buy at a limit, then sell above (takeProfit) or below
 // (stopLoss), whichever triggers first.
 const exitLeg = {
-  sell: { asset: 'ETH' }, buy: { asset: 'USDC' }, sellAmount: '0.00499',
+  sell: { asset: 'ETH' }, buy: { asset: 'USDC' }, sellAmount: '0.0099',
   venues: [process.env.TETRAFI_ACCOUNT_ID],
   then: { kind: 'market', slippageBps: 20 },
 };
-const bracket = await call('POST', '/api/v1/orders', {
+const bracket = await placeOrder('bracket-1', {
   kind: 'bracket',
   entry: {
     kind: 'limit', base: 'ETH', quote: 'USDC', side: 'buy',
-    quantity: '0.005', limitPrice: '1419.09', timeInForce: 'gtc',
-    venues: [process.env.TETRAFI_ACCOUNT_ID],
+    quantity: '0.01', limitPrice: '1200', timeInForce: 'gtc',
+    venues: [process.env.TETRAFI_ACCOUNT_ID], clientOrderId: 'entry-1',
   },
-  takeProfit: { ...exitLeg, trigger: { price: '1420.59', reference: 'bid' } },
+  takeProfit: { ...exitLeg, trigger: { price: '2000', reference: 'bid' } },
   stopLoss: {
     kind: 'stop', ...exitLeg,
-    trigger: { price: '1417.18', reference: 'bid' },
+    trigger: { price: '1000', reference: 'bid' },
   },
-}, { 'Idempotency-Key': randomBytes(16).toString('hex') });
+});
 console.log(JSON.stringify(bracket, null, 2));
 // #endregion
 
 // #region twap-place
-const twap = await call('POST', '/api/v1/orders', {
+const twap = await placeOrder('twap-1', {
   kind: 'twap', sell: { asset: 'USDT' }, buy: { asset: 'ETH' },
-  buyAmount: '0.004', venues: [process.env.TETRAFI_ACCOUNT_ID],
+  buyAmount: '0.02', venues: [process.env.TETRAFI_ACCOUNT_ID],
   schedule: { durationSeconds: 120, intervalSeconds: 60 },
-}, { 'Idempotency-Key': randomBytes(16).toString('hex') });
+});
 console.log(JSON.stringify(twap, null, 2));
 // #endregion
 
 // #region sweep-place
-let sweep = await call('POST', '/api/v1/orders', {
+let sweep = await placeOrder('smart-1', {
   kind: 'market', sell: { asset: 'USDC' }, buy: { asset: 'USDT' },
   sellAmount: '6', slippageBps: 50, routing: 'smart', timeInForce: 'ioc',
-}, { 'Idempotency-Key': randomBytes(16).toString('hex') });
+});
 console.log(JSON.stringify(sweep, null, 2));
 // #endregion
 
@@ -160,19 +158,19 @@ for await (const { event, data } of pushes) {
   best = event === 'summary' ? data.best[0]?.executableNow : undefined;
   if (best) break;
 }
-const bestOrder = await call('POST', '/api/v1/orders', {
+const bestOrder = await placeOrder('best-1', {
   kind: 'market', marketQuoteId: best, slippageBps: 30,
-}, { 'Idempotency-Key': randomBytes(16).toString('hex') });
+});
 console.log(JSON.stringify(bestOrder, null, 2));
 // #endregion
 process.env.TETRAFI_MARKET_QUOTE_ID ??= best;
 
 // #region slippage-order-latest
 // The latest marketQuoteId your subscription pushed, at 30 basis points.
-const latestOrder = await call('POST', '/api/v1/orders', {
+const latestOrder = await placeOrder('latest-1', {
   kind: 'market', marketQuoteId: process.env.TETRAFI_MARKET_QUOTE_ID,
   slippageBps: 30,
-}, { 'Idempotency-Key': randomBytes(16).toString('hex') });
+});
 console.log(JSON.stringify(latestOrder, null, 2));
 // #endregion
 
@@ -184,8 +182,8 @@ const payOut = await call('POST', '/api/v1/quotes', {
   buyAmount: '1000',
 });
 const exact = payOut.marketQuotes.find((q) => q.exactness?.kind === 'exact');
-const exactOrder = await call('POST', '/api/v1/orders', {
+const exactOrder = await placeOrder('exact-1', {
   kind: 'market', marketQuoteId: exact.marketQuoteId, slippageBps: 30,
-}, { 'Idempotency-Key': randomBytes(16).toString('hex') });
+});
 console.log(JSON.stringify(exactOrder, null, 2));
 // #endregion

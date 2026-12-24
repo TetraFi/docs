@@ -32,6 +32,13 @@ A page that reads a stream (`Accept: text/event-stream`) also shows **Set up the
 (`snippets/samples/stream-helper.mdx`): `stream(method, path, body)` in Python and Node.js signs the
 same way and yields each event; cURL needs none, since `tetrafi` passes `-N` and the header to curl.
 
+A page that places an order also shows **Set up the order helper** (`snippets/samples/order-helper.mdx`):
+`place_order ref body` (`placeOrder` in Node.js) saves the idempotency key and the body on disk under your
+reference before it sends, and `place_order ref` sends that saved order again. No sample makes a key inside
+the call: a reader who copies one could not repeat it after a timeout, and a new key can place a second order.
+Sizes stay above the venue's minimum value and prices far from the market, so a sample still works as printed
+months later.
+
 **Show the full helper on the same page or one click away.** The toggle counts the longest language
 tab automatically (currently 61 lines for the request helper). A sample never calls anything else
 that the page does not show.
@@ -47,6 +54,7 @@ that the page does not show.
 | File | Pages |
 | --- | --- |
 | `*/request-helper.*`, `python/request_helper.py` | The helper toggle on every guide with samples |
+| `*/order-helper.*`, `python/order_helper.py` | The order helper toggle on every guide that places an order |
 | `*/first-calls.*`, `python/first_calls.py` | Quickstart |
 | `*/place-orders.*`, `python/place_orders.py` | Market, request for quote, limit, stop, order lists, TWAP, smart routing; ordering from a quote subscription; the Slippage examples |
 | `*/manage-orders.*`, `python/manage_orders.py` | Read, adjust and cancel orders; Orders (idempotency) |
