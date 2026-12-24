@@ -7,63 +7,275 @@ keywords: ["release notes", "what's new", "breaking changes", "upgrade", "migrat
 Every **Breaking** line says what you must do. The full record, day by day, is the [Changelog](/changelog).
 
 <Update label="v0.0.5" description="In progress on dev">
-Changes since v0.0.4 (released 2026-12-10).
+What changed since v0.0.4, released 2026-12-10. No operation was removed: all 63 are where they were, and 29 are new.
 
-### Orders
+Lists of values grow in this release, statuses, reasons and error codes above all: treat a value you don't know as "other", never as an error. To check your client on v0.0.5, run its reads, its quotes and its refusals first, which move nothing, then place one order of the smallest size ([Test everything before the order](/testing#test-everything-before-the-order)).
 
-- **Breaking: placing answers within about 15 seconds.** A placement still running answers `409 ORDER_IN_PROGRESS`. **Do:** after `Retry-After`, send the same request with the same `Idempotency-Key` and `clientOrderId`; never place it again under a new key ([Retries and recovery](/trade/orders#retries-and-recovery)).
-- **Breaking: `children` is gone from an order;** read `parts`, one row per place the order works, on every order answer and in `order.updated`. **Do:** read the venue orders in `parts[].detail.venueOrders[]` (an exchange) or `parts[].detail.asks[].venueOrder` (an OTC venue). A child's `refusalCode` is now `code`, and its `replacedVenueOrders` is `replaced` ([Read orders](/trade/read-orders)).
-- **Breaking: replaced order ids answer `410 ORDER_REPLACED`.** The trades of a within-limits order are now children of its limit order. **Do:** use `details.successorOrderId` from then on ([Limit orders](/trade/limit-orders)).
-- **Breaking: an order list answers its parent.** `POST /orders` with `oco`, `oto` or `bracket` returns the list with its `legs`; every leg carries `list`. **Do:** group legs by `list.id`, and cancel through the parent ([Order lists](/trade/order-lists)).
-- **Breaking: waiting orders read `waiting` in `order.updated`**, as the order read already did. **Do:** treat it as not final ([Order status](/trade/order-status)).
-- **Breaking: trigger orders state their terms.** A trailing stop gains `trigger.trailing` and `activationPrice`; `trigger.price` is absent when the venue does not report its level; a market `then` reads no `limitPrice`. **Do:** treat both as optional and read `then` ([Trailing stop](/trade/stop-orders#trailing-stop)).
-- **Breaking: TWAP runs where a route offers it**, in protected market slices. **Do:** check `orderTypes.offers` on [List pairs](/api-reference/trading/list-pairs) before placing ([TWAP](/trade/twap)).
-- **Breaking: fees a venue takes inside its price move to `feesInPrice`**, out of `unrecordedFees`. **Do:** read both lists.
-- **Breaking: a review cause change raises `version`** and sends one more `order.updated`. **Do:** tell deliveries apart by `version`.
-- **Breaking: `ORDER_TYPE_UNSUPPORTED` renames `details.offeredAt` to `details.offeredVenues`.** **Do:** read the new key.
-- **Breaking: external orders' reading age moves** from the list to [Count orders](/api-reference/orders/count-orders) (`origin=external`, one `accountId`). **Do:** read `freshness` there.
-- **Breaking: duplicate keys in an order body answer `400 INVALID_REQUEST`** with `details.field`. **Do:** send each field once.
-- **Breaking: a cancel over a deleted or re-keyed connection is refused unsent.** **Do:** cancel that order at the venue.
-- **Breaking: TetraFi no longer caps a trade by environment.** Its fields, stage and codes are removed. **Do:** drop their handling; set a workspace per-trade limit where you want one.
-- Added: `priceTick`, `protectionBasis`, review reason `receivedBelowMinimum`, venue-held stops and trailing stops, waiting-order offers and expiry.
+In each group, the changes most likely to stop a client come first.
+
+### Place an order
+
+- **Breaking: an order that asks for prices needs `quotes_write` as well as `orders_write`.** That is every `market` order, whatever its `routing`, and a `limit` order at an OTC venue that only quotes. Without it the answer is `403 INSUFFICIENT_SCOPE`. **Do:** make a new key with both; a key can't gain a permission later ([Permissions](/reference/permissions)).
+- **Breaking: placing answers within about 15 seconds.** An order still being placed answers `409 ORDER_IN_PROGRESS`, and so does the second of two identical requests sent at once. **Do:** after `Retry-After`, send the same request with the same `Idempotency-Key` and `clientOrderId`, never under a new key ([Retries and recovery](/trade/orders#retries-and-recovery)).
+- **Breaking: a smart limit's `limitPrice` is the all-in price,** fees included. `limitPriceBasis: venue` answers `422 PRICE_BASIS_UNSUPPORTED`. **Do:** stop taking the fee off your limit, and keep sending `timeInForce: ioc` ([Route across venues](/trade/route-across-venues)).
+- **Breaking: a quote ordered twice names its order.** `409 QUOTE_ALREADY_ORDERED` carries `orderId` and `details.readTarget`; `next.kind` is `requote` only when nothing was placed. **Do:** read the order it names before you ask for a new price ([Errors](/reference/errors/quotes-prices-and-assets#QUOTE_ALREADY_ORDERED)).
+- **Breaking: a market order on a quote is held to the minimum that quote showed** when you send no protection of your own. **Do:** if you want more room, send `slippageBps` with the quote request ([Choose your protection](/trade/market-orders#choose-your-protection)).
+- **Breaking: a sweep leaves out a venue by your own `slippageBps`,** not by a fixed 100 bps from the reference price. The excluded venue reads `offReferencePrice`, with `referenceDistanceBps` and `referenceBoundBps`. **Do:** send the `slippageBps` you accept ([Slippage](/trade/slippage)).
+- **Breaking: a smart order never trades against your own open order.** It answers `422 NO_ELIGIBLE_VENUE` with `details.reason: ownRestingOrder` when that leaves no venue. **Do:** cancel or move your order, or leave its account out with `filters.venues` ([Errors](/reference/errors/quotes-prices-and-assets#NO_ELIGIBLE_VENUE)).
+- **Breaking: an ambiguous body is refused.** A field sent twice, a JSON array as the body or an empty `filters.venues.include` answers `400 INVALID_REQUEST`; a body of more than 100,000 values answers `413 REQUEST_BODY_TOO_LARGE`. **Do:** send one object, each field once, and leave `include` out to use every venue ([Errors](/reference/errors/requests-keys-and-access#INVALID_REQUEST)).
+- **Breaking: when TetraFi has stopped your trading, every order answers `403 WORKSPACE_CANNOT_TRADE_NOT_SENT`,** whatever the cause. Your orders, trades and prices stay readable, and cancelling stays open. **Do:** contact support with the request id; a new key or a retry changes nothing ([Errors](/reference/errors/requests-keys-and-access#WORKSPACE_CANNOT_TRADE_NOT_SENT)).
+- **Breaking: an order waits when TetraFi reaches its own request limit at a venue.** It answers `202` and is sent a little later; it used to end `VENUE_RATE_LIMITED`. **Do:** read the order instead of placing it again, or cancel it ([Order status](/trade/order-status)).
+- **Breaking: TetraFi no longer caps a trade by environment.** Its fields, its stage and its codes are gone, `VENUE_TRADE_CAP_EXCEEDED` among them. **Do:** drop their handling, and set a per-trade limit in your workspace where you want one ([Error codes](/reference/error-codes)).
+
+<Accordion title="Before and after: a smart limit order at a venue with a 0.1% fee">
+```json v0.0.4
+{ "kind": "limit", "routing": "smart", "timeInForce": "ioc",
+  "base": "BTC", "quote": "USDT", "side": "buy",
+  "quantity": "0.01", "limitPrice": "60000",
+  "limitPriceBasis": "venue" }
+```
+
+```json v0.0.5
+{ "kind": "limit", "routing": "smart", "timeInForce": "ioc",
+  "base": "BTC", "quote": "USDT", "side": "buy",
+  "quantity": "0.01", "limitPrice": "60060" }
+```
+</Accordion>
+
+<Accordion title="The answer to a market order whose key lacks quotes_write">
+```json v0.0.5
+{ "error": "INSUFFICIENT_SCOPE", "retryable": false,
+  "details": {
+    "reason": "keyLacksScope",
+    "requiredScope": "quotes_write",
+    "placementEffect": "noOrder" } }
+```
+</Accordion>
+
+### Read, change and cancel an order
+
+- **Breaking: `children` is gone from an order;** read `parts`, one row per place the order works, in every order answer and in `order.updated`. A child's `refusalCode` is now `code`, and its `replacedVenueOrders` is `replaced`. **Do:** read the venue orders in `parts[].detail.venueOrders[]` (an exchange) or `parts[].detail.asks[].venueOrder` (an OTC venue) ([Read orders](/trade/read-orders)).
+- **Breaking: `to` is no longer part of the window,** on orders and on trades. A row placed at exactly that instant belongs to the next window, and `from` equal to `to` answers `400`. **Do:** read a day from midnight to the next midnight; drop `23:59:59.999` ([Read orders](/trade/read-orders#list-your-orders)).
+- **Breaking: replaced order ids answer `410 ORDER_REPLACED`.** The trades of an older within-limits order now belong to its limit order. **Do:** use `details.successorOrderId` from then on ([Limit orders](/trade/limit-orders)).
+- **Breaking: `endReason` says more.** `NOT_FILLED_IMMEDIATELY` is now only for `ioc` and `fok`; a refunded transfer reads `ORDER_REFUNDED`, a passed `expireAt` reads `EXPIRE_AT_REACHED`, and an order that never left reads `VENUE_ORDER_NOT_SENT`. **Do:** decide by `terminal`, `status` and `next`, and show `endReason` ([Order status](/trade/order-status)).
+- **Breaking: an order can go from `executed` back to `executing` once,** when a network replaces the block that held the payment. **Do:** treat only `finalized` as final ([Order status](/trade/order-status)).
+- **Breaking: an order that ended `NOT_FOUND_AT_VENUE` can still show a fill later,** with a `review`. **Do:** read the order before you place it again ([Order status](/trade/order-status)).
+- **Breaking: `filled` waits for the venue's own word.** An order whose fills don't add up to the venue's figure reads `review.reason: fillUnreconciled`. **Do:** treat that fill as one a person is checking ([Order status](/trade/order-status)).
+- **Breaking: changing an order takes the same rights as placing it:** `venue_trades_write`, venue trading switched on and the IP allowlist. A cancel, and a change that only lowers `quantity`, need none of them. **Do:** change orders with the key that places them ([Adjust an order](/trade/adjust-order)).
+- **Breaking: two changes at once: the later one answers `409 ORDER_NOT_ADJUSTABLE`** with `details.reason: pendingAction`, and nothing is sent. **Do:** read the order, then send your change again ([Adjust an order](/trade/adjust-order#if-it-fails)).
+- **Breaking: `POST /orders:cancel` with an `accountId` also cancels the orders that wait to be sent to that account.** **Do:** to keep one, cancel the others by id ([Cancel several at once](/trade/cancel-order#cancel-several-at-once)).
+- **Breaking: a cancel sent again answers the order as it stands now,** with `Idempotent-Replayed: true`, not the first answer. A cancel over a venue connection that was removed or got a new key is refused. **Do:** read `status` from the answer; cancel at the venue when it is refused ([Cancel an order](/trade/cancel-order)).
+- **Breaking: fees a venue takes inside its price move to `feesInPrice`,** out of `unrecordedFees`. **Do:** read both lists, and never read either as a fee of 0 ([Order status](/trade/order-status#what-the-order-did)).
+- **Breaking: a TetraFi fee billed on your statement keeps its full precision,** on the order and on the quote: `0.00008956` where it read `0`. **Do:** read `fees[].amount` as a decimal; don't turn it into the asset's base units ([Fees](/trade/fees)).
+- **Breaking: `refund.fee` is there only while a short refund is under review.** **Do:** once it is absent, the deposit is `refunded` plus `networkFee` plus `shortfall` ([Order status](/trade/order-status)).
+- **Breaking: a venue order sent as a market order has no `limitPrice`.** **Do:** read a missing `limitPrice` as a market order ([Read orders](/trade/read-orders)).
+- **Breaking: an order held for a compliance review reads `nextActor: support`,** no longer `counterparty`. **Do:** show `substatusMessage`, which says whom to ask ([Order status](/trade/order-status)).
+- **Breaking: orders paid from Solana name their assets and networks** as every other order does, not `otc:USDC` with no network. **Do:** drop your `otc:` handling for them ([Read orders](/trade/read-orders)).
+
+<Accordion title="Before and after: the venue orders of an order">
+```json v0.0.4
+{ "status": "working",
+  "children": [
+    { "childId": "c92c81bb-…", "status": "working",
+      "refusalCode": null, "replacedVenueOrders": [] }
+  ] }
+```
+
+```json v0.0.5
+{ "status": "working",
+  "parts": [
+    { "partId": "0d684790-…", "status": "working",
+      "venue": { "id": "binance-orderbook" },
+      "detail": {
+        "detailKind": "exchange",
+        "venueOrders": [
+          { "childId": "c92c81bb-…", "status": "working",
+            "replaced": [] }
+        ] } }
+  ] }
+```
+</Accordion>
+
+<Accordion title="Before and after: one day of orders">
+```http v0.0.4
+GET /api/v1/orders?from=2026-12-01T00:00:00Z
+  &to=2026-12-01T23:59:59.999Z
+```
+
+```http v0.0.5
+GET /api/v1/orders?from=2026-12-01T00:00:00Z
+  &to=2026-12-02T00:00:00Z
+```
+</Accordion>
+
+### Orders you sign with your own wallet
+
+- **Breaking: a refused `firstStep` answers its own code,** such as `422 SIGNED_FEE_OVER_CAP` or `410 SIGNING_STEP_EXPIRED`, where most answered `409 IDEMPOTENCY_OUTCOME_UNKNOWN`. The order exists. **Do:** read `details.orderId` and answer its next step; don't place a second order ([Submit a step](/trade/sign-with-your-own-wallet#submit-a-step)).
+- **Breaking: a signed transaction is checked against its step before it is sent.** Another recipient, amount, nonce or network, or a gas limit far from our estimate, answers `422 SIGNED_BYTES_MISMATCH` with `details.field`. **Do:** sign exactly what the step gives you ([Errors](/reference/errors/signing-and-grants#SIGNED_BYTES_MISMATCH)).
+- **Breaking: a replacement transaction must raise both fees by at least 10%.** Otherwise it answers `422 SIGNING_STEP_MISMATCH`. **Do:** raise `maxFeePerGas` and `maxPriorityFeePerGas` together ([A transaction that stalls](/trade/sign-with-your-own-wallet#a-transaction-that-stalls)).
+- **Breaking: a dropped transaction ends its order.** The order stays `outcomeUnknown`, its amount held, until no signed copy can trade; then it reads `unfilled` with `CLIENT_TRANSACTION_DROPPED`. **Do:** don't pay again while it is `outcomeUnknown` ([A transaction that stalls](/trade/sign-with-your-own-wallet#a-transaction-that-stalls)).
+- **Breaking: sending a step's own answer again answers `200` with the order,** under any `Idempotency-Key`. A `transactionHash` sent after the step closed is recorded and answers `409 SIGNING_STEP_NOT_OPEN` with `details.reason: answerNotRelayed`. **Do:** read the order after both ([Submit a step](/trade/sign-with-your-own-wallet#submit-a-step)).
+- **Breaking: a smart-contract wallet must say where another network delivers.** Without an address that network reads `needsWallet`. **Do:** send `deliverTo` ([Choose where it delivers](/trade/choose-source-and-destination#choose-where-it-delivers)).
 
 ### Quotes, prices and assets
 
-- **Breaking: sibling-book estimates need `quotes_read`.** A prices-only key sees live books and no estimates. **Do:** add `quotes_read` to see them ([Prices](/search/prices)).
-- **Breaking: `AssetDisplay.assetId` is renamed `catalogueAsset`**, same value. **Do:** read `catalogueAsset` and look it up with [List assets](/api-reference/trading/list-assets) `ids=`.
-- **Breaking: a price says what it is in `priceKind`** (`firm`, `executable`, `estimate` or `unavailable`); the field and the filter `executable` are gone. **Do:** send `priceKind=firm,executable` where you sent `executable=now`, and leave the filter out where you sent `executable=any` ([Prices](/search/prices)).
-- **Breaking: routes are price sources.** `routes`, `routesEmpty` and `routesUnavailable` are gone from prices. **Do:** send `aggregate=routes`, read `sources[]` with `kind: route`, and read `routesRead` for why a side has none.
-- **Breaking: a quote request takes no `integrationAppId`.** The app whose key signs the request sets the terms. **Do:** leave the field out and sign with that app's key.
-- **Breaking: the quote fee line `integrator` is gone;** it was always `0`. **Do:** drop its handling.
-- **Breaking: a reference mid can come from public books.** **Do:** read `method` before comparing `buyPerSell` with USD prices; tolerate values you do not know.
-- Added: a warming OTC venue is offered on request beside its market row; OTC venue estimates; typed price-stream frames.
+- **Breaking: a price says what it is in `priceKind`;** the field and the filter `executable` are gone. `firm` is a venue's own live price (`lastLook: true` when the venue confirms it at the trade), `executable` a pool's, `estimate` a modelled one, `unavailable` none. **Do:** send `priceKind=firm,executable` where you sent `executable=now`, and nothing where you sent `executable=any` ([Prices](/search/prices)).
+- **Breaking: routes are price sources.** `routes`, `routesEmpty` and `routesUnavailable` are gone. **Do:** send `aggregate=routes`, read `sources[]` with `kind: route`, and read `routesRead` for why a side has none ([Price books](/search/price-books)).
+- **Breaking: `rank`, `sort: netReceived` and `summary.best` compare one all-in price,** with the gas your wallet pays. A quote that leaves more than 1% of your amount unfilled ranks last. **Do:** follow `rank`; don't sort by the buy amount alone ([Sort](/search/filter-and-sort#sort)).
+- **Breaking: a limit preview (`mode=limit` on prices) reads `limitPrice` as the all-in price,** as the order does. **Do:** stop adding the taker fee to it ([Prices](/search/prices)).
+- **Breaking: a quote stream runs at the pace you ask for.** Send `throttle`, from `PT0.25S` to `PT60S`; the `subscribed` event answers `throttle` in place of `minIntervalSeconds`. **Do:** read `throttle`, an ISO 8601 duration ([Quote subscriptions](/trade/quote-subscriptions)).
+- **Breaking: estimates in prices need `quotes_read`.** A key with `prices_read` alone sees live books and no estimates. **Do:** use a key with both to see them ([Prices](/search/prices)).
+- **Breaking: your own resting orders are left out of the depth** when your key has `orders_read`. If they can't be read, prices answer `503 PRICES_OWN_ORDERS_UNAVAILABLE`. **Do:** retry; with more than 1,000 open orders on one pair, read prices with a key without `orders_read` ([Errors](/reference/errors/quotes-prices-and-assets#PRICES_OWN_ORDERS_UNAVAILABLE)).
+- **Breaking: what a wallet or account holds is in quotes, orders and refusals only for a key with `treasury_read`** whose owner may view wallets. Otherwise `readiness.reason` reads `notShownToCaller` and the amounts are absent. **Do:** treat them as optional, or use a key with `treasury_read` ([Permissions](/reference/permissions)).
+- **Breaking: a quote that delivers to an account you don't have answers `422 DELIVER_TO_NOT_REGISTERED`,** before any venue is asked. **Do:** copy the account id from [List accounts](/api-reference/treasury/list-accounts) ([Choose where it delivers](/trade/choose-source-and-destination#choose-where-it-delivers)).
+- **Breaking: a quote request takes no `integrationAppId`,** and the fee line `integrator` is gone. The app whose key signs the request sets the terms. **Do:** leave the field out, and drop the line's handling ([Quotes for an app](/integrations/firm-prices)).
+- **Breaking: `trigger: auto` asks for market quotes only.** With `firm` in `types` it answers `400 AUTO_TRIGGER_MARKET_ONLY`. **Do:** leave `trigger` out to ask for firm quotes ([Request for quote](/trade/request-for-quote)).
+- **Breaking: source reasons are more exact.** Ended access reads `credentialExpired`, a missing permission `tradingPermissionRequired`, a pool nobody asked for lately `poolIdle`; each was a broader word. **Do:** follow `retryable` and `next`, and show the reason ([Source reasons](/reference/source-reasons)).
+- **Breaking: the reference mid can come from public books.** `referenceMid.method` says which: `bookMedianMid` or `usdCross`. **Do:** read `method` before you compare it with USD prices ([Prices](/search/prices)).
+- **Breaking: `fairValue.thisOffsetBps` includes fees,** the same figure as the quote's `vsMid`. **Do:** compare it with `usualOffsetBps` directly ([Firm and market quotes](/search/firmness-and-lifetime#firm-and-market-quotes)).
+- **Breaking: `AssetDisplay.assetId` is now `catalogueAsset`,** with the same value. **Do:** read `catalogueAsset`, and look it up with `ids=` ([List assets](/api-reference/trading/list-assets)).
+
+<Accordion title="Before and after: the prices you can order at">
+```http v0.0.4
+GET /api/v1/prices?base=BTC&quote=USDT&executable=now
+
+"sources": [{ "sourceId": "…", "executable": "marketable" }]
+```
+
+```http v0.0.5
+GET /api/v1/prices?base=BTC&quote=USDT
+  &priceKind=firm,executable
+
+"sources": [{ "sourceId": "…", "priceKind": "firm" }]
+```
+</Accordion>
+
+<Accordion title="Before and after: the first event of a quote stream">
+```json v0.0.4
+{ "event": "subscribed", "minIntervalSeconds": 1 }
+```
+
+```json v0.0.5
+{ "event": "subscribed", "throttle": "PT1S" }
+```
+</Accordion>
 
 ### Errors and authentication
 
-- **Breaking: a path id that is not a UUID answers `400 INVALID_PATH_PARAMETER`** with `details.field`. **Do:** match it where you matched `INVALID_UUID` for a path id ([Errors](/reference/errors/requests-keys-and-access#INVALID_PATH_PARAMETER)).
-- **Breaking: an unsigned request with a signing key answers `401 AUTH_REQUIRED`** (`details.reason: signatureRequired`), also while a key change spreads. **Do:** sign every request; keep retrying `503 API_KEY_UNAVAILABLE` after `Retry-After` ([Authentication](/authentication)).
-- **Breaking: failed reads name their own cause**, such as `EGRESS_LEDGER_UNAVAILABLE` or `RATE_LIMIT_CAPACITY_EXHAUSTED`, never a venue code. **Do:** match the new codes and retry after a moment.
-- The [error-code reference](/reference/error-codes) is now one page per area. Every `docUrl` still lands on its code.
+- **Breaking: a token issued before the release answers one `401 AUTH_REQUIRED`** with `details.reason: invalidToken`, on streams and sockets too. **Do:** exchange your service-account key for a new token and go on ([Create a token](/api-reference/auth/create-access-token)).
+- **Breaking: an unsigned request with a signing key answers `401 AUTH_REQUIRED`** with `details.reason: signatureRequired`, also while a key change spreads. **Do:** sign every request; retry `503 API_KEY_UNAVAILABLE` after `Retry-After` ([Use the key](/authentication#use-the-key)).
+- **Breaking: some codes have a new name.** **Do:** match the new name; the table lists them ([Error codes](/reference/error-codes)).
+
+| You matched | It is now | When |
+|---|---|---|
+| `JWT_REQUIRED` | `ASSURANCE_REQUIRED` | the action takes a signed-in person |
+| `INVALID_UUID` for a path id | `INVALID_PATH_PARAMETER` | `details.field` names the id |
+| `INVALID_FILTER` | `INVALID_REQUEST` | a wallet filter with an unknown value |
+| `TAKER_ONBOARDING_INCOMPLETE`, `TAKER_ADMISSION_UNAVAILABLE` | `ABILITY_HELD`, `ABILITY_STATUS_UNAVAILABLE` | TetraFi holds the workspace, or its state can't be read |
+| `WALLET_SCREENING_REFUSED`, `WALLET_COMPLIANCE_REVOKED` | `WALLET_REFUSED` | the wallet can't be used |
+| `WALLET_NETWORK_MISMATCH` when adding a wallet | `WALLET_ADDRESS_FAMILY_MISMATCH` | the address is not of that wallet type |
+| `PAIR_NOT_TRADED` | `PAIR_CLOSED_AT_VENUE` | the venue lists the pair but takes no orders now |
+| `VENUE_FEE_UNAVAILABLE` | `VENUE_FEE_UNKNOWN` (`422`) | no fee is known for the account; don't retry |
+| `VENUE_TRADE_REVIEW_REQUIRED` on a market order | `MARKET_ORDER_APPROVAL_UNAVAILABLE` | a market order can't wait for an approval |
+| `CREDIT_UNCERTAIN_ORDER_AWAITS_REVIEW` | `VENUE_ACCOUNT_DEBIT_UNDER_CHECK` | TetraFi checks an earlier fill on the account |
+| `SERVICE_UNAVAILABLE` after a quote was used | `VENUE_QUOTE_ADMISSION_EXPIRED` | ask for a new quote |
+| `SETTLEMENT_WINDOW_NOT_FOUND` for a wrong account id | `VENUE_ACCOUNT_NOT_FOUND` | also in place of the obligation and account codes |
+| `invalid_grant` from the token call | `invalid_request` | `grant_type` is missing, or the body is no form |
+
+- **Breaking: an unknown query parameter answers `400 INVALID_REQUEST`** on trades, capabilities, credit, the fee schedule, a venue account's ledger and its schedule selection. Trades no longer take `dateFrom`, `dateTo` and `member`. **Do:** send only the documented names: `from`, `to` and `client` ([Conventions](/reference/conventions#requests)).
+- **Breaking: a `limit` out of range answers `400`** on wallets, webhooks, their deliveries and settlement obligations, no longer the nearest allowed size. A `cursor` the list never gave answers `400 CURSOR_INVALID` everywhere. **Do:** send 1 to 100, and follow `nextCursor` until it is `null` ([Paging](/reference/conventions#paging)).
+- **Breaking: some scopes are retired:** `members_read`, `companies_read`, `companies_write` and `affiliations_write`. A new key that names one is refused; an old key loses that scope alone. **Do:** leave them out when you create a key ([Permissions](/reference/permissions#scopes)).
+- **Breaking: workspace keys from before service accounts are retired.** A key whose creator is still a member is now that person's own key; any other is revoked. **Do:** replace a revoked one with a service-account key ([Create a key](/authentication#create-a-key)).
+- **Breaking: failed reads name their own cause,** such as `EGRESS_LEDGER_UNAVAILABLE`, `RATE_LIMIT_CAPACITY_EXHAUSTED` or `VENUE_REFUSED_RATE_LIMIT`, not a general venue code. **Do:** follow `retryable` and `Retry-After` ([Error codes](/reference/error-codes)).
+- **Breaking: `dataScope` on `GET /me` reads `production` or `sandbox`,** not `live`. **Do:** compare with `production` ([Check what a key can do](/authentication#check-what-a-key-can-do)).
+- **Breaking: a key no longer reads `workspaceType` in capabilities.** The field is absent. **Do:** read `kind` and `abilities` ([Read capabilities](/api-reference/workspaces/get-capabilities)).
+- **Breaking: capabilities no longer state a screening result.** `account.sanctionsScreening` and `workspace.nameScreening` are gone, and so are the blockers that named one. **Do:** read `capabilities` and its blockers ([Read capabilities](/api-reference/workspaces/get-capabilities)).
+- **Breaking: `On-Behalf-Of` is now read.** From a key that is not an app's it answers `403 ON_BEHALF_OF_NEEDS_INTEGRATION`. **Do:** remove the header if you send it today ([Customers](/integrations/customers)).
+
+<Accordion title="Before and after: the capabilities a key reads">
+```json v0.0.4
+{ "workspaceType": "company" }
+```
+
+```json v0.0.5
+{ "kind": "business",
+  "abilities": [{ "ability": "take", "status": "live" }] }
+```
+</Accordion>
 
 ### Trades and settlement
 
-- **Breaking: a trade awaiting its LP's statement reads `settlementStatus: awaitingWindow`** until the figures are agreed, no longer `settled`. **Do:** treat `awaitingWindow` as not settled ([Settlement and credit](/trade/settlement-and-credit)).
+- **Breaking: the trade history has one row per order.** An order worked over several venues or legs was several rows; its row now carries the totals, and `rootOrderId` is on every row. **Do:** don't add up rows of one order; list its parts with `rootOrderId=` ([Read an order's parts](/trade/trade-history#read-an-orders-parts)).
+- **Breaking: `valueUsd` is the value recorded when the trade was placed,** and no longer moves with the price. It is absent when none was recorded. **Do:** read an absent `valueUsd` as unknown, never as 0 ([Trade history](/trade/trade-history)).
+- **Breaking: a trade that still waits for its LP's statement reads `settlementStatus: awaitingWindow`,** no longer `settled`. At a venue with no settlement window it reads `pending`, and a deposit that never left reads no `settlementStatus`, no longer `failed`. **Do:** treat only `settled` as settled ([When it settles](/trade/order-status#when-it-settles)).
+- **Breaking: a filter over more than 10,000 trades answers `422 TRADE_FILTER_TOO_BROAD`.** **Do:** ask for shorter dates ([Errors](/reference/errors/settlement-credit-and-trades#TRADE_FILTER_TOO_BROAD)).
+- **Breaking: `routingPath=viaBroker` answers `400`.** No new order is routed that way; older ones still read it. **Do:** drop the filter ([List trades](/api-reference/trades/list-trades)).
+- **Breaking: a trade the network can still take reads `mayStillMine`,** and one mined after it ended reads `minedAfterEnded`, in `lifecycleStatus.primary.key`. **Do:** don't place a `mayStillMine` trade again ([Trade history](/trade/trade-history)).
+- **Breaking: `nextAction.reason` has `nextStepRefused` in place of `continuationComplianceRefused`,** and `payoutHeldReason` lost its five cap values. **Do:** match the new word and drop the cap values ([Read a trade](/api-reference/trades/get-trade)).
 
-### Events and webhooks
+<Accordion title="Before and after: an order over two venues in the trade history">
+```json v0.0.4
+{ "items": [
+  { "tradeId": "a1…", "valueUsd": "600" },
+  { "tradeId": "b2…", "valueUsd": "400" }
+] }
+```
 
-- **Breaking: an API key no longer reads a member's identity in events:** `actor.id` is absent when `actor.kind` is `user`. **Do:** identify who acted by `actor.kind`; read members with a signed-in session.
-- Added: every WebSocket `event` frame names its `event` ([Webhooks](/trade/webhooks)).
+```json v0.0.5
+{ "items": [
+  { "tradeId": "0d…", "rootOrderId": "0d…",
+    "valueUsd": "1000" }
+] }
+```
+</Accordion>
 
-### Venues and accounts
+### Webhooks and streams
 
-- **Breaking: Kraken no longer offers a trailing stop.** **Do:** place a stop, or a trailing stop where [List pairs](/api-reference/trading/list-pairs) offers one.
-- Added: limit orders that TetraFi works at an OTC venue.
+- **Breaking: an endpoint managed by an API key needs the read permission of each of its events:** `treasury_read` for `treasury.*`, `customers_read` for `direct_user.*`, `compliance_read` for `compliance.*`, `orders_read` for `order.*`. Without it the call answers `403 INSUFFICIENT_SCOPE`, and a delivery reads `withheld`. **Do:** set the endpoint's `url` again with a key that has them, then resend what was withheld ([Webhook events](/reference/webhook-events)).
+- **Breaking: an address set by an API key stops when that key is revoked or expires;** its deliveries read `withheld` with `address_key_ended`. Rotating the key changes nothing. **Do:** rotate keys instead of replacing them, or set the address again ([Webhooks](/trade/webhooks#manage-an-endpoint)).
+- **Breaking: `api_key.rotated`, `api_key.revoked` and `api_key.expiring` use the common envelope.** `actor` is gone. **Do:** read the fields from `data`, and `rotatedBy` or `revokedBy` for who did it ([API key events](/reference/webhook-events#api-keys)).
+- **Breaking: `member.*` events go only to an address a signed-in member set.** A key that asks for them gets `403 ASSURANCE_REQUIRED`. **Do:** set that endpoint in the app ([Add an endpoint in the app](/trade/webhooks#add-an-endpoint-in-the-app)).
+- **Breaking: a changed review cause raises an order's `version`** and sends one more `order.updated`. **Do:** tell deliveries apart by event id and `version` ([Handle each event](/trade/webhooks#handle-each-event)).
+- **Breaking: `direct_user.verification.*` events no longer carry `provider` and `checkId`.** **Do:** use `userId` and the event id ([Webhook events](/reference/webhook-events)).
+- **Breaking: closing a workspace stops its webhooks at once,** even while orders are open. **Do:** read how they end with [Read one order](/trade/read-orders#read-one-order) ([Webhooks](/trade/webhooks#manage-an-endpoint)).
+- **Breaking: a resend whose result can't be read answers `503 WEBHOOK_REDELIVERY_OUTCOME_UNREAD`.** **Do:** read the delivery log before you send it again ([Retries, pauses and missed events](/trade/webhooks#retries-pauses-and-missed-events)).
+- **Breaking: a socket topic `orders:` with no real order id answers `INVALID_TOPIC`.** **Do:** send the `orderId` as you got it ([Topics](/trade/websocket#topics)).
 
-### Treasury, custody and balances
+<Accordion title="Before and after: a rotated API key">
+```json v0.0.4
+{ "keyId": "ff06116c", "name": "trading bot",
+  "actor": "…", "graceUntil": "2026-12-25T07:18:54Z" }
+```
 
-- **Breaking: the value history is reshaped.** Buckets state their freshness (`values.stale`, `values.readAt`; `missing.notBuilt` is removed), a stale account is held at its last reading, and breakdowns without `ids` answer `400`. **Do:** read freshness from each bucket and list accounts with `ids` ([Balances](/trade/balances)).
-- **Breaking: custody reads come from TetraFi's stored readings.** An absent `supported` or `frozen` means no reading yet; a stale cursor answers `409 CURSOR_STALE`. **Do:** show `freshness`, never `false`; restart from the first page on `CURSOR_STALE` ([Custody accounts](/wallets/custody-accounts)).
-- **Breaking: the movements filter `directUserId` is gone.** **Do:** leave it out.
-- **Breaking: capabilities no longer state a screening result** (`account.sanctionsScreening`, `workspace.nameScreening`). **Do:** read `account.kycStatus`; `frozen` means TetraFi holds the account, whatever the reason.
-- Added: four-hour and per-account value buckets, valued bank accounts, `resourceId` on the account list.
+```json v0.0.5
+{ "id": "evt_…", "type": "api_key.rotated",
+  "occurredAt": "2026-12-24T07:18:54Z",
+  "data": { "keyId": "ff06116c", "name": "trading bot",
+    "workspaceId": "…", "rotatedBy": "…",
+    "graceUntil": "2026-12-25T07:18:54Z" } }
+```
+</Accordion>
+
+### Accounts, wallets and movements
+
+- **Breaking: a transfer's `networkFee` is there only once the network has charged it.** The amount set aside before that is `networkFeeBound`. **Do:** book `networkFee`, never `networkFeeBound` ([List movements](/api-reference/treasury/list-movements)).
+- **Breaking: the movements filter `directUserId` is gone,** and `kind=settlementTransfer` needs `settlements_read`. **Do:** leave the filter out, and use a key with that scope ([List movements](/api-reference/treasury/list-movements)).
+- **Breaking: adding a wallet that can't be used answers `409`, not `422`,** with `WALLET_REFUSED` and nothing recorded. **Do:** use another wallet, or contact support ([Errors](/reference/errors/wallets-and-custody#WALLET_REFUSED)).
+- **Breaking: credit `usage` is valued at held reference prices,** and `pricesObservedAt` says how old they are. Without a price it reads `unavailable`, never 0. **Do:** show the age beside the figure ([Credit and the ledger](/trade/settlement-and-credit#credit-and-the-ledger)).
+- **Breaking: KuCoin deposit addresses carry KuCoin's own `networkCode`:** `eth`, `base`, `optimism`. **Do:** match those ids ([Deposits](/trade/balances#deposits)).
+
+### New in this release
+
+- **Orders that wait or repeat.** Stops, take-profits and trailing stops, brackets and other [order lists](/trade/order-lists), and [TWAP](/trade/twap), where `orderTypes.offers` on [List pairs](/api-reference/trading/list-pairs) names them.
+- **Limit orders at OTC venues.** TetraFi watches the price and asks the venue when it reaches your limit ([Limit orders](/trade/limit-orders)).
+- **Order follow-up.** Count orders, read an order's history event by event, and answer an order that needs a decision ([Read orders](/trade/read-orders)).
+- **Customers under your app.** Create, read, edit, pause, resume and close a workspace for each customer, and act for it with `On-Behalf-Of` ([Customers](/integrations/customers)).
+- **Members under your app.** Add, list, edit and remove the people of a customer, and pause or resume the whole app ([Integrations](/integrations/overview)).
+- **Your prices.** Set a price policy and a markup per pair, and read both back ([Quotes for an app](/integrations/firm-prices)).
+- **Customer records.** File the evidence for a customer, revoke it, and request the erasure of a person's data ([Customers](/integrations/customers)).
+- **Pay-out records.** Record on a trade how you paid your customer ([Trade history](/trade/trade-history)).
+- **Closing a day.** Filter orders by when they ended with `endedFrom` and `endedTo`, and compare with the closing balances ([Close a day](/trade/balances#close-a-day)).
+- **Prices for your size and network.** Prices take `buyNetwork`, `sellNetwork` and `slippageBps`; a venue still starting up is offered on request ([Prices](/search/prices)).
+- **Webhooks for money that moves.** `movement.updated` tells you when a payment, a deposit or a venue withdrawal changes, and `workspace.*` events follow your customers ([Webhook events](/reference/webhook-events)).
+- **One page per area of errors.** Every `docUrl` still lands on its code ([Error codes](/reference/error-codes)).
 </Update>
