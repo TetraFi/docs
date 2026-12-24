@@ -65,14 +65,14 @@ const FEES = {
 };
 
 // ---- Get capabilities --------------------------------------------------------------------------------------------
-// 15 fields, returned by this call only: the page shows the essentials first.
+// 16 fields, returned by this call only: the page shows the essentials first.
 const CAPABILITIES = ranked({
-  identity: { essential: ['workspaceId', 'workspaceType'] },
+  identity: { essential: ['workspaceId', 'kind', 'abilities'] },
   status: { essential: ['capabilities', 'platformStatus', 'lifecycle', 'account', 'workspace', 'screening'],
     common: ['marketTriggers', 'holdsAdvanced', 'informationNeeded', 'bookAccountsEnabled'], rare: ['analytics', 'liquidityProviders'] },
 });
 const READY = {
-  bookAccountsEnabled: true, marketTriggers: 'available', workspaceId: IDS.workspace, workspaceType: 'broker', platformStatus: 'active',
+  bookAccountsEnabled: true, marketTriggers: 'available', workspaceId: IDS.workspace, kind: 'business', abilities: [{ ability: 'serve', status: 'live' }], platformStatus: 'active',
   account: { kycStatus: 'verified', walletVerifiedCount: 2 },
   workspace: { kybStatus: 'approved', kybRecord: { status: 'recorded', verifiedAt: '2026-07-21T06:40:00.496111Z', review: { outcome: 'none' } } },
   screening: { walletScreeningProvider: 'chainalysis', geoSource: 'edgeHeader' },
