@@ -79,8 +79,8 @@ console.log(JSON.stringify(cancelled, null, 2));
 // #endregion
 
 // #region order-cancel-replay
-// Sent again under the same key: the first answer again, nothing cancelled
-// twice.
+// Sent again under the same key: the order as it stands now, nothing
+// cancelled twice.
 const again = await call('POST', `/api/v1/orders/${orderId}/cancel`,
   undefined, { 'Idempotency-Key': cancelKey });
 console.log(JSON.stringify(again, null, 2));

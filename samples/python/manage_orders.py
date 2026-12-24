@@ -76,8 +76,8 @@ print(json.dumps(cancelled, indent=2))
 # endregion
 
 # region order-cancel-replay
-# Sent again under the same key: the first answer again, nothing cancelled
-# twice.
+# Sent again under the same key: the order as it stands now, nothing
+# cancelled twice.
 again = call("POST", f"/api/v1/orders/{order_id}/cancel", None,
              {"Idempotency-Key": cancel_key})
 print(json.dumps(again, indent=2))

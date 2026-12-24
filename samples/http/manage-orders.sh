@@ -73,8 +73,8 @@ tetrafi POST "/api/v1/orders/$TETRAFI_ORDER_ID/cancel" '' \
 # endregion
 
 # region order-cancel-replay
-# Sent again under the same key: the first answer again, nothing cancelled
-# twice.
+# Sent again under the same key: the order as it stands now, nothing
+# cancelled twice.
 tetrafi POST "/api/v1/orders/$TETRAFI_ORDER_ID/cancel" '' \
   -H "Idempotency-Key: $cancel_key"
 # endregion
