@@ -9,63 +9,71 @@ Under **Integrations**, create an app with its own permissions and keys for your
 
 **Needs:** a person signed in with two-factor and **Manage credentials** to create the app and its keys, and a business workspace for a customer app.
 
-## The objects
+<Note>
+**A customer app prices and trades. It doesn't hold or move your customer's money.** No call gives a customer a deposit address, bank details, a balance or a payout. You collect from them and [pay them yourself](/integrations/firm-prices#whose-money-moves).
 
-Six objects make up every integration.
+An app's key can't read your own accounts either. Use a member's key: **Treasury read** for [balances](/trade/balances), **Treasury write** to ask for a payout, which a person approves.
+</Note>
+
+## The objects
 
 | Object | What it is | In the API |
 | --- | --- | --- |
 | **Workspace** | Your company, and the owner of everything below | `/api/v1/workspaces/{workspaceId}` |
-| **Integration** (app) | Keys and permissions that act for others. Its type is `customers` or `members`, its mode `sandbox` or `production`; both are fixed at creation | `…/integrations/{integrationId}` |
+| **Integration** (app) | Keys and permissions that act for others. Its type (`customers` or `members`) and mode (`sandbox` or `production`) never change | `…/integrations/{integrationId}` |
 | **App key** | A key that acts as the app, never as the person who created it | `owner: {kind: "integration", integrationId}` |
 | **Ability** | What your workspace may do: `take`, `make`, `serve`, `issue`. A customer app needs `serve` | `…/abilities/{ability}` |
-| **Customer** | A workspace your customer app created. It carries an `integration` block with your `reference` and its `management`: `managed` or `full` | `/api/v1/workspaces/{workspaceId}` |
+| **Customer** | A workspace your customer app created. Its `integration` block has your `reference` and its `management`: `managed` or `full` | `/api/v1/workspaces/{workspaceId}` |
 | **Reference** | Your own id for a customer, unique inside one app. Creating with a reference that exists returns that customer | `reference` |
 
-A member app acts for members of your own workspace instead; a service account is not an app, but software acting as itself ([Service account tokens](/service-account-tokens)).
+A member app acts for members of your own workspace. Software acting as itself is a [service account](/service-account-tokens), not an app.
 
 ## The calls in order
 
-A person sets the app up once; from then on your server makes every call with the app's key.
-
 | # | Call | Made by | What it does |
 | --- | --- | --- | --- |
-| 1 | `POST /api/v1/workspaces/{workspaceId}/integrations` | A person | Creates the app with its `type` and `mode`. A customer app also accepts the `serve` terms (`acceptedServeTermsVersion`) |
-| 2 | `PUT …/integrations/{integrationId}/permissions` | A person | Sets the permission table, row by row, with `If-Match` |
+| 1 | `POST /api/v1/workspaces/{workspaceId}/integrations` | A person | Creates the app. A customer app also accepts the `serve` terms (`acceptedServeTermsVersion`) |
+| 2 | `PUT …/integrations/{integrationId}/permissions` | A person | Sets every permission row, with `If-Match`. Do it before call 3: [some start at none](#permissions-and-keys) |
 | 3 | `POST …/credentials?owner=integration:{integrationId}` | A person | Creates an app key. `expiresAt` is required. To price and order it also needs [venue trading](/integrations/firm-prices) |
 | 4 | [`GET /api/v1/me`](/api-reference/auth/get-current-credential) | The app's key | Shows `caller.signer: integrationKey`, the app's `status` and `needs`, and `dataScope`: `production`, or `sandbox` for a sandbox app's key |
 | 5 | `POST /api/v1/workspaces` | The app's key | Creates a customer with your `reference`, or returns it: `201` when new, `200` when every field sent matches |
 | 6 | `GET /api/v1/workspaces/{workspaceId}`, `GET /api/v1/workspaces` | The app's key | Reads one customer by our id, or lists the app's customers page by page |
 
-Calls 1 to 3 need a signed-in person and are also in the app under **Integrations**. To go live, create a production app from your sandbox app with `copyFromIntegrationId`, then repeat calls 3 and 5: keys and customers are never copied.
+**The terms version in call 1** comes from `GET /api/v1/ability-terms/serve`. It needs no key. Show its `text` and send its `version`:
+
+```json Body of call 1
+{ "name": "Checkout", "type": "customers", "mode": "sandbox", "acceptedServeTermsVersion": "<version>" }
+```
+
+Calls 1 to 3 are also in the app under **Integrations**. To go live, create a production app from your sandbox app with `copyFromIntegrationId`, then repeat calls 3 and 5: keys and customers are never copied.
 
 ## The On-Behalf-Of header
 
 `On-Behalf-Of` names whom a request is for, and only an app's key may send it.
 
 - **Other credentials are refused.** A session, a member's own key or a service account that sends it gets `403 ON_BEHALF_OF_NEEDS_INTEGRATION`.
-- **One value, 1 to 128 characters.** A repeated, empty or longer value gets `400 ON_BEHALF_OF_INVALID`, with `details.reason` `repeated`, `empty` or `tooLong`.
+- **One value, 1 to 128 characters.** Anything else gets `400 ON_BEHALF_OF_INVALID`.
 - **It is signed.** A signed request that carries it adds the line `on-behalf-of:<value>` at the end of the text it signs ([Request signing](/sign-requests)).
 - **Customer calls take no header.** Creating a customer takes the reference in the body, and reading one takes our id in the path; the header on either gets `400 ON_BEHALF_OF_INVALID` with `notAccepted`.
 - **Name them on every firm quote and order.** A member app names the member, a customer app names the customer; without it, `400 ON_BEHALF_OF_REQUIRED`. A customer app orders only on a quote it asked for that customer, never a market, limit or stop order ([Firm prices](/integrations/firm-prices#what-the-app-can-order)).
 
 ## Permissions and keys
 
-An app's permissions are a table: one row per resource, each at none, read or write, and write includes read. [Calls an app key can make](/reference/permissions#calls-an-app-key-can-make) lists each call and its row.
+Each row is at none, read or write, and write includes read. [Calls an app key can make](/reference/permissions#calls-an-app-key-can-make) lists each call and its row.
 
-| App | Rows |
-| --- | --- |
-| Customer app | `customers`, `customerWallets`, `quotes`, `orders`, `trades`, `delivery`, `pricing`, `pause`, `webhooks` |
-| Member app | `members`, `quotes`, `orders`, `webhooks` |
+A new app starts here:
 
-- **A key is the app's current table, cut to the key's own.** It loses a permission the moment the app does, and gains one only when a person edits the key.
+- **Customer app:** `customers`, `customerWallets`, `quotes` and `orders` at write, `trades` at read. `delivery`, `pricing`, `pause` and `webhooks` at none.
+- **Member app:** `members`, `quotes` and `orders` at write, `webhooks` at none.
+
+**Raise the rows you need before you create the key.** A row starts lower if the app's creator doesn't hold that permission; `needs` on `/me` says so.
+
+- **A key is the app's current table, cut to the key's own.** It loses a permission when the app does, and never gains one: create a new key.
 - **App keys always expire,** at most twelve months ahead. A sandbox app's keys start `tfk_test_`, a production app's `tfk_live_`.
 
 ## Sandbox and production
 
-An app's mode is fixed when it is created.
-
-A sandbox app has its own keys and its own customers, and its key reads `dataScope: sandbox` on `/me`. Customers of one app are invisible to every other app, so a key that reads another app's customer gets `404 WORKSPACE_NOT_FOUND`.
+A sandbox app has its own keys and its own customers, and its key reads `dataScope: sandbox` on `/me`.
 
 **A sandbox app prices and orders on test networks only** ([pairs to try](/integrations/firm-prices#try-it-in-a-sandbox)).
 
@@ -73,9 +81,9 @@ A sandbox app has its own keys and its own customers, and its key reads `dataSco
 
 | Code | What it means and what to do |
 | --- | --- |
-| `404 WORKSPACE_NOT_FOUND` | The id names none of this app's customers. Check the id, or list your customers. |
-| `403 INSUFFICIENT_SCOPE` | The app's table or the key is below what this call needs. Raise the app's row if it is too low. A key's own rows only go down, so then create a new key with this row. |
-| `403 ASSURANCE_REQUIRED` | This key cannot make the call. `details.ways` says how it can be done: `tetrafiApp`, a person in the app, such as creating an app or a key; `appKey`, the key of an app with the permission in `details.cell`. |
+| `404 WORKSPACE_NOT_FOUND` | Not one of this app's customers. |
+| `403 INSUFFICIENT_SCOPE` | The app's table or the key is below what this call needs. Raise the app's row, then create a new key with it. |
+| `403 ASSURANCE_REQUIRED` | This key cannot make the call. `details.ways` says who can: `tetrafiApp`, a person in the app; `appKey`, an app's key with `details.cell`. |
 | `401 AUTH_REQUIRED` | The request changed after it was signed, `On-Behalf-Of` included. Sign every line, the header too. |
 
 Every other code: [Error codes](/reference/error-codes).
