@@ -6,7 +6,7 @@
 # Set SELL_ASSET, BUY_ASSET and SELL_AMOUNT to a pair your connected venues price, and
 # it also takes one customer's order and hedges it there.
 # Needs bash, curl 7.84+, jq, uuidgen and openssl. Use a fresh RUN_ID.
-# The app's customers, quotes, orders and pause permissions must be at write.
+# The app's customers, quotes, orders, pause and delivery permissions must be at write.
 set -euo pipefail
 
 helper="$(dirname "$0")/request-helper.sh"
@@ -245,9 +245,44 @@ if [[ -n ${SELL_ASSET:-} ]]; then
   check '.terminal == true and .status == "filled"'
   # endregion
 
+  # A second order, so that one payment to your customer can cover both.
+  price price-second "$reference"
+  headers=("Idempotency-Key: second-$RUN_ID" "On-Behalf-Of: $reference")
+  request order-second 202 POST /api/v1/orders "$(take)"
+  second_id=$(jq -er '.orderId' <<<"$reply")
+  for _ in $(seq 1 30); do
+    headers=("On-Behalf-Of: $reference")
+    request order-second-read 200 GET "/api/v1/orders/$second_id"
+    if check '.terminal == true'; then break; fi
+    sleep 2
+  done
+  check '.terminal == true and .status == "filled"'
+
+  # region journey-broker-confirmation
+  # The confirmation your customer gets: when it was booked, and who traded with them.
+  request trades 200 GET "/api/v1/workspaces/$id/trades?limit=10"
+  check '.items | length == 2'
+  trades=$(jq -er '.items[].id' <<<"$reply")
+  while IFS= read -r trade; do
+    request trade-confirmation 200 GET "/api/v1/workspaces/$id/trades/$trade"
+    check '.confirmation.bookedAt != null'
+  done <<<"$trades"
+  # endregion
+
+  # region journey-broker-delivery
+  # You pay your customer yourself. One bank payment can cover several trades: record
+  # its reference on each. It is a note, and changes nothing else about the trade.
+  delivery=$(jq -cn --arg ref "payment-$RUN_ID" '{delivery:{reference:$ref}}')
+  while IFS= read -r trade; do
+    request delivery 200 PATCH "/api/v1/workspaces/$id/trades/$trade" "$delivery"
+    check --arg ref "payment-$RUN_ID" '.delivery.reference == $ref'
+  done <<<"$trades"
+  # endregion
+
   headers=("On-Behalf-Of: $reference")
   request orders-one 200 GET '/api/v1/orders?limit=10'
-  check --arg id "$order_id" '[.items[].orderId] == [$id]'
+  check --arg first "$order_id" --arg second "$second_id" \
+    '[.items[].orderId] | sort == ([$first, $second] | sort)'
   # Another customer of yours never sees it.
   headers=("On-Behalf-Of: $reference-p")
   request orders-other-customer 200 GET '/api/v1/orders?limit=10'
@@ -255,7 +290,7 @@ if [[ -n ${SELL_ASSET:-} ]]; then
 else
   # Say which steps did not run, so nobody reads this run as having proven them.
   for step in price-nameless order-nameless order-paused order order-again \
-    order-read orders-one; do
+    order-read order-second trade-confirmation delivery orders-one; do
     jq -cn --arg step "$step" '{step:$step,skipped:"noHedgeVenue"}'
   done
   # region journey-broker-no-orders
@@ -264,6 +299,27 @@ else
   check '.items == []'
   # endregion
 fi
+
+# region journey-broker-statement
+# This customer's trades since midnight as one CSV file, with your own side of each.
+from=$(date -u +%FT00:00:00Z)
+statement="/api/v1/workspaces/$id/trades?format=csv&from=$from"
+if [[ -n ${TETRAFI_SIGNING_SECRET:-} ]]; then
+  csv=$(tetrafi GET "$statement" '' -w $'\n%{http_code}')
+else
+  csv=$(tetrafi_plain GET "$statement" \
+    -H "X-API-Key: $TETRAFI_API_KEY" -w $'\n%{http_code}')
+fi
+[[ ${csv##*$'\n'} == 200 ]]
+# One line for each trade, below the line that names the columns.
+for trade in ${trades:-}; do [[ $csv == *"$trade"* ]]; done
+jq -cn '{step:"statement",method:"GET",path:"/api/v1/workspaces/{id}/trades",
+  status:200,code:null,requestId:null}'
+# endregion
+
+request delivery-no-trade 404 PATCH \
+  "/api/v1/workspaces/$id/trades/$(uuidgen | tr '[:upper:]' '[:lower:]')" \
+  '{"delivery":{"reference":"no-such-trade"}}' TRADE_NOT_FOUND
 
 # region journey-broker-pause
 request pause 200 POST "/api/v1/workspaces/$id/pause" \
