@@ -340,7 +340,7 @@ function errorCodesPage() {
   };
   const AREAS = [
     ['Requests, keys and access', 'Malformed requests, credentials, request signing, permissions, workspaces, idempotency, paging and batch reads.', [
-      'ABILITY', 'ACCESS', 'ACCOUNT_KEY', 'API_KEY_ID', 'ASSURANCE', 'API_KEY_UNAVAILABLE', 'AUTH', 'AUTHORIZATION', 'BATCH', 'CALLER', 'CATEGORY', 'CHANNEL',
+      'INDIVIDUAL_WORKSPACE', 'REVISION', 'VERSION', 'ABILITY', 'ACCESS', 'ACCOUNT_KEY', 'API_KEY_ID', 'ASSURANCE', 'API_KEY_UNAVAILABLE', 'AUTH', 'AUTHORIZATION', 'BATCH', 'CALLER', 'CATEGORY', 'CHANNEL',
       'CREDENTIAL', 'CSV', 'CURSOR', 'CODE', 'CUSTOM_ROLE', 'CUSTOMER_STANDING', 'INVITATION', 'MEMBERS', 'SANDBOX_KEY',
       'EMAIL', 'EXPORT', 'FORBIDDEN', 'IDEMPOTENCY', 'IDEMPOTENT', 'INCLUDE', 'INSUFFICIENT_PERMISSION', 'INSUFFICIENT_SCOPE',
       'INSUFFICIENT_WORKSPACE_PERMISSION', 'INTEGRATION', 'INVALID', 'IP', 'KEY', 'METADATA', 'METHOD', 'MFA', 'MISSING',
@@ -353,7 +353,7 @@ function errorCodesPage() {
       'UNKNOWN', 'USABLE', 'VENUE_QUOTE_RATE_LIMITED']],
     ['Orders', 'Placing, following and cancelling an order: protection, slippage, time in force, limits, caps, the source it trades from and its execution.', [
       'BOOK', 'LIST_REPLACE', 'PLACEMENT', 'STANDING_ORDER', 'MAPPING', 'NOTIONAL',
-      'ABOVE', 'ACCEPT', 'ADJUST', 'ADVANCED', 'ARCHIVED_ATTEMPT', 'AUTOMATION', 'BELOW', 'BROWSER', 'CANCEL', 'CLIENT', 'DEFAULT_SLIPPAGE', 'DEV_MAINNET', 'DIRECT', 'END', 'EXECUTION', 'EXPIRE',
+      'ABOVE', 'ACCEPT', 'ADJUST', 'ADVANCED', 'ALLOCATION', 'CUSTOMER', 'HEDGE', 'LATE', 'MINIMUM', 'PIECE', 'PRIVATE', 'REST_WAIT', 'UNWRAP', 'WASTED', 'WATCHED', 'WRAPPED', 'ARCHIVED_ATTEMPT', 'AUTOMATION', 'BELOW', 'BROWSER', 'CANCEL', 'CLIENT', 'DEFAULT_SLIPPAGE', 'DEV_MAINNET', 'DIRECT', 'END', 'EXECUTION', 'EXPIRE',
       'EXPIRY', 'FILL', 'FIRM', 'FOK', 'HELD', 'HIGH', 'IOC', 'LIST_LEGS', 'REFUSAL', 'REPLACE', 'SYSTEM', 'TRAILING', 'TRIGGER', 'TWAP', 'WORKING',
       'INSUFFICIENT_BALANCE', 'INSUFFICIENT_LIQUIDITY', 'INSUFFICIENT_LP_BALANCE', 'LAST_LOOK', 'LEGACY', 'LEVEL', 'MARKET', 'MIN', 'NEAR_INTENTS', 'OPENED', 'OPERATION', 'ORDER', 'OWN_ORDER',
       'PERIOD', 'PILOT', 'POST_ONLY', 'PREFLIGHT', 'PRICE', 'PROTECTION', 'QUANTITY', 'RECORDED', 'RECOVERY', 'REFIRM', 'REMAINDER', 'REPLACEMENT',
@@ -361,21 +361,21 @@ function errorCodesPage() {
       'TRANSPORT', 'VENUE_ACCOUNT_ORDER_PLACING', 'UNCONFIRMED_SHARE', 'VENUE_QUOTE', 'WORKSPACE_SLIPPAGE']],
     ['Signing and grants', 'Signing grants, wallet signatures, signed steps and owner authorizations.', [
       'EIP712', 'EXPIRED', 'FUNDER', 'GRANT', 'NATIVE', 'OWNER', 'PERMIT', 'RELEASE', 'SIGN', 'SIGNATURE', 'SIGNED', 'SIGNER', 'SIGNING',
-      'PREPARATION', 'STEP', 'TRADER']],
+      'PREPARATION', 'RENEWAL', 'STEP', 'TRADER']],
     ['Venues and accounts', 'Connecting and reading venue and LP accounts, onboarding and company details.', [
       'ALLOWLIST', 'DESTINATIONS', 'FIX', 'INDEPENDENT', 'MECHANISM', 'PERMISSION_DISABLED', 'VERIFICATION', 'PUBLIC_RFQ', 'CURRENT_ACCOUNT',
       'ACCOUNT', 'ACTIVATION', 'AGENT', 'BASE', 'COMPANY', 'CONNECTION', 'COUNTERPARTY_STANDING', 'EDD', 'INVENTORY', 'KYC', 'LP', 'NONCE', 'OBSERVATION',
       'ONBOARDED', 'PERMISSION_NOT_REPORTED', 'PERMISSION_REPORTED', 'PERMISSION_UNSCOPED', 'PROFILE', 'TAKER', 'VENUE']],
     ['Wallets and custody', 'Organisation, personal and custody wallets, and which wallet a key may trade from.', [
-      'API_KEY_ORGANISATION_WALLET', 'API_KEY_WALLET', 'AUTO', 'CUSTODIAN', 'CUSTODY', 'DELEGATION', 'DESTINATION', 'ONCHAIN', 'OWNERSHIP', 'PERSONAL', 'TARGET',
+      'API_KEY_ORGANISATION_WALLET', 'API_KEY_WALLET', 'AUTO', 'CUSTODIAN', 'CUSTODY', 'DELEGATE', 'DELEGATION', 'DESTINATION', 'ONCHAIN', 'OWNERSHIP', 'PERSONAL', 'TARGET',
       'WALLET']],
     ['Funding, balances and treasury', 'Funding shortfalls, pay-ins, deposits, withdrawals, bank and fiat legs, and fees.', [
-      'BALANCE', 'BANK', 'DEPOSIT', 'FEE', 'FIAT', 'FUNDING', 'LINKED_BANK', 'MOVEMENT', 'MOVEMENTS', 'PAY', 'PAYOUT', 'INSUFFICIENT_AVAILABLE', 'OCCURRENCE', 'PAYMENT', 'PLATFORM_FEE', 'REMINDER', 'REMINDERS', 'SEND_AT', 'TESTNET', 'TREASURY', 'WHITELIST', 'WITHDRAWAL']],
+      'API_KEY_MAY_NOT_PAY', 'API_KEY_REVOKED', 'INITIATOR', 'SEND_CHECKS', 'SENDER', 'BALANCE', 'BANK', 'DEPOSIT', 'FEE', 'FIAT', 'FUNDING', 'LINKED_BANK', 'MOVEMENT', 'MOVEMENTS', 'PAY', 'PAYOUT', 'INSUFFICIENT_AVAILABLE', 'OCCURRENCE', 'PAYMENT', 'PLATFORM_FEE', 'REMINDER', 'REMINDERS', 'SEND_AT', 'TESTNET', 'TREASURY', 'WHITELIST', 'WITHDRAWAL']],
     ['Settlement, credit and trades', 'Settlement windows and obligations, credit, the ledger and trade records.', [
-      'CREDIT', 'DEFERRED', 'LEDGER', 'RECORDS', 'RUN', 'SETTLEMENT', 'TRADE', 'VIEW_CREDIT']],
+      'CREDIT', 'DEAL', 'DEFERRED', 'LEDGER', 'RECORDS', 'RUN', 'SETTLEMENT', 'TRADE', 'VIEW_CREDIT']],
     ['Webhooks', 'Creating, testing and redelivering webhook endpoints.', ['MAX_WEBHOOKS', 'WEBHOOK']],
     ['Compliance', 'Capabilities, jurisdiction, screening, compliance policy, identity evidence and data erasure.', [
-      'ADDRESS', 'CAPABILITIES', 'CAPABILITY', 'COMPLIANCE', 'ERASURE', 'IDENTITY_EVIDENCE', 'PLATFORM_JURISDICTION', 'PLATFORM_POLICY', 'POLICY', 'SCREENING',
+      'ADDRESS', 'ATTESTATION', 'JURISDICTION', 'CAPABILITIES', 'CAPABILITY', 'COMPLIANCE', 'ERASURE', 'IDENTITY_EVIDENCE', 'PLATFORM_JURISDICTION', 'PLATFORM_POLICY', 'POLICY', 'SCREENING',
       'WORKSPACE_COMPLIANCE', 'WORKFLOW']],
     ['Availability', 'TetraFi or an upstream provider could not answer: retry as each row says.', [
       'CLOCK', 'COHORT', 'DATABASE', 'EGRESS', 'EVENTS', 'INTEGRITY', 'INTERNAL', 'PAUSED', 'PLATFORM_PROVIDER', 'PROVIDER', 'REQUEST_TIMEOUT', 'RESPONSE', 'SERIALIZATION', 'SERVER',
