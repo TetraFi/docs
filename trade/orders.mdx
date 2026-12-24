@@ -55,7 +55,7 @@ In the app, a trade showing **Unknown** has not failed: wait for its final state
 | --- | --- | --- |
 | No answer, a timeout or a `5xx` | Maybe | Send the same key and body again. |
 | `status: "outcomeUnknown"` on the order | Maybe traded | Keep reading the order. Never place it again. |
-| `408 REQUEST_TIMEOUT` | Maybe | This request ran out of time, but an earlier copy may have placed the order (`details.placementEffect: "uncertain"`). Wait for `Retry-After`, then send the same request and key, never a new key. The SDK's `order()` does this for you. |
+| `408 REQUEST_TIMEOUT` | Maybe | This request ran out of time, but an earlier copy may have placed the order (`details.placementEffect: "uncertain"`). Wait for `Retry-After`, then send the same request and key, never a new key. The SDK's `order()` does this for you. More than 24 hours after the first send, [look the order up](#more-than-24-hours-later) before you send again. |
 | `409 ORDER_IN_PROGRESS`, `409 IDEMPOTENCY_IN_FLIGHT` | Being placed | After `Retry-After` (5 seconds), send the same request and key. Once recorded, `details.orderId` names it. |
 | `409 IDEMPOTENCY_OUTCOME_UNKNOWN` | Maybe | The key can never tell. [Recover by quote](#recover-an-order-by-its-quote) (`details.readTarget`). |
 | `409 IDEMPOTENCY_CONFLICT` | Not by this request | Another body used this key. Read the order `details.orderId` names first. A new key is for another order. |
@@ -83,7 +83,15 @@ An unknown quote is `404 QUOTE_NOT_FOUND`. On `503 QUOTE_ORDER_UNAVAILABLE`, ret
 
 ## Recover by reference
 
-A limit or stop order has no quote. Read `GET /api/v1/orders?clientOrderId=<ref>`, or [cancel it](/trade/cancel-order#cancel-several-at-once). An empty list or an empty cancel proves nothing: resend the same key and body.
+A limit or stop order has no quote. Read `GET /api/v1/orders?clientOrderId=<ref>`, or [cancel it](/trade/cancel-order#cancel-several-at-once). An empty list or an empty cancel proves nothing while the order may still be on its way: resend the same key and body.
+
+## More than 24 hours later
+
+TetraFi keeps an `Idempotency-Key` for 24 hours after its first answer. After that the same key and body are a new order, so look before you send:
+
+- **A quote:** [recover by quote](#recover-an-order-by-its-quote). Send again only on `notOrdered`.
+- **An order with a `clientOrderId`:** [recover by reference](#recover-by-reference). An order found is yours: do not send again. A reference is never reused, so sending it again places nothing twice.
+- **Neither:** find it among your [orders](/trade/read-orders) by its time, pair and size. Send again only when it is not there.
 
 <AccordionGroup>
   <Accordion title="How TetraFi reads an idempotency key">
