@@ -230,8 +230,9 @@ export const SHAPES = {
     rules: [
       '`entry` is a `limit`, `market`, `stop`, `takeProfit` or `trailingStop` body.',
       '`takeProfit` is a take-profit body without `kind`; `stopLoss` is a `stop` or `trailingStop` body with its `kind`.',
-      'Both exits sell what the entry bought, on the same pair.',
-      'A market entry buys now at about the venue\'s ask: the take-profit must sit above that price and the stop-loss below it.',
+      'Both exits trade the other side on the same pair: they sell what the entry bought, or buy back what it sold.',
+      'An entry that sells: `useExtraFunds: true` lets either exit buy back all of it ([Sell first](/trade/order-lists#sell-first)).',
+      'A market entry fills now at about the venue\'s price. An entry that buys takes its take-profit above that price and its stop-loss below it; one that sells, the other way round.',
       'The list is named by `entry`\'s `clientOrderId`: send none on the exits.',
     ],
   },
