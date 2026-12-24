@@ -116,7 +116,7 @@ order_body=$(jq -c --argjson bps "${TETRAFI_SLIPPAGE_BPS:-50}" 'if .quoteId then
 # Store the Idempotency-Key with your record of the order before you send it.
 idempotency_key=$(openssl rand -hex 16)
 if placed=$(tetrafi POST /api/v1/orders "$order_body" "Idempotency-Key: $idempotency_key"); then
-  jq -c '{kind, mode, quoteId, marketQuoteId, status, children: [.children[]? | {venue, venueOrderId, status}]}' <<<"$placed" >&2
+  jq -c '{kind, mode, quoteId, marketQuoteId, status, parts: [.parts[]? | {venue: .venue.id, status}]}' <<<"$placed" >&2
 elif [[ -n $(jq -r '.error // empty' <<<"$placed" 2>/dev/null) ]]; then
   # A refusal names its code, for example FUNDING_SHORTFALL, and nothing was placed.
   exit 1
@@ -146,9 +146,9 @@ for _ in $(seq 1 30); do
   wait=$(jq -r '.next | select(.kind == "wait") | .retryAfter | capture("^PT(?<s>[0-9]+)S$").s' <<<"$trade" 2>/dev/null || true)
   sleep "${wait:-10}"
 done
-# What the venue did is under children, one row for each order it was sent.
-jq -c '{filledQuoteAmount, children: [.children[]? | {venueOrderId, status,
-  fees: [.fees[]? | {amount, asset, takenFrom}]}]}' <<<"$trade" >&2
+# What the venue did is under parts: one row for each account, with each order the venue was sent.
+jq -c '{filledQuoteAmount, parts: [.parts[]? | {status, fees: [.fees[]? | {amount, asset, takenFrom}],
+  venueOrderIds: [.detail.venueOrders[]?.venueOrderId]}]}' <<<"$trade" >&2
 # endregion
 
 jq -c --arg q "$quote_id" --arg v "$venue" --arg k "$idempotency_key" --argjson t "$trade" \
