@@ -48,8 +48,19 @@ const answer = (statusUrl, terminal) => {
   };
 };
 writeFileSync(path.join(bin, 'curl'), `#!/usr/bin/env bash
-# Inert recorder: logs its arguments, sends nothing, prints a synthetic answer.
-{ printf '%s\\n' "$@"; printf '%s\\n' '--END--'; } >>"$STUB_LOG"
+# Inert recorder: logs its arguments as given and, beside them, what it would send (a header or form
+# value read from stdin in place of its @-); sends nothing, prints a synthetic answer.
+printf '%s\\n' "$@" >>"$STUB_ARGV"
+{
+  for arg in "$@"; do
+    case $arg in
+      @-) cat ;;
+      *@-) printf '%s=%s\\n' "\${arg%@-}" "$(cat)" ;;
+      *) printf '%s\\n' "$arg" ;;
+    esac
+  done
+  printf '%s\\n' '--END--'
+} >>"$STUB_LOG"
 method=GET format=
 while (( $# )); do
   case $1 in
@@ -64,27 +75,37 @@ format=\${format//'%{http_code}'/200}
 printf '%s' "\${format//'%header{x-request-id}'/00000000-0000-4000-8000-000000000000}"
 `);
 writeFileSync(path.join(bin, 'sleep'), '#!/usr/bin/env bash\nexit 0\n');
-for (const name of ['curl', 'sleep']) chmodSync(path.join(bin, name), 0o755);
+writeFileSync(path.join(bin, 'openssl'), `#!/usr/bin/env bash
+printf '%s\\n' "$@" >>"$STUB_ARGV"
+PATH=\${PATH#*:}
+exec openssl "$@"
+`);
+for (const name of ['curl', 'sleep', 'openssl']) chmodSync(path.join(bin, name), 0o755);
 
 let runs = 0;
 function run(script, { statusUrl = STATUS_PATH, env = {} } = {}) {
   const dir = path.join(work, `run-${runs += 1}`);
   spawnSync('mkdir', ['-p', dir]);
   const log = path.join(dir, 'curl.log');
+  const argv = path.join(dir, 'argv.log');
   writeFileSync(log, '');
+  writeFileSync(argv, '');
   writeFileSync(path.join(dir, 'read.json'), JSON.stringify(answer(statusUrl, true)));
   writeFileSync(path.join(dir, 'write.json'), JSON.stringify(answer(statusUrl, false)));
   const result = spawnSync('bash', [path.join(site, 'samples/http', script)], {
     cwd: dir, encoding: 'utf8', timeout: 60_000,
     env: {
       PATH: `${bin}:${process.env.PATH}`, HOME: dir, LC_ALL: 'C',
-      STUB_LOG: log, STUB_READ: path.join(dir, 'read.json'), STUB_WRITE: path.join(dir, 'write.json'),
+      STUB_LOG: log, STUB_ARGV: argv, STUB_READ: path.join(dir, 'read.json'), STUB_WRITE: path.join(dir, 'write.json'),
       TETRAFI_BASE_URL: BASE, TETRAFI_API_KEY: KEY, TETRAFI_SIGNING_SECRET: SECRET, TETRAFI_PLACE_ORDER: '1',
       TETRAFI_CLIENT_ID: 'client_synthetic', TETRAFI_CLIENT_SECRET: CLIENT_SECRET, ...env,
     },
   });
   const calls = readFileSync(log, 'utf8').split('--END--\n').filter(Boolean)
     .map((block) => block.replace(/\n$/, '').split('\n'));
+  // Every user of the machine can list a running process's arguments.
+  const given = readFileSync(argv, 'utf8');
+  for (const secret of [KEY, SECRET, CLIENT_SECRET, TOKEN]) assert.ok(!given.includes(secret), `${script} gave ${secret} as an argument`);
   return { status: result.status, stderr: result.stderr, calls };
 }
 const urlOf = (call) => call.find((arg) => /^[a-z][a-z0-9+.-]*:\/\//i.test(arg));

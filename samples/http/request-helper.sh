@@ -49,12 +49,26 @@ tetrafi_option() {
   echo "Unsupported curl option: $1" >&2
   return 2
 }
+# hmac KEYHEX: the HMAC-SHA256 of stdin, as bytes. Made from two hashes here,
+# because openssl takes the key as an argument that other users can list.
+hmac() {
+  local key=$1 inner= outer= byte n
+  [[ $key =~ ^([0-9A-Fa-f]{2}){1,64}$ ]] || return 1
+  while (( ${#key} < 128 )); do key+=00; done
+  for (( n = 0; n < 128; n += 2 )); do
+    byte=$(( 16#${key:$n:2} ))
+    printf -v inner '%s\\x%02x' "$inner" "$(( byte ^ 0x36 ))"
+    printf -v outer '%s\\x%02x' "$outer" "$(( byte ^ 0x5c ))"
+  done
+  { printf "$inner"; cat; } | openssl dgst -sha256 -binary |
+    { printf "$outer"; cat; } | openssl dgst -sha256 -binary
+}
 signed_curl() (
   set -o pipefail
   local LC_ALL=C
   local method=$1 path=$2 body=${3:-} ts nonce body_sha sig signed url
   local header value= blank=$' \t' kind
-  local args=(-H "X-API-Key: $TETRAFI_API_KEY")
+  local args=()
   url=$(tetrafi_url "$method" "$path") || return 1
   ts=$(date +%s) || return 1
   [[ -n $ts ]] || return 1
@@ -100,16 +114,17 @@ signed_curl() (
     esac
     args+=(-H "$header")
   done
-  sig=$(printf '%s' "$signed" |
-    openssl dgst -sha256 -mac HMAC -r \
-      -macopt "hexkey:$TETRAFI_SIGNING_SECRET" | cut -d' ' -f1) || return 1
+  sig=$(printf '%s' "$signed" | hmac "$TETRAFI_SIGNING_SECRET" |
+    od -An -v -tx1 | tr -d ' \n') || return 1
   [[ -n $sig ]] || return 1
   if [[ -n $body ]]; then
     args+=(-H 'Content-Type: application/json' --data-raw "$body")
   fi
-  # -q ignores ~/.curlrc; no redirect is followed. The key stays on the origin.
+  # -q ignores ~/.curlrc; no redirect is followed. The key stays on the origin,
+  # and reaches curl on stdin (-H @-), never as an argument.
   curl -q -sS --proto "=${url%%:*}" --max-redirs 0 -X "$method" "$url" \
-    -H "X-Timestamp: $ts" -H "X-Signature: $sig" "${args[@]}"
+    -H "X-Timestamp: $ts" -H "X-Signature: $sig" ${args[@]+"${args[@]}"} \
+    -H @- <<<"X-API-Key: $TETRAFI_API_KEY"
 )
 # endregion
 
@@ -121,11 +136,12 @@ signed_curl() (
 
 # tetrafi_plain METHOD PATH [CURL-ARGS…]: one request without a key or signature, under the same
 # target check and transport limits as the signed call. The caller passes its own credential
-# header (an API key, or OAuth's bearer token); a refused target sends nothing.
+# header (an API key, or OAuth's bearer token); a refused target sends nothing. Every header reaches
+# curl on stdin, never as an argument.
 # Only -H HEADER, --data-raw BODY and the flags tetrafi_option allows are taken, as in the signed
 # call: a URL, a redirect or proxy override or a config file is refused before curl runs.
 tetrafi_plain() {
-  local method=$1 url kind args=()
+  local method=$1 url kind headers= args=()
   url=$(tetrafi_url "$1" "${2:-}") || return
   shift "$(( $# < 2 ? $# : 2 ))"
   while (( $# )); do
@@ -135,13 +151,15 @@ tetrafi_plain() {
         if [[ $1 == -H && ( $2 == @* || $2 == *[$'\r\n']* ) ]]; then
           echo 'A header must be one line of text' >&2; return 1
         fi
-        args+=("$1" "$2"); shift 2; continue ;;
+        if [[ $1 == -H ]]; then headers+=$2$'\n'; else args+=("$1" "$2"); fi
+        shift 2; continue ;;
     esac
     kind=0; tetrafi_option "$1" || kind=$?
     if (( kind > 1 || $# <= kind )); then return 1; fi
     args+=("${@:1:kind+1}"); shift "$(( kind + 1 ))"
   done
-  curl -q -sS --proto "=${url%%:*}" --max-redirs 0 -X "$method" "$url" "${args[@]}"
+  curl -q -sS --proto "=${url%%:*}" --max-redirs 0 -X "$method" "$url" ${args[@]+"${args[@]}"} \
+    -H @- <<<"$headers"
 }
 
 # Older recipes accept one extra header and a response-header file. Keep their
@@ -177,7 +195,7 @@ test_signing() (
   openssl() {
     if [[ $1 == rand ]]; then printf 'Ex4mpleNonce_0123456789'; else command openssl "$@"; fi
   }
-  curl() { printf '%s\n' "$@"; }
+  curl() { printf '%s\n' "$@"; [[ " $* " != *' @- '* ]] || sed 's/^/stdin: /'; }
   read_sent=$(tetrafi GET '/api/v1/orders?limit=5')
   body='{"kind":"market","marketQuoteId":"mq_example","minReceive":{"asset":"USDT","amount":"9.95"}}'
   write_sent=$(tetrafi POST /api/v1/orders "$body")
@@ -206,7 +224,7 @@ test_signing() (
     set +o pipefail
     openssl() {
       if [[ $1 == rand ]]; then stage=nonce
-      elif [[ $* == *HMAC* ]]; then stage=hmac
+      elif [[ $* == *-binary* ]]; then stage=hmac
       else stage=digest; fi
       if [[ $stage == "$fail_at" ]]; then printf 'unexpected output'; return 1; fi
       command openssl "$@"
@@ -259,7 +277,7 @@ test_signing() (
   refused tetrafi_plain
   sent=$(tetrafi_plain POST /api/v1/orders -H 'X-API-Key: example' --data-raw '{"a":1}' -w '%{http_code}' -i)
   expected=$(printf '%s\n' -q -sS --proto =https --max-redirs 0 -X POST https://api.tetrafi.io/api/v1/orders \
-    -H 'X-API-Key: example' --data-raw '{"a":1}' -w '%{http_code}' -i)
+    --data-raw '{"a":1}' -w '%{http_code}' -i -H @- 'stdin: X-API-Key: example' 'stdin: ')
   [[ $sent == "$expected" ]] || { echo 'Unsigned transport arguments changed' >&2; exit 1; }
   refused tetrafi GET /api/v1/me '' -H $'X-Extra: a\r\nX-API-Key: other'
   refused tetrafi_checked GET /api/v1/me '' $'X-Extra: a\nHost: other.example'
@@ -271,6 +289,14 @@ test_signing() (
   # What is sent: the default origin, a set one, this machine over http, and never a redirect.
   grep -qx 'https://api.tetrafi.io/api/v1/orders?limit=5' <<<"$read_sent"
   grep -qx -- '--max-redirs' <<<"$read_sent"
+  # The key goes on stdin, and a signing secret that is not hex, or too long, signs nothing.
+  for sent in "$read_sent" "$write_sent"; do
+    grep -qx 'stdin: X-API-Key: example' <<<"$sent"
+    if grep -q '^X-API-Key' <<<"$sent"; then exit 1; fi
+  done
+  for value in '' abc not-hex "$(printf '%0130d' 0)"; do
+    TETRAFI_SIGNING_SECRET=$value refused tetrafi GET /api/v1/me
+  done
   [[ $(head -n 1 <<<"$read_sent") == -q ]] || { echo 'curl must ignore ~/.curlrc' >&2; exit 1; }
   sent=$(TETRAFI_BASE_URL=https://api.example.test:8443/ tetrafi GET '/api/v1/orders:aggregate?groupBy=status')
   grep -qx 'https://api.example.test:8443/api/v1/orders:aggregate?groupBy=status' <<<"$sent"

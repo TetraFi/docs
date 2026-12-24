@@ -26,13 +26,13 @@ tetrafi_url GET /api/v1/oauth/token >/dev/null
 TETRAFI_BASE_URL=${TETRAFI_BASE_URL%/}
 
 # post_token SECRET
-# Sends the client-credentials form and prints the response body, then its status on a last line.
+# Sends the client-credentials form, the secret read from stdin so no argument holds it, and prints the response body, then its status on a last line.
 post_token() {
-  curl -q -sS --max-redirs 0 -X POST "$TETRAFI_BASE_URL/api/v1/oauth/token" \
+  printf '%s' "$1" | curl -q -sS --max-redirs 0 -X POST "$TETRAFI_BASE_URL/api/v1/oauth/token" \
     -H "Accept: application/json" \
     --data-urlencode "grant_type=client_credentials" \
     --data-urlencode "client_id=$TETRAFI_CLIENT_ID" \
-    --data-urlencode "client_secret=$1" \
+    --data-urlencode client_secret@- \
     -w $'\n%{http_code}'
 }
 
@@ -51,13 +51,12 @@ jq -c '{token_type, expires_in, scope}' <<<"$token_body" >&2
 # endregion
 
 # region oauth-me
-# Send the token as a bearer. GET /api/v1/me answers for the key the token was exchanged from:
+# Send the token as a bearer, on stdin (-H @-) so no process list shows it. GET /api/v1/me answers for the key the token was exchanged from:
 # its id, its workspace and the scopes the token may use now, not a user profile.
 # organisationWallets is optional; when present, blockedBy says why a wallet order is refused.
 me=$(curl -q -sS --max-redirs 0 "$TETRAFI_BASE_URL/api/v1/me" \
-  -H "Authorization: Bearer $access_token" \
-  -H "Accept: application/json" \
-  -w $'\n%{http_code}')
+  -H @- -H "Accept: application/json" \
+  -w $'\n%{http_code}' <<<"Authorization: Bearer $access_token")
 me_status=${me##*$'\n'}
 me=${me%$'\n'*}
 if [[ $me_status != 200 ]]; then
@@ -70,9 +69,8 @@ jq -c '{authKind, auth, keyId, workspaceId, scopes, blockedBy: .organisationWall
 # region oauth-call
 # Every other request takes the same header. Here, the workspace's latest order (orders_read).
 orders=$(curl -q -sS --max-redirs 0 "$TETRAFI_BASE_URL/api/v1/orders?limit=1" \
-  -H "Authorization: Bearer $access_token" \
-  -H "Accept: application/json" \
-  -w $'\n%{http_code}')
+  -H @- -H "Accept: application/json" \
+  -w $'\n%{http_code}' <<<"Authorization: Bearer $access_token")
 orders_status=${orders##*$'\n'}
 orders=${orders%$'\n'*}
 if [[ $orders_status != 200 ]]; then

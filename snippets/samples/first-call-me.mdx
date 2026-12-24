@@ -42,12 +42,26 @@ tetrafi_option() {
   echo "Unsupported curl option: $1" >&2
   return 2
 }
+# hmac KEYHEX: the HMAC-SHA256 of stdin, as bytes. Made from two hashes here,
+# because openssl takes the key as an argument that other users can list.
+hmac() {
+  local key=$1 inner= outer= byte n
+  [[ $key =~ ^([0-9A-Fa-f]{2}){1,64}$ ]] || return 1
+  while (( ${#key} < 128 )); do key+=00; done
+  for (( n = 0; n < 128; n += 2 )); do
+    byte=$(( 16#${key:$n:2} ))
+    printf -v inner '%s\\x%02x' "$inner" "$(( byte ^ 0x36 ))"
+    printf -v outer '%s\\x%02x' "$outer" "$(( byte ^ 0x5c ))"
+  done
+  { printf "$inner"; cat; } | openssl dgst -sha256 -binary |
+    { printf "$outer"; cat; } | openssl dgst -sha256 -binary
+}
 signed_curl() (
   set -o pipefail
   local LC_ALL=C
   local method=$1 path=$2 body=${3:-} ts nonce body_sha sig signed url
   local header value= blank=$' \t' kind
-  local args=(-H "X-API-Key: $TETRAFI_API_KEY")
+  local args=()
   url=$(tetrafi_url "$method" "$path") || return 1
   ts=$(date +%s) || return 1
   [[ -n $ts ]] || return 1
@@ -93,16 +107,17 @@ signed_curl() (
     esac
     args+=(-H "$header")
   done
-  sig=$(printf '%s' "$signed" |
-    openssl dgst -sha256 -mac HMAC -r \
-      -macopt "hexkey:$TETRAFI_SIGNING_SECRET" | cut -d' ' -f1) || return 1
+  sig=$(printf '%s' "$signed" | hmac "$TETRAFI_SIGNING_SECRET" |
+    od -An -v -tx1 | tr -d ' \n') || return 1
   [[ -n $sig ]] || return 1
   if [[ -n $body ]]; then
     args+=(-H 'Content-Type: application/json' --data-raw "$body")
   fi
-  # -q ignores ~/.curlrc; no redirect is followed. The key stays on the origin.
+  # -q ignores ~/.curlrc; no redirect is followed. The key stays on the origin,
+  # and reaches curl on stdin (-H @-), never as an argument.
   curl -q -sS --proto "=${url%%:*}" --max-redirs 0 -X "$method" "$url" \
-    -H "X-Timestamp: $ts" -H "X-Signature: $sig" "${args[@]}"
+    -H "X-Timestamp: $ts" -H "X-Signature: $sig" ${args[@]+"${args[@]}"} \
+    -H @- <<<"X-API-Key: $TETRAFI_API_KEY"
 )
 tetrafi GET /api/v1/me
 ```
