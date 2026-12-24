@@ -82,9 +82,9 @@ const TRADE_PAGE = { totalCount: 1, items: [STORY_TRADE], unreachable: [], nextC
 
 const TRADES = {
   [`GET ${W}/trades`]: {
-    purpose: 'List your workspace\'s trades, newest first, including trades made directly on your venue accounts.',
+    purpose: 'List your workspace\'s trades, newest first: one row per order, however many venues it was worked at.',
     useItTo: [
-      'Filter by kind, settlement status, venue or time.',
+      'Filter by kind, venue, time or `rootOrderId`, one order\'s parts.',
       'Export them as CSV, as a signed-in member, with `format=csv`. A key reads the pages.',
       'Page through history with `cursor`.',
     ],
@@ -153,7 +153,7 @@ const TRADE_PARAMETERS = {
     'asset', 'corridor', 'routingPath', 'valueUsdMin', 'valueUsdMax',
     'from', 'to', 'minAgeSeconds',
     'scope', 'perspective', 'venueId', 'counterpartyId', 'lpId', 'client', 'walletId', 'address',
-    'ids', 'format', 'include', 'sort', 'fields', 'limit', 'cursor'],
+    'ids', 'rootOrderId', 'format', 'include', 'sort', 'fields', 'limit', 'cursor'],
 };
 
 // ---- Settlement ----------------------------------------------------------------------------------------------------
