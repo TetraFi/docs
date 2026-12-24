@@ -19,6 +19,8 @@ export const slug = (heading) =>
     .trim()
     .replace(/\s+/g, '-');
 
+// An `<Update label="2026-12-24">` is a target by its label.
+const UPDATE = /^<Update\s+label=["']([^"']+)["']/gm;
 const EXPLICIT = /<(?:span|a)\s+(?:[^>]*\s)?id=["']([^"']+)["']/g;
 
 // The link targets one page offers: its headings' slugs and its explicit span/a ids. Code blocks are
@@ -28,6 +30,7 @@ export function anchorsIn(text) {
   return new Set([
     ...[...body.matchAll(/^#{1,6}\s+(.+?)\s*$/gm)].map((m) => slug(m[1])),
     ...[...body.matchAll(EXPLICIT)].map((m) => m[1]),
+    ...[...body.matchAll(UPDATE)].map((m) => slug(m[1])),
   ]);
 }
 

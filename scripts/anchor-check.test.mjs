@@ -36,3 +36,10 @@ test('a link to a span anchor resolves; a link to a removed heading does not', (
   const read = (file) => pages[file] ?? null;
   assert.deepEqual(brokenAnchors(['other.mdx'], read), ['other.mdx: /guide#result']);
 });
+
+test('a dated update is a target by its label', () => {
+  const read = () => '<Update label="2026-12-24" description="1 breaking change">\n';
+  assert.deepEqual(brokenAnchors(['changelog.mdx'], read), []);
+  const linking = (file) => (file === 'a.mdx' ? '[day](/changelog#2026-12-24) [none](/changelog#2026-12-01)' : read());
+  assert.deepEqual(brokenAnchors(['a.mdx'], linking), ['a.mdx: /changelog#2026-12-01']);
+});
