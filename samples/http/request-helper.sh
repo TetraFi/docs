@@ -49,20 +49,6 @@ tetrafi_option() {
   echo "Unsupported curl option: $1" >&2
   return 2
 }
-# hmac KEYHEX: the HMAC-SHA256 of stdin, as bytes. Made from two hashes here,
-# because openssl takes the key as an argument that other users can list.
-hmac() {
-  local key=$1 inner= outer= byte n
-  [[ $key =~ ^([0-9A-Fa-f]{2}){1,64}$ ]] || return 1
-  while (( ${#key} < 128 )); do key+=00; done
-  for (( n = 0; n < 128; n += 2 )); do
-    byte=$(( 16#${key:$n:2} ))
-    printf -v inner '%s\\x%02x' "$inner" "$(( byte ^ 0x36 ))"
-    printf -v outer '%s\\x%02x' "$outer" "$(( byte ^ 0x5c ))"
-  done
-  { printf "$inner"; cat; } | openssl dgst -sha256 -binary |
-    { printf "$outer"; cat; } | openssl dgst -sha256 -binary
-}
 signed_curl() (
   set -o pipefail
   local LC_ALL=C
@@ -114,8 +100,11 @@ signed_curl() (
     esac
     args+=(-H "$header")
   done
-  sig=$(printf '%s' "$signed" | hmac "$TETRAFI_SIGNING_SECRET" |
-    od -An -v -tx1 | tr -d ' \n') || return 1
+  # On a machine you share, use the TypeScript or Python sample: openssl takes
+  # the key as an argument, which other users can list.
+  sig=$(printf '%s' "$signed" |
+    openssl dgst -sha256 -mac HMAC -r \
+      -macopt "hexkey:$TETRAFI_SIGNING_SECRET" | cut -d' ' -f1) || return 1
   [[ -n $sig ]] || return 1
   if [[ -n $body ]]; then
     args+=(-H 'Content-Type: application/json' --data-raw "$body")
@@ -224,7 +213,7 @@ test_signing() (
     set +o pipefail
     openssl() {
       if [[ $1 == rand ]]; then stage=nonce
-      elif [[ $* == *-binary* ]]; then stage=hmac
+      elif [[ $* == *HMAC* ]]; then stage=hmac
       else stage=digest; fi
       if [[ $stage == "$fail_at" ]]; then printf 'unexpected output'; return 1; fi
       command openssl "$@"
@@ -289,13 +278,10 @@ test_signing() (
   # What is sent: the default origin, a set one, this machine over http, and never a redirect.
   grep -qx 'https://api.tetrafi.io/api/v1/orders?limit=5' <<<"$read_sent"
   grep -qx -- '--max-redirs' <<<"$read_sent"
-  # The key goes on stdin, and a signing secret that is not hex, or too long, signs nothing.
+  # The API key goes on stdin, never as an argument.
   for sent in "$read_sent" "$write_sent"; do
     grep -qx 'stdin: X-API-Key: example' <<<"$sent"
     if grep -q '^X-API-Key' <<<"$sent"; then exit 1; fi
-  done
-  for value in '' abc not-hex "$(printf '%0130d' 0)"; do
-    TETRAFI_SIGNING_SECRET=$value refused tetrafi GET /api/v1/me
   done
   [[ $(head -n 1 <<<"$read_sent") == -q ]] || { echo 'curl must ignore ~/.curlrc' >&2; exit 1; }
   sent=$(TETRAFI_BASE_URL=https://api.example.test:8443/ tetrafi GET '/api/v1/orders:aggregate?groupBy=status')

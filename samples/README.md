@@ -40,7 +40,7 @@ Sizes stay above the venue's minimum value and prices far from the market, so a 
 months later.
 
 **Show the full helper on the same page or one click away.** The toggle counts the longest language
-tab automatically (currently 116 lines for the request helper). A sample never calls anything else
+tab automatically (currently 105 lines for the request helper). A sample never calls anything else
 that the page does not show.
 
 - Step 1 of the Quickstart defines `tetrafi` for cURL and `call` for Python and Node.js. Steps 2 to 4

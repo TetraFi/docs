@@ -3,17 +3,15 @@
 # Checks the verifier against the published Standard Webhooks example delivery, then three
 # deliveries it must refuse: a changed body, a stale timestamp and one that is no number.
 #
-# Needs bash and openssl, and request-helper.sh beside this file. Calls no API. The last line printed
-# is one JSON summary.
+# Needs bash and openssl. Calls no API. The last line printed is one JSON summary.
 set -euo pipefail
-source "$(dirname "$0")/request-helper.sh"
 
 # region webhook-verify
 # verify SECRET ID TIMESTAMP BODY SIGNATURES [NOW]
 # SECRET is the whsec_… signing secret. ID, TIMESTAMP and SIGNATURES are the
 # webhook-id, webhook-timestamp and webhook-signature headers; BODY is the raw
 # request body, before any parsing. Succeeds when one signature matches and
-# the timestamp is within 5 minutes of NOW. It calls the request helper's hmac.
+# the timestamp is within 5 minutes of NOW.
 verify() {
   local secret=$1 id=$2 timestamp=$3 body=$4 signatures=$5
   local now=${6:-$(date +%s)}
@@ -23,17 +21,24 @@ verify() {
   local key expected candidate once wanted given
   key=$(printf '%s' "${secret#whsec_}" | openssl base64 -d -A \
     | od -An -v -tx1 | tr -d ' \n')
+  # On a machine you share, use the TypeScript or Python sample: openssl takes
+  # the key as an argument, which other users can list.
   expected=$(printf '%s.%s.%s' "$id" "$timestamp" "$body" \
-    | hmac "$key" | openssl base64 -A)
+    | openssl dgst -sha256 -mac HMAC -macopt "hexkey:$key" -binary \
+    | openssl base64 -A)
   # Compare under a new random key, so the time taken says nothing of the value.
   once=$(openssl rand -hex 32) || return 1
-  wanted=$(printf 'v1,%s' "$expected" | hmac "$once" | openssl base64 -A)
+  wanted=$(printf 'v1,%s' "$expected" \
+    | openssl dgst -sha256 -mac HMAC -macopt "hexkey:$once" -binary \
+    | openssl base64 -A)
   # 32 bytes in base64: a step that failed left less, and matches nothing.
   (( ${#expected} == 44 && ${#wanted} == 44 )) || return 1
   # During a secret rotation the header holds two space-separated signatures:
   # either may match.
   for candidate in $signatures; do
-    given=$(printf '%s' "$candidate" | hmac "$once" | openssl base64 -A)
+    given=$(printf '%s' "$candidate" \
+      | openssl dgst -sha256 -mac HMAC -macopt "hexkey:$once" -binary \
+      | openssl base64 -A)
     [[ $given == "$wanted" ]] && return 0
   done
   return 1

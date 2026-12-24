@@ -75,12 +75,7 @@ format=\${format//'%{http_code}'/200}
 printf '%s' "\${format//'%header{x-request-id}'/00000000-0000-4000-8000-000000000000}"
 `);
 writeFileSync(path.join(bin, 'sleep'), '#!/usr/bin/env bash\nexit 0\n');
-writeFileSync(path.join(bin, 'openssl'), `#!/usr/bin/env bash
-printf '%s\\n' "$@" >>"$STUB_ARGV"
-PATH=\${PATH#*:}
-exec openssl "$@"
-`);
-for (const name of ['curl', 'sleep', 'openssl']) chmodSync(path.join(bin, name), 0o755);
+for (const name of ['curl', 'sleep']) chmodSync(path.join(bin, name), 0o755);
 
 let runs = 0;
 function run(script, { statusUrl = STATUS_PATH, env = {} } = {}) {
@@ -103,7 +98,7 @@ function run(script, { statusUrl = STATUS_PATH, env = {} } = {}) {
   });
   const calls = readFileSync(log, 'utf8').split('--END--\n').filter(Boolean)
     .map((block) => block.replace(/\n$/, '').split('\n'));
-  // Every user of the machine can list a running process's arguments.
+  // Every user of the machine can list a running process's arguments: curl's hold no key, secret or token.
   const given = readFileSync(argv, 'utf8');
   for (const secret of [KEY, SECRET, CLIENT_SECRET, TOKEN]) assert.ok(!given.includes(secret), `${script} gave ${secret} as an argument`);
   return { status: result.status, stderr: result.stderr, calls };

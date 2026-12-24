@@ -60,20 +60,6 @@ tetrafi_option() {
   echo "Unsupported curl option: $1" >&2
   return 2
 }
-# hmac KEYHEX: the HMAC-SHA256 of stdin, as bytes. Made from two hashes here,
-# because openssl takes the key as an argument that other users can list.
-hmac() {
-  local key=$1 inner= outer= byte n
-  [[ $key =~ ^([0-9A-Fa-f]{2}){1,64}$ ]] || return 1
-  while (( ${#key} < 128 )); do key+=00; done
-  for (( n = 0; n < 128; n += 2 )); do
-    byte=$(( 16#${key:$n:2} ))
-    printf -v inner '%s\\x%02x' "$inner" "$(( byte ^ 0x36 ))"
-    printf -v outer '%s\\x%02x' "$outer" "$(( byte ^ 0x5c ))"
-  done
-  { printf "$inner"; cat; } | openssl dgst -sha256 -binary |
-    { printf "$outer"; cat; } | openssl dgst -sha256 -binary
-}
 signed_curl() (
   set -o pipefail
   local LC_ALL=C
@@ -125,8 +111,11 @@ signed_curl() (
     esac
     args+=(-H "$header")
   done
-  sig=$(printf '%s' "$signed" | hmac "$TETRAFI_SIGNING_SECRET" |
-    od -An -v -tx1 | tr -d ' \n') || return 1
+  # On a machine you share, use the TypeScript or Python sample: openssl takes
+  # the key as an argument, which other users can list.
+  sig=$(printf '%s' "$signed" |
+    openssl dgst -sha256 -mac HMAC -r \
+      -macopt "hexkey:$TETRAFI_SIGNING_SECRET" | cut -d' ' -f1) || return 1
   [[ -n $sig ]] || return 1
   if [[ -n $body ]]; then
     args+=(-H 'Content-Type: application/json' --data-raw "$body")
