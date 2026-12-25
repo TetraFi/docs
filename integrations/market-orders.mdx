@@ -1,0 +1,95 @@
+---
+title: "Order for a customer at the market"
+sidebarTitle: "Market orders"
+description: "Place a market order for your app's customer, by amount or by sum, and read what it traded and why the rest did not fill."
+keywords: ["customer market order", "On-Behalf-Of", "kind market", "buyAmount", "sellAmount", "maxPay", "minReceive", "orderEstimate", "confirming", "IOC_REMAINDER_EXPIRED", "NOT_FILLED_IMMEDIATELY", "DEALER_CANNOT_TAKE_ORDER", "residual", "endReason", "outside"]
+---
+
+Your customer trades with you: TetraFi first trades on your own exchange accounts, then gives the customer that result with your markup. For a price that holds a few seconds, use a [firm price](/integrations/firm-prices).
+
+- **It trades at once or not at all.** It fills what it can within the worst price and cancels the rest.
+- **It names no venue.** Your customer reads only your app's name.
+- **The customer's side settles between you two.** TetraFi doesn't see that money ([whose money moves](/integrations/firm-prices#whose-money-moves)).
+
+**Needs:** a connected exchange account with funds for both sides, and an app key with [venue trading](/integrations/firm-prices#set-up-before-the-first-price) and `orders` at write. The customer needs a [checked name](/integrations/customers#create-a-customer).
+
+## Place the order
+
+<Steps>
+  <Step title="Show what it would come to">
+    Ask for the [live price](/integrations/live-prices) with `side` and the amount. `orderEstimate` says what the customer would pay and receive now, your markup and the fee included.
+
+    ```http
+    GET /api/v1/prices?base=ETH&quote=USDT&side=buy&sellAmount=30
+    On-Behalf-Of: customer-17
+    ```
+
+    It is absent when the market has not that much now.
+  </Step>
+  <Step title="Send it">
+    [`POST /api/v1/orders`](/api-reference/orders/place-market) with `On-Behalf-Of` and an `Idempotency-Key`. Name one amount, and the worst price on the other side:
+
+    | The customer wants | Send |
+    | --- | --- |
+    | Buy 0.01 ETH | `buyAmount`, with `maxPay` |
+    | Buy ETH for 30 USDT | `sellAmount`, with `minReceive` |
+    | Sell 0.01 ETH | `sellAmount`, with `minReceive` |
+    | Sell ETH until it has 30 USDT | `buyAmount`, with `maxPay` |
+
+    ```json Buy 0.01 ETH for at most 30.10 USDT
+    {
+      "kind": "market",
+      "sell": { "asset": "USDT" },
+      "buy": { "asset": "ETH" },
+      "buyAmount": "0.01",
+      "maxPay": { "asset": "USDT", "amount": "30.1" }
+    }
+    ```
+
+    `slippageBps` works in place of either bound. **Without a worst price, your workspace's maximum slippage applies, or 5% where you set none.** The bound holds per unit: an order that spends half its money still gets at least half its `minReceive`.
+  </Step>
+  <Step title="Follow it">
+    The answer is `202` with the order. Read it until `terminal` is `true`, or take [`order.updated`](/trade/webhooks) for each part that fills.
+  </Step>
+</Steps>
+
+## Read the result
+
+| `status` | `endReason` | What happened |
+| --- | --- | --- |
+| `filled` | `ORDER_FILLED` | All of it traded. |
+| `expired` | `IOC_REMAINDER_EXPIRED` | A part traded, and the rest was cancelled. |
+| `unfilled` | `NOT_FILLED_IMMEDIATELY` | Nothing was within the worst price. |
+| `refused` | `DEALER_CANNOT_TAKE_ORDER` | Your company couldn't go on with it. Nothing traded. |
+
+`done` has what the customer paid and received, and `averagePrice` its price.
+
+- **`confirming: true` means the amounts may still move:** the exchange owes an answer or a fee. Pay out when it reads `false`.
+- **An order that names money ends in whole steps of the pair.** It is `filled` with a `residual`: money too little for one more step, never spent.
+- **`settlementState: "outside"`** says you and the customer settle it.
+
+### Why the rest did not fill
+
+Your customer reads only that the rest was cancelled. You read the cause on [its trade](/monetize#books-for-your-app), in `dealing.order`:
+
+- **`endReason`** is the cause on your side, such as `noPriceWithinLimit`, `fundsShort` or `ownRestingOrder` (an open order of your own was in the way).
+- **`rest`** says what the market had right after: `price`, with what the rest would have cost the customer; `moved`, when the price was back within the limit; `depth`, when there was not that much; or `tooSmall`.
+- **`leftOut`** names each account of yours that took no part, with the reason.
+
+Don't show these to customers.
+
+## Errors you may see
+
+Nothing was placed.
+
+| Code | What to do |
+| --- | --- |
+| `409 DEALER_CANNOT_TAKE_ORDER` | Your company can't take the order now: funds, a limit or an account that isn't ready. Mend it, then send the same request again. |
+| `400 PROTECTION_NOT_ACCEPTED` | The worst price is further from the market than your workspace allows. Send a tighter one. |
+| `422 QUANTITY_NOT_ON_LOT` | Send `details.nearestAbove` or `details.nearestBelow`. [`GET /api/v1/pairs`](/api-reference/trading/list-pairs) has each pair's `sizeStep`. |
+| `400 INVALID_REQUEST` | `details.field` names a field this order doesn't take, such as `venues`, a network, or `timeInForce: "fok"`. |
+| `422 ORDER_TYPE_UNSUPPORTED` | A customer's order is `market`, or `quote` on a firm price. Limit and stop orders aren't open yet. |
+
+Every other code: [Error codes](/reference/error-codes).
+
+Next: [Sell to your customers](/recipes/sell-to-your-customers) puts it in order, from the first key to your books.

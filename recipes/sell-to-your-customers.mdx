@@ -1,0 +1,123 @@
+---
+title: "Sell to your customers"
+sidebarTitle: "Dealers"
+keywords: ["dealer", "OTC desk", "sell to customers", "markup", "customer app", "market order", "On-Behalf-Of", "PATCH price-policy", "orderEstimate", "webhook", "books", "delivery"]
+description: "From an empty workspace to a customer's first trade at your price: exchange account, markup, customer, live price, order, webhook and your books."
+---
+
+At the end, a customer of yours has bought at your price, and you can read what you earned. You keep your own customers, screens and payments; TetraFi trades on your exchange accounts and adds your markup.
+
+<Note>
+**Two things to know first.** A price at the market moves until the order is there; for a price that holds, connect an [OTC desk](/integrations/firm-prices). And TetraFi doesn't see what your customer pays you, so you check that yourself.
+</Note>
+
+**Needs:** a business workspace, a person with two-factor who manages venues and credentials, and an exchange account of your own with funds for both sides of a pair.
+
+## Without a developer, or with one
+
+Every step below can be done in the app, under **Integrations**. Use the API for what your own product does.
+
+| In the app | Needs the API |
+| --- | --- |
+| Create the app, connect the exchange, set markups | Your customers see prices on your screens |
+| Add a customer, read whether it may trade | Your customers order by themselves |
+| Read a customer's price and order for it, for example during a call | Your system hears of each fill |
+| Read the trades and download a month for your books | Your books fill themselves |
+
+## Steps
+
+<Steps>
+  <Step title="Create the app">
+    Under **Integrations**, create a **customer app**. It is the "you" your customers read in every answer. Raise the [permissions](/integrations/overview#permissions-and-keys) before you create a key: prices, pausing, markups and webhooks start at none.
+  </Step>
+  <Step title="Connect your exchange account">
+    [Connect it](/before-you-trade#connect-a-venue-account) with a key that may trade and may not withdraw. Each customer order trades here first, so it needs funds for both sides.
+  </Step>
+  <Step title="Create the app's key">
+    Turn on **Venue trading** and list your server's addresses. A key made without it never gains it. Check it with your first call:
+
+    ```http
+    GET /api/v1/me
+    ```
+
+    `integration.needs` lists what is still missing. An empty list means you can price and order.
+  </Step>
+  <Step title="Set your markup">
+    It starts at 0. This sets 25 basis points for everyone; [prices per group and customer](/monetize#prices-per-group-and-customer) come later. Send the policy's `ETag` in `If-Match`.
+
+    ```http
+    PATCH /api/v1/workspaces/{workspaceId}/integrations/{integrationId}/price-policy
+    ```
+    ```json
+    { "markupPpm": 2500 }
+    ```
+  </Step>
+  <Step title="Create the customer">
+    Send your own id for it and its full name. The same call again returns the same customer.
+
+    ```http
+    POST /api/v1/workspaces
+    ```
+    ```json
+    { "reference": "customer-17", "kind": "business", "profile": { "legalName": "Example Imports AG" } }
+    ```
+
+    It can order once `standing.requirements` is empty, usually within a minute ([its standing](/integrations/customers#check-its-standing)).
+  </Step>
+  <Step title="Show it a live price">
+    Your markup and the TetraFi fee are inside. Name the customer to get its own price.
+
+    ```http
+    GET /api/v1/prices?base=ETH&quote=USDT
+    On-Behalf-Of: customer-17
+    ```
+  </Step>
+  <Step title="Order for it">
+    By amount or by sum, each with a worst price: [Order at the market](/integrations/market-orders).
+
+    ```http
+    POST /api/v1/orders
+    On-Behalf-Of: customer-17
+    Idempotency-Key: 5f0c9f5e-0c0e-4b53-9d0f-0a9b7a1f3c11
+    ```
+    ```json
+    {
+      "kind": "market",
+      "sell": { "asset": "USDT" },
+      "buy": { "asset": "ETH" },
+      "sellAmount": "30",
+      "slippageBps": 200
+    }
+    ```
+  </Step>
+  <Step title="Hear of every change">
+    [Create a webhook](/trade/webhooks#set-up-an-endpoint) for `order.updated`. It names the customer by your `reference`, and says what was paid and received so far.
+  </Step>
+  <Step title="Read the trade in your books">
+    ```http
+    GET /api/v1/workspaces/{workspaceId}/trades?customer=customer-17
+    ```
+
+    `route` is what your customer traded. `dealing` is yours alone: `markupEarned`, your own order at the exchange, and [why the rest did not fill](/integrations/market-orders#why-the-rest-did-not-fill).
+  </Step>
+  <Step title="Settle with your customer">
+    Collect and pay outside TetraFi, once `confirming` is `false`. Then [record the payment](/integrations/firm-prices#whose-money-moves) on the trade, if you like.
+  </Step>
+</Steps>
+
+## Try it first
+
+Test exchanges aren't on `https://api.tetrafi.io`: a sandbox app there has customers and webhooks, but no price. [Ask us](/support) for a test environment with a test exchange, or make your first trade a small one with a production app.
+
+## Errors you may see
+
+| Code | What to do |
+| --- | --- |
+| `403 VENUE_TRADE_SCOPE_REQUIRED` | The key was created without venue trading. Create another one, and check that a venue is connected too. |
+| `403 CAPABILITY_BLOCKED` | The customer has no name yet, or TetraFi is still checking it. Read its `standing`. |
+| `409 DEALER_CANNOT_TAKE_ORDER` | Your side can't take it now, such as an exchange account short of funds. Mend it, then send the same request again. |
+| `409 TRADING_PAUSED` | You paused this customer or the whole app. `details.scope` says which. |
+
+Every other code: [Error codes](/reference/error-codes).
+
+Next: the [go-live checklist](/recipes/go-live-checklist).
