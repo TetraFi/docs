@@ -36,7 +36,7 @@ console.log(JSON.stringify(byKind, null, 2));
 
 // #region price-stream
 // Two markets on one stream. Print ten frames, then close it.
-const path = '/api/v1/prices/stream?pairs=BTC:USDT,ETH:USDC&depth=1'
+const path = '/api/v1/prices/stream?pairs=BTC~USDT,ETH~USDC&depth=1'
   + '&throttleMs=1000';
 let frames = 0;
 for await (const { event, data } of stream('GET', path)) {

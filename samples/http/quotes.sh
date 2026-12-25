@@ -32,7 +32,7 @@ tetrafi GET "$path"
 
 # region price-stream
 # Two markets on one stream. Watch for 10 seconds; curl then ends it.
-path='/api/v1/prices/stream?pairs=BTC:USDT,ETH:USDC&depth=1&throttleMs=1000'
+path='/api/v1/prices/stream?pairs=BTC~USDT,ETH~USDC&depth=1&throttleMs=1000'
 tetrafi GET "$path" '' -N -H 'Accept: text/event-stream' --max-time 10 ||
   true
 # endregion

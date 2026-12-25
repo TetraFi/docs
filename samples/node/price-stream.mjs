@@ -1,6 +1,6 @@
 // Node 18+, no dependencies: node samples/node/price-stream.mjs
 // Reads TETRAFI_API_KEY and TETRAFI_SIGNING_SECRET; TETRAFI_BASE_URL is
-// optional. Optional: TETRAFI_PAIRS (default BTC:USDT), TETRAFI_UPDATES
+// optional. Optional: TETRAFI_PAIRS (default BTC~USDT), TETRAFI_UPDATES
 // (deltas, the default, or snapshots), TETRAFI_SECONDS (default 30).
 // Follows GET /api/v1/prices/stream through the stream helper
 // (request-helper.mjs): applies each delta to its market's frame, and
@@ -66,7 +66,7 @@ async function follow(query, onFrame, stop) {
 }
 // #endregion
 
-const pairs = process.env.TETRAFI_PAIRS ?? 'BTC:USDT';
+const pairs = process.env.TETRAFI_PAIRS ?? 'BTC~USDT';
 const updates = process.env.TETRAFI_UPDATES;
 const query = new URLSearchParams({ pairs, ...(updates && { updates }) });
 const until = Date.now() + seconds * 1_000;

@@ -38,7 +38,7 @@ print(json.dumps(call("GET", path), indent=2))
 
 # region price-stream
 # Two markets on one stream. Print ten frames, then close it.
-path = "/api/v1/prices/stream?pairs=BTC:USDT,ETH:USDC&depth=1&throttleMs=1000"
+path = "/api/v1/prices/stream?pairs=BTC~USDT,ETH~USDC&depth=1&throttleMs=1000"
 for n, (event, frame) in enumerate(stream("GET", path)):
     print(event, frame.get("seq"), frame.get("computedAt"))
     if n == 9:
