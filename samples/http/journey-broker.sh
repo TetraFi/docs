@@ -128,7 +128,7 @@ request attest-person 201 POST "/api/v1/workspaces/$person_id/evidence" \
 # endregion
 
 # region journey-broker-standing
-# TetraFi checks each name, usually within a minute. Prices do not wait for it.
+# TetraFi checks each name, usually within a minute. Live prices don't wait for it; quotes and orders do.
 ready() {
   local customer=$1 tier=$2 step=$3 try
   for try in $(seq 1 30); do
