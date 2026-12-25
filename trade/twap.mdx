@@ -16,7 +16,7 @@ import Place from '/snippets/samples/twap-place.mdx';
 - TetraFi sends one slice at placement, then one every `intervalSeconds` until `durationSeconds` have passed.
 - Each slice is a market order that fills now within its protection, or not at all.
 - It can use several of your venue accounts: each slice goes where the price is best when it is due.
-- On one account, TetraFi holds funds for the whole amount until the schedule ends. Over several, it holds only the slice being sent.
+- On one account, TetraFi holds funds for the whole amount until the schedule ends. Over several, it sets the whole amount aside, and holds only the slice being sent.
 
 **Needs:** Submit orders ([permissions](/authentication#choose-key-permissions)), on a route that offers it ([where each is offered](/trade/order-types#where-each-is-offered)). Any route that takes limit orders lists `twap`. TetraFi sends each slice, so [`handledBy`](/trade/order-types#characteristics) reads `tetrafi`.
 
@@ -65,7 +65,7 @@ What one slice leaves unfilled is spread over the slices still to come.
 <span id="several-accounts" />
 ## Use several venue accounts
 
-Name up to eight accounts in `venues`, and the order stays one order with one `orderId`. When a slice is due, TetraFi sends it to the account with the best price, fees counted, or splits it between them. Later slices are not reserved.
+Name up to eight accounts in `venues`, and the order stays one order with one `orderId`. When a slice is due, TetraFi sends it to the account with the best price, fees counted, or splits it between them. The money for later slices is [set aside](#money-set-aside), not held.
 
 <Accordion title="Price limit, funds and accounts left out">
 - **One at a time.** The next slice waits until every part of the last one has ended.
@@ -74,6 +74,17 @@ Name up to eight accounts in `venues`, and the order stays one order with one `o
 - **Accounts left out.** A slice skips an account whose fee, book or balance cannot be read, and names it in `leftOut` with the `reason`. The other accounts still trade.
 
 `schedule.accounts` lists the accounts the slices may use.
+</Accordion>
+
+<span id="money-set-aside" />
+<Accordion title="How the money for later slices is set aside">
+When you place the TWAP, TetraFi sets the money for its whole amount aside across its accounts. `allocations` on the order says how much at each. The money stays usable: it is marked for the order, not held.
+
+- **A slice** turns its part into a hold as it is sent. What it doesn’t use is set aside again.
+- **Another order can still take it.** The TWAP’s history then shows `allocationNarrowed` with the order that took it. Money that comes free is given back, up to what the TWAP still needs.
+- **The TWAP can take money set aside for others too.** To see from which orders before you place it, send the asset and the amount at each account to `POST /api/v1/orders/allocations/preview`. It places nothing.
+- **A workspace can ask first.** With `askBeforeUsingAllocatedFunds` on, an order that needs money set aside for others answers [`409 ORDER_ALLOCATIONS_AFFECTED`](/reference/errors/orders#ORDER_ALLOCATIONS_AFFECTED) until you agree.
+- **When it ends or is cancelled,** nothing stays set aside. A part already at a venue keeps its own hold until it ends.
 </Accordion>
 
 <Accordion title="Which accounts can share one TWAP">
@@ -136,6 +147,7 @@ Nothing is placed when you get one of these.
 | `400 INVALID_REQUEST` | You sent `protection: "none"`, but every slice is protected. Send `slippageBps`, or leave both out. Or `slippageBps` is outside 1 to 9999: `details.field` names it. |
 | `422 TWAP_VENUES_INVALID` | The accounts cannot share one TWAP. `details.accountId` names the one to leave out ([Which accounts can](#several-accounts)). |
 | `422 INSUFFICIENT_BALANCE` | Free funds across the accounts do not cover the whole amount. |
+| `409 ORDER_ALLOCATIONS_AFFECTED` | Only where the workspace asks first: the TWAP needs money set aside for other orders. `details` names them ([How money is set aside](#money-set-aside)). |
 | `422 TWAP_SCHEDULE_INVALID` | The schedule breaks one of its limits. `details.field` names the field. |
 
 Look up any other code in [Order error codes](/reference/errors/orders).
