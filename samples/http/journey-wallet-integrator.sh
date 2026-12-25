@@ -171,7 +171,7 @@ request r 409 POST /api/v1/workspaces "$other" \
 
 # region journey-wallet-integrator-name-due
 request s 200 GET "/api/v1/workspaces/$id?view=full"
-jq -e '.standing.requirements[] | select(.code == "SCREENING_PENDING")
+jq -e '.standing.requirements[] | select(.code == "CUSTOMER_NAME_MISSING")
   | .currentlyDue == ["name"] and .awaitingActionFrom == "integrator"
     and .neededFor == ["order"] and .nextAction.method == "PATCH"' \
   <<<"$reply" >/dev/null
@@ -190,7 +190,7 @@ if [[ -n $quote_id ]]; then
 order=$(jq -cn --arg id "$quote_id" '{kind:"quote",quoteId:$id}')
 headers=("On-Behalf-Of: qa-run-$RUN_ID-w" "Idempotency-Key: $(uuidgen)")
 request u 403 POST /api/v1/orders "$order" CAPABILITY_BLOCKED
-jq -e '.details.capabilityBlockers[] | select(.code == "SCREENING_PENDING")
+jq -e '.details.capabilityBlockers[] | select(.code == "CUSTOMER_NAME_MISSING")
   | .currentlyDue == ["name"]' <<<"$reply" >/dev/null
 # endregion
 else skip u noPrice; fi
