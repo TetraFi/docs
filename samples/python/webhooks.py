@@ -1,4 +1,4 @@
-"""The Webhooks guide's calls: create an endpoint for order.updated and keep its signing secret in a
+"""The Webhooks guide's calls: create an endpoint for order events and keep its signing secret in a
 file only you can read, send it a test delivery, then read its deliveries. Each region is one step
 the guide shows; `call` is the request helper (request_helper.py), shown once per page in "Set up the
 request helper". Verifying a delivery is webhook_verify.py.
@@ -16,7 +16,8 @@ from request_helper import call
 # 24 hours answers the same endpoint with secret None.
 ws = f"/api/v1/workspaces/{os.environ['TETRAFI_WORKSPACE_ID']}"
 created = call("POST", f"{ws}/webhooks", {
-    "url": os.environ["TETRAFI_WEBHOOK_URL"], "events": ["order.updated"],
+    "url": os.environ["TETRAFI_WEBHOOK_URL"],
+    "events": ["order.updated", "order.part.updated"],
 }, {"Idempotency-Key": secrets.token_hex(16)})
 if created["secret"] is None:
     raise SystemExit("A replay: rotate the secret to get a new one.")

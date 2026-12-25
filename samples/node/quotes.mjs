@@ -28,6 +28,12 @@ const prices = await call('GET', '/api/v1/prices?base=USDC&quote=USDT');
 console.log(JSON.stringify(prices, null, 2));
 // #endregion
 
+// #region prices-by-kind
+const byKind = await call('GET',
+  '/api/v1/prices?base=USDC&quote=USDT&priceKind=firm,executable');
+console.log(JSON.stringify(byKind, null, 2));
+// #endregion
+
 // #region price-stream
 // Two markets on one stream. Print ten frames, then close it.
 const path = '/api/v1/prices/stream?pairs=BTC:USDT,ETH:USDC&depth=1'

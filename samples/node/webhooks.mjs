@@ -1,4 +1,4 @@
-// The Webhooks guide's calls: create an endpoint for order.updated and keep its signing secret in
+// The Webhooks guide's calls: create an endpoint for order events and keep its signing secret in
 // a file only you can read, send it a test delivery, then read its deliveries. Each region is one
 // step the guide shows; `call` is the request helper (request-helper.mjs), shown once per page in
 // "Set up the request helper". Verifying a delivery is webhook-verify.mjs.
@@ -16,7 +16,8 @@ import { call } from './request-helper.mjs';
 // 24 hours answers the same endpoint with secret null.
 const ws = `/api/v1/workspaces/${process.env.TETRAFI_WORKSPACE_ID}`;
 const created = await call('POST', `${ws}/webhooks`, {
-  url: process.env.TETRAFI_WEBHOOK_URL, events: ['order.updated'],
+  url: process.env.TETRAFI_WEBHOOK_URL,
+  events: ['order.updated', 'order.part.updated'],
 }, { 'Idempotency-Key': randomBytes(16).toString('hex') });
 if (created.secret === null) {
   throw new Error('A replay: rotate the secret to get a new one.');

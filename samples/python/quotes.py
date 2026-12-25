@@ -31,6 +31,11 @@ prices = call("GET", "/api/v1/prices?base=USDC&quote=USDT")
 print(json.dumps(prices, indent=2))
 # endregion
 
+# region prices-by-kind
+path = "/api/v1/prices?base=USDC&quote=USDT&priceKind=firm,executable"
+print(json.dumps(call("GET", path), indent=2))
+# endregion
+
 # region price-stream
 # Two markets on one stream. Print ten frames, then close it.
 path = "/api/v1/prices/stream?pairs=BTC:USDT,ETH:USDC&depth=1&throttleMs=1000"

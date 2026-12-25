@@ -25,6 +25,11 @@ tetrafi GET /api/v1/assets
 tetrafi GET '/api/v1/prices?base=USDC&quote=USDT'
 # endregion
 
+# region prices-by-kind
+path='/api/v1/prices?base=USDC&quote=USDT&priceKind=firm,executable'
+tetrafi GET "$path"
+# endregion
+
 # region price-stream
 # Two markets on one stream. Watch for 10 seconds; curl then ends it.
 path='/api/v1/prices/stream?pairs=BTC:USDT,ETH:USDC&depth=1&throttleMs=1000'

@@ -17,6 +17,10 @@ source "$(dirname "$0")/request-helper.sh"
 tetrafi GET "/api/v1/orders/$TETRAFI_ORDER_ID"
 # endregion
 
+# region order-parts
+tetrafi GET "/api/v1/orders/$TETRAFI_ORDER_ID?fields=orderId,status,parts"
+# endregion
+
 # region orders-list
 # Newest first, a page at a time, until nextCursor reads null.
 path='/api/v1/orders?limit=20'

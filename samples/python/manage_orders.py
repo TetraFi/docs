@@ -17,6 +17,12 @@ order = call("GET", f"/api/v1/orders/{os.environ['TETRAFI_ORDER_ID']}")
 print(json.dumps(order, indent=2))
 # endregion
 
+# region order-parts
+parts = call("GET", f"/api/v1/orders/{os.environ['TETRAFI_ORDER_ID']}"
+                    "?fields=orderId,status,parts")
+print(json.dumps(parts, indent=2))
+# endregion
+
 # region orders-list
 # Newest first, a page at a time, until nextCursor reads null.
 path = "/api/v1/orders?limit=20"

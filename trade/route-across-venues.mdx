@@ -2,13 +2,14 @@
 title: "Sweep or take the best venue"
 sidebarTitle: "Smart routing"
 description: "How to send one order to the venue you name, to the best venue, or across several venues at once."
-keywords: ["sweep", "smart routing", "smart order routing", "SOR", "routing smart", "routing best", "best venue", "venues", "order without a quote", "limit sweep", "filters.venues", "excluded", "boundBy", "SweepOrderRequest", "sweepOf", "ioc", "NO_ELIGIBLE_VENUE", "VENUE_QUOTE_NOT_PRICED"]
+keywords: ["sweep", "smart routing", "smart order routing", "SOR", "routing smart", "routing best", "best venue", "venues", "order without a quote", "limit sweep", "smart limit", "limitPriceBasis", "filters.venues", "excluded", "boundBy", "SweepOrderRequest", "sweepOf", "ioc", "NO_ELIGIBLE_VENUE", "VENUE_QUOTE_NOT_PRICED"]
 ---
 
 import RequestHelper from '/snippets/samples/request-helper.mdx';
 import OrderHelper from '/snippets/samples/order-helper.mdx';
 import SweepPlace from '/snippets/samples/sweep-place.mdx';
 import SweepRead from '/snippets/samples/sweep-read.mdx';
+import SweepLimitPlace from '/snippets/samples/sweep-limit-place.mdx';
 
 **In short**
 
@@ -19,9 +20,9 @@ import SweepRead from '/snippets/samples/sweep-read.mdx';
 
 | `routing` | Where the order goes | Time in force |
 | --- | --- | --- |
-| `venues` (default) | The one account you name by its `acct_…` id | `fok` or `ioc` |
+| `venues` (default) | The one account you name by its `acct_…` id | `fok`, `ioc`, or `gtc` for a limit |
 | `best` | The best-ranked venue you can execute at now | `ioc` or `fok` |
-| `smart` (a sweep) | Split across the venues you trade, within your protection | `ioc` only |
+| `smart` (a sweep) | Split across the venues you trade, within your protection or limit | `ioc` only |
 
 **Needs:** Read quotes and Submit orders ([permissions](/authentication#choose-key-permissions)), and funded accounts at the venues you include ([Set up](/before-you-trade)).
 
@@ -51,8 +52,9 @@ Send [`{kind: "market", sell, buy, sellAmount, venues, slippageBps}`](/api-refer
     | Field | What it tells you |
     | --- | --- |
     | `filledQuantity`, `fees`, `fills` | What the sweep filled, and what it cost. |
-    | Each part's `limitPrice` | The worst price that part was sent at. |
-    | Each part's `boundBy` | What stopped the part growing: `size`, `limit`, `depth`, `funds`, `stageCap` or `venueMaximum`. |
+    | `parts` | What each venue did ([Read an order's parts](/trade/read-orders#read-one-order)). |
+    | `parts[].detail.venueOrders[].limitPrice` | The worst price that venue order was sent at. |
+    | `parts[].detail.venueOrders[].boundBy` | What stopped it growing: `size`, `limit`, `depth`, `funds`, `stageCap` or `venueMaximum`. |
     | `excluded` | Each venue left out, and why. |
     | `limitedBy` | Each account or wallet whose money capped a part, and what it could spend. Empty when nothing did. Without the right to read balances, `amount` is absent. |
 
@@ -74,11 +76,14 @@ Your protection is all-in and prorated to what fills. Say you sell 10 USDC with 
 - **Left out:** a venue whose fee rate is unknown, and venues of the other network class.
 </Accordion>
 
-<Accordion title="Sweep at your limit price">
-Send [`kind: "limit"`](/api-reference/orders/place-limit) with `routing: "smart"` and `ioc`, and no `venues`. Each part is an IOC at your `limitPrice` or better.
+## Place a limit across venues
 
-A limit sweep takes none of these: `fok`, `gtc`, `postOnly`, `expireAt` or `limitPriceBasis: "allIn"`.
-</Accordion>
+Send [`kind: "limit"`](/api-reference/orders/place-limit) with `routing: "smart"`, `timeInForce: "ioc"` and no `venues`. It takes what your venues offer now at `limitPrice` or better, and cancels the rest.
+
+- **The limit is all-in:** each venue's price is compared with its fee included.
+- **It never waits.** To leave an order open, place a [limit order](/trade/limit-orders) at one account.
+
+<SweepLimitPlace />
 
 ## Take the best venue
 
@@ -125,7 +130,8 @@ None of these holds or sends anything. TetraFi admits the same `Idempotency-Key`
 | Code | What it means and what to do |
 | --- | --- |
 | `400 INVALID_REQUEST` | `details.field` names the cause. It is `venues` with `smart` or `best` (use `filters.venues`), `routing` with a `marketQuoteId`, `best` on a limit order, or `filters` matching mainnet and testnet venues. |
-| `422 SMART_ROUTING_UNAVAILABLE`, `422 POST_ONLY_WITH_TAKER_TIF` | You sent a limit sweep with `gtc`, or with `postOnly`. Send `ioc` without `postOnly`. |
+| `422 SMART_ROUTING_UNAVAILABLE` | A smart order would have to wait: you sent `gtc`, with or without `expireAt`, or left `timeInForce` out of a limit order. Send `ioc`. |
+| `422 PRICE_BASIS_UNSUPPORTED`, `422 POST_ONLY_WITH_TAKER_TIF` | You sent a limit across venues with `limitPriceBasis: "venue"`, or with `postOnly`. Leave them out. |
 | `422 TIME_IN_FORCE_UNSUPPORTED` | You sent `routing: "best"` with `gtd`, but a market order never rests. Send `ioc` or `fok`. |
 </Accordion>
 

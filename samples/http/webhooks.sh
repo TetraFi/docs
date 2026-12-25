@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The Webhooks guide's calls: create an endpoint for order.updated and keep its signing secret in a
+# The Webhooks guide's calls: create an endpoint for order events and keep its signing secret in a
 # file only you can read, send it a test delivery, then read its deliveries. Each region is one step
 # the guide shows; `tetrafi` is the request helper (request-helper.sh), shown once per page in "Set
 # up the request helper". Verifying a delivery is webhook-verify.sh.
@@ -16,7 +16,7 @@ source "$(dirname "$0")/request-helper.sh"
 # 24 hours answers the same endpoint with secret null.
 ws="/api/v1/workspaces/$TETRAFI_WORKSPACE_ID"
 body=$(jq -nc --arg url "$TETRAFI_WEBHOOK_URL" \
-  '{url: $url, events: ["order.updated"]}')
+  '{url: $url, events: ["order.updated", "order.part.updated"]}')
 created=$(tetrafi POST "$ws/webhooks" "$body" \
   -H "Idempotency-Key: $(openssl rand -hex 16)")
 jq -e '.secret' <<<"$created" >/dev/null ||

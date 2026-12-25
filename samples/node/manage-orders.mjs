@@ -17,6 +17,12 @@ const order = await call('GET', `/api/v1/orders/${id}`);
 console.log(JSON.stringify(order, null, 2));
 // #endregion
 
+// #region order-parts
+const parts = await call('GET',
+  `/api/v1/orders/${process.env.TETRAFI_ORDER_ID}?fields=orderId,status,parts`);
+console.log(JSON.stringify(parts, null, 2));
+// #endregion
+
 // #region orders-list
 // Newest first, a page at a time, until nextCursor reads null.
 let path = '/api/v1/orders?limit=20';

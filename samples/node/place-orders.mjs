@@ -146,6 +146,15 @@ sweep = await call('GET', sweep.statusUrl);
 console.log(JSON.stringify(sweep, null, 2));
 // #endregion
 
+// #region sweep-limit-place
+// Sell 6 USDC at 0.99 USDT or better, fees included, wherever it fills now.
+const smartLimit = await placeOrder('smart-limit-1', {
+  kind: 'limit', base: 'USDC', quote: 'USDT', side: 'sell',
+  quantity: '6', limitPrice: '0.99', routing: 'smart', timeInForce: 'ioc',
+});
+console.log(JSON.stringify(smartLimit, null, 2));
+// #endregion
+
 // #region quote-subscribe-best
 // Subscribe for 20 seconds; order the first quote a summary names as
 // executableNow.
