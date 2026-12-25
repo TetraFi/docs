@@ -241,6 +241,7 @@ export const SHAPES = {
     rules: [
       'Send exactly one of `sellAmount` and `buyAmount` (direct and price-level shapes).',
       'Send at most one protection: `minReceive`, `maxPay` or `slippageBps`. None means no price limit at the venue.',
+      'A sweep (`routing: smart`) may send two: `slippageBps` with `minReceive` or `maxPay` for the whole order.',
       '`minReceive` goes with `sellAmount`, `maxPay` with `buyAmount`.',
       '`slippageReference` goes only with `slippageBps`, which runs from 1 to 9999.',
       '`timeInForce` is `fok` or `ioc`. Without it, an order with a protection is `fok`, one without is `ioc`.',
