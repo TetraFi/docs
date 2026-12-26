@@ -1,7 +1,7 @@
 ---
 title: "Read trade history and settlement"
 sidebarTitle: "Trade history"
-description: "Read every trade your workspace made, one trade with how it ended and settled, what each venue account owes and when, its credit and its ledger."
+description: "Find your trades, check what filled and settled, and reconcile payments, credit and ledger balances for each venue account."
 keywords: ["trades", "trade history", "CSV export", "fills", "reconciliation", "settlement plan", "settlement windows", "obligations", "movements", "credit", "ledger", "venue-account-credit"]
 ---
 
@@ -15,52 +15,51 @@ import TradeSettlement from '/snippets/samples/trade-settlement.mdx';
 import CreditMonitor from '/snippets/samples/credit-monitor.mdx';
 import CreditLedger from '/snippets/samples/credit-ledger.mdx';
 
-Every order and exchange-account trade your workspace made, newest first, and what a credit account owes. How settlement works: [Settlement and credit](/trade/settlement-and-credit). Trades of your app's customers: [Books for your app](/monetize#books-for-your-app).
+Check your trades and [settlement](/trade/settlement-and-credit), or colleagues' trades with permission. For customers, see [Books for your app](/monetize#books-for-your-app).
 
-**Needs:** Read trades; Read settlements for settlement; Treasury read for credit and the ledger ([permissions](/authentication#permissions)). Your `workspaceId` from [`GET /api/v1/me`](/api-reference/auth/get-current-credential), and a `venueAccountId` from [the account list](/trade/balances#list-your-exchange-accounts).
+**Needs:** [Read trades](/authentication#permissions), Read orders for fills, Read settlements, Treasury read for credit and ledger. Get [`workspaceId`](/api-reference/auth/get-current-credential) and [`venueAccountId`](/trade/balances#list-your-exchange-accounts).
 
 <View title="With the API" icon="code">
 
-Paths are under `/api/v1/workspaces/{workspaceId}`. To follow one order, read its `statusUrl` instead ([Read and list orders](/trade/read-orders)).
+Paths start at `/api/v1/workspaces/{workspaceId}`.
 
 ## Read a page
 
-[`GET …/trades`](/api-reference/trades/list-trades) lists your orders (`kind` `order`), orders worked at a venue's book (`venueOrder`) and trades on your exchange accounts (`venueTrade`). **One order is one row**, however many venues it was worked at. A bracket or a one-cancels-the-other is one row too, under its list's id. Filter by `kind`, `venueId`, `status`, `fillOutcome`, `from` and `to`; page with `cursor` until `nextCursor` is `null`. `fillOutcome` takes one value or a comma list (`filled,pending`).
+[`GET …/trades`](/api-reference/trades/list-trades) returns one row per order, order list or exchange-account trade. Dates refer to placement, not fills. Pass `nextCursor` as `cursor` with unchanged filters until null.
+
+| Filter | Matches |
+| --- | --- |
+| `lpId` | One LP across products and methods, excluding unsent orders. |
+| `venueId` | Any venue used, including the named venue for unsent orders. |
+| `fillOutcome` | `filled` includes partial fills. Without fills: `pending` (open) or `notFilled` (ended). |
+
+Check `settlementFacts.status` separately. `withheld` means hidden. Look for `settledAt` or `dueAt`.
 
 <TradesList />
 
 ### Read an order's parts
 
-The row's order holds what it is made of: `parts` for each venue and each route it took, and `legs` for each order of a list. A list's legs have no total.
+On a `venueOrder` row, read the order's `parts` for routes and venues. Book list amounts and fees from `order.legs` alone. `fillCount` spans all legs. `filledQuantity` sums only legs matching the first leg's side and asset.
 
-For a row of its own per leg or route part, ask with `rootOrderId=<tradeId>`. Every row names the order it belongs to in `rootOrderId`, and a leg names its list in `listId`. `venueId`, `asset` and `status` judge the whole order, so an order stays when any of its parts was placed at that venue. An order nothing of which was ever placed is at the venue its row names.
-
-When a venue corrects or takes back a trade it already reported, the row's amounts change and `correctedAt` says when.
-
-**Dates go by when the order was placed, not when it filled.**
+Use `rootOrderId=<tradeId>` for legs or an order with its route trades. Legs carry `listId`. `correctedAt` dates corrections.
 
 <Accordion title="Book fills by day">
-An order placed on 22 December can fill on the 23rd, and stays under the 22nd.
-
-
-1. Take the orders that changed since your last run: [`GET /api/v1/orders?sort=-updatedAt`](/trade/read-orders).
-2. Read each one's fills, and book each fill on the day of its own `at`. A desk that states no time for its fill reads `at: null`: use the order's `endedAt`. Keep its `fillId`, so none is booked twice.
-3. If a fill you booked is no longer on its order, the venue took it back or corrected it. Reverse it. [How to keep your copy right](/trade/read-orders#catch-up-after-a-gap).
-4. Book the order's `fees`. One marked `includedInPrice` is already in the fill amounts. TetraFi's own fee, the line with `kind` `platform`, never left your account: it goes on your monthly TetraFi statement. Book it as owed, not as paid.
-5. When you also book [`GET …/movements`](/api-reference/treasury/list-movements), skip a `treasuryTransfer` that has a `tradeId`: it is that trade's money, which you booked from its fills.
-6. Book each movement's `fee` too, in the asset it names. When `feeIncluded` is `false`, the fee left your account on top of `amount`. No `fee` means none is known yet, or none was yours. What a running payment sets aside for its fee is not a cost: don't book it.
-7. Compare the result with each account's [closing balance for the day](/trade/balances#close-a-day).
-
-A window takes `from` and leaves out `to`, here and on [`GET …/movements`](/api-reference/treasury/list-movements). For one whole day, send that midnight and the next: `from=2026-12-22T00:00:00Z&to=2026-12-23T00:00:00Z`.
+1. Page through [`GET /api/v1/orders?sort=-updatedAt`](/trade/read-orders) back to your last recorded change. If `fillsRecorded` is false, reread the order before reconciling.
+2. The order shows at most 50 fills. If `fillsScope` is `latest` or you're checking corrections, page through [all fills](/api-reference/orders/list-order-fills) until `nextCursor` is null. Count each `fillId` once. Book by `at`. A null time is unknown.
+3. Never reverse a fill just because it left the latest 50. Exclude `voided` fills and reverse any you booked. `correctedBy` names a replacement. If individual fills replace an `orderTotal`, replace the total rather than adding to it.
+4. For swaps on chain, check `filledFinality` or each fill's `finality`. A provisional fill counts but its block can still be replaced. Settlement stays `inTransit` until final.
+5. Read `fees` on the order or each list leg. Don't deduct fees again if `includedInPrice` is true. A `platform` fee with `takenFrom: "statement"` goes on your monthly statement. Others can be in the price or collected on chain. Check `unrecordedFees` for missing charges and `feesInPrice` for charges in the price without separate amounts.
+6. In [movements](/api-reference/treasury/list-movements), skip a `treasuryTransfer` with a `tradeId` you've booked. Record each movement fee in its asset. If `feeIncluded` is true, the amount includes it. False means extra. Absent means unknown. A missing fee isn't zero, and a reserve isn't a charge.
+7. Compare [closing balances](/trade/balances#close-a-day). For trades and movements, use midnight as `from` and the next midnight as `to` (excluded).
 </Accordion>
 
-**A page can be partial.** `unreachable` names each `source` it could not hold and why; the missing rows are not absent. Without View compliance records, a key reads only its own trades (`permissionRequired`).
+**Check `unreachable` on every page.** `unavailable` means a failed read. `filterNotApplicable` names a filter excluding a trade kind. `permissionRequired` on `workspaceTrades` means you see only your trades. On `paymentLegs` it means payment details are hidden.
 
 ### Export a CSV
 
-`GET …/trades?format=csv` answers the same filters as a page (`scope`, `kind`, `venueId`, `status`, `lifecycle`, `from`, `to`, `sort`) as one `text/csv` file, newest first, with no `cursor`. One file holds at most 10,000 trades and is never cut short: when more match, the answer is `422 TRADE_EXPORT_TOO_LARGE` and nothing is exported. A file is a signed-in member's read: an API key gets `403 ASSURANCE_REQUIRED`, so a script reads the pages instead.
+For personal and workspace trades, signed-in members use `GET …/trades?format=csv`. API keys read pages instead. Keep filters but omit `limit` and `cursor` for all matches. Keep newest-first sorting for venue records.
 
-One line per part: an order worked at three venues is three lines, and a bracket one line per leg. `Root Order ID` joins an order's lines, and TetraFi's fee is on the first line that traded. A column a trade has no value for is empty. A part that filled and has no recorded US dollar value says so in `Amount USD Note`: a total that includes it leaves out its whole order's value. `Kind` is `order` for an order worked at a venue's book too (the page's `venueOrder`), and `venueTrade` for a trade on an exchange account.
+Group by `Root Order ID`. Legs can split across lines. A two-step route can occupy one line. The first traded part carries shared TetraFi fees. Workspace exports can add **Member Name** and **Member Email** after **Created At**.
 
 ```text Columns, in order
 Kind, Order ID, Operation ID, Created At, Corridor, Amount USD, LP, LP Source, Routing Path,
@@ -73,33 +72,39 @@ TetraFi fee, TetraFi fee asset, Amounts Standing, Root Order ID, Settlement, Pai
 Fill finality, TetraFi fee included in price, Amount USD Note
 ```
 
-`Settlement` says whether the money arrived: `Order Status` can read `filled` on a trade whose payment then failed. It takes the values of `settlementStatus`, and an order's lines share the one its fills have.
-
-To filter lines, use `Lifecycle` or `Order Status`. `Status` is words for a person: it can also say what a stopped order still does, and its wording changes.
+| Column | Meaning |
+| --- | --- |
+| `Settlement` | Routes can settle separately. Check each line. |
+| `TetraFi fee included in price` | `true`, `false` or `partly`. Blank fee amounts can mean missing data or multiple assets. |
+| `Amount USD Note` | Missing fill values exclude whole orders from totals. Blank while `Amounts Standing` is `undecided`. |
 
 ## Read one trade
 
-[`GET …/trades/{tradeId}`](/api-reference/trades/get-trade) reads one trade. Branch on `settlement.status` (`pending`, `settled`, `failed`, `refunded` or `unknown`); show `settlement.failureReason` to people.
+For [`GET …/trades/{tradeId}`](/api-reference/trades/get-trade), check `kind`:
+
+| Kind | Settlement |
+| --- | --- |
+| `order` | Read `settlement.status`. Show `settlement.failureReason` if present. |
+| `venueOrder` | `order.settlementStatus` covers fills so far. Check `order.terminal` for possible further fills. |
+| `venueTrade` | Read `settlementStatus` when available. `settlement` holds terms, not outcomes. |
 
 <TradeDetail />
 
-[`GET …/trades/{tradeId}/settlement`](/api-reference/trades/get-trade-settlement) is how it settled: stages, transactions and the LP's response.
+[Follow settlement](/api-reference/trades/get-trade-settlement)
 
 <TradeSettlement />
 
 ## Follow what an account owes
 
-An account's reads are `GET …/venue-accounts/{venueAccountId}/settlement/…`:
+Check `complete` and `failedReads` before using plan totals. Reread at `nextTransitionAt` if set. Account paths start at `GET …/venue-accounts/{venueAccountId}/settlement/…`.
 
-| Read | Answers |
+| Read | Shows |
 | --- | --- |
-| [`GET …/workspaces/{workspaceId}/settlement/plan`](/api-reference/settlements/get-settlement-plan) | What is due across your venue accounts, up to `horizonDays` ahead |
-| [`…/settlement/windows`](/api-reference/settlements/list-settlement-windows), `…/windows/{windowId}`, `…/windows/{windowId}/matches` | The account's windows, statements and matched movements |
-| [`…/settlement/obligations`](/api-reference/settlements/list-account-obligations), `…/obligations/{obligationId}` | What each side owes, and by when |
-| [`GET …/movements?kind=settlementTransfer&accountId={accountId}`](/api-reference/treasury/list-movements) | Transfers that settled them, by `acct_…` id |
-| [`…/settlement/schedule-selection`](/api-reference/settlements/get-schedule-selection) | The schedule in effect and the next window |
-
-**Read the plan again at `nextTransitionAt`**, the earliest time the clock alone changes it, instead of polling. Or be told: the [settlement webhooks](/trade/settlement-and-credit#webhooks).
+| [`GET …/workspaces/{workspaceId}/settlement/plan`](/api-reference/settlements/get-settlement-plan) | Totals over `horizonDays`, including today (UTC) |
+| [Schedule](/api-reference/settlements/get-schedule-selection) | Current schedule, changes awaiting the LP, next window |
+| [`…/settlement/windows`](/api-reference/settlements/list-settlement-windows), `…/windows/{windowId}`, `…/windows/{windowId}/matches` | Statements and matches |
+| [`…/settlement/obligations`](/api-reference/settlements/list-account-obligations), `…/obligations/{obligationId}` | Amounts and deadlines |
+| [`GET …/movements?kind=settlementTransfer&accountId={accountId}`](/api-reference/treasury/list-movements) | Settlement transfers |
 
 <Tabs>
   <Tab title="Plan">
@@ -118,28 +123,31 @@ An account's reads are `GET …/venue-accounts/{venueAccountId}/settlement/…`:
 
 ## Monitor credit per account
 
-[`GET …/venue-account-credit`](/api-reference/venue-accounts/list-account-credit) lists every venue account's credit line and positions; an account that could not be read is one `unreachable` entry. [`credit.updated`](/trade/settlement-and-credit#webhooks) tells you when one changes. What each figure means: [Credit and the ledger](/trade/settlement-and-credit#credit-and-the-ledger).
+Page through [account credit](/api-reference/venue-accounts/list-account-credit). Check `unreachable` for gaps. Removed and wallet-only accounts appear there only if requested by id. [`credit.updated`](/trade/settlement-and-credit#webhooks) reports changes to terms. Reread for [current positions](/trade/settlement-and-credit#credit-and-the-ledger).
 
 <CreditMonitor />
 
 ### Read the ledger
 
-[`GET …/venue-accounts/{venueAccountId}/ledger`](/api-reference/venue-accounts/get-account-ledger) answers the account's signed positions and credit line from its last recorded reading.
+Check [ledger](/api-reference/venue-accounts/get-account-ledger) positions and credit separately: `freshness` and `credit.freshness`. Member reads refresh stale figures in the background. Key reads don't.
 
 <CreditLedger />
 
 ## Errors you may see
 
-| Code | What it means and what to do |
+| Code | Action |
 | --- | --- |
-| `400 INVALID_REQUEST` | A bad parameter, or a filter that cannot apply; the answer names it. |
-| `404 WORKSPACE_NOT_FOUND` | The path's workspace is not your key's. Use the id from `GET /api/v1/me`. |
-| `409 VENUE_ACCOUNT_READ_NOT_OBSERVED` | No ledger reading yet. Read again after a few seconds. |
-| `409 LEDGER_SETUP_MISSING`, `409 VENUE_ACCOUNT_LEDGER_PENDING` | The connection needs setup. A member with Manage credentials fixes it. |
-| `422 TRADE_EXPORT_TOO_LARGE` | More trades match than one CSV holds (10,000); nothing was exported. Export shorter dates or narrower filters. |
-| `422 SETTLEMENT_PLAN_TOO_LARGE` | The plan holds more than 512 windows. Ask for a shorter `horizonDays`. |
+| `409 VENUE_ACCOUNT_READ_NOT_OBSERVED` | Check `details.freshness` for progress. |
+| `409 LEDGER_SETUP_MISSING` | Check `details.reason`. Add or reverify a key if requested. |
+| `409 VENUE_ACCOUNT_LEDGER_PENDING` | A trader must finish setup. |
+| `422 TRADE_EXPORT_TOO_LARGE` | Filter to at most 10,000 matches. |
+| `422 TRADE_FILTER_TOO_BROAD` | Shorten dates: maximum 10,000 trades before filtering. |
+| `422 SETTLEMENT_PLAN_TOO_LARGE` | Reduce `horizonDays` (maximum 512 windows). |
+| `429 RATE_LIMITED` | Wait as directed. |
+| `503 TRADE_EXPORT_INCOMPLETE` | Read failed. Retry export. |
+| `503 ORDER_RECORD_UNREADABLE` | Contact support with the order id. |
 
-Every other code: [Settlement, credit and trades](/reference/errors/settlement-credit-and-trades). Scripts: [trades](https://github.com/TetraFi/docs/blob/main/samples/http/trades.sh), [credit and settlement](https://github.com/TetraFi/docs/blob/main/samples/http/credit-settlement.sh).
+[Other errors](/reference/errors/settlement-credit-and-trades) · [Trade script](https://github.com/TetraFi/docs/blob/main/samples/http/trades.sh) · [Credit and settlement script](https://github.com/TetraFi/docs/blob/main/samples/http/credit-settlement.sh)
 
 </View>
 
@@ -147,23 +155,27 @@ Every other code: [Settlement, credit and trades](/reference/errors/settlement-c
 
 ## Read a page
 
-Open **Trade history**. Choose **Mine** or **Workspace**, then filter by status, **All** or one of the [app's status words](/trade/order-status#in-the-app).
+Open **Trade history** (**My trades** in an LP workspace). If you have a choice, **Mine** shows your trades, **Workspace** includes colleagues' trades and **Clients** shows trades clients placed through your brokerage.
 
-**Export CSV** downloads every trade of the view and its filters, not only the rows on screen, with the columns listed under the API. An order worked at several venues is one line per venue, each with the value of what it filled there.
+In **Mine** and **Workspace**, **Placed (UTC days)** defaults to the last 30 days including today. Widen it for older orders. **Still open** can include filled orders awaiting confirmation or settlement. The counts for **Still open** and **Ended** cover only the current page.
+
+[**Status**](/trade/order-status#in-the-app) starts at **Any**. Look under **Completed** for a venue order cancelled after a partial fill. Turn on **Unfilled** to include orders that ended without fills. It defaults to off, but you may still see orders with network fees, reversed fills or pending reviews. **Failed**, **Cancelled** and **Refunded** include unfilled orders automatically.
+
+**Export CSV** applies your filters, including **Unfilled**, across all pages. If more than 10,000 trades match, narrow the dates. A leg can span several lines.
 
 ## See an order's parts
 
-An order worked at several venues, a bracket or a one-cancels-the-other is one row. Open it to see each venue or leg: what filled, its average price, its fees and how it ended. Filter by a venue and the order stays when any of its parts is there.
+Expand a row for fills, average prices and outcomes. Choose a list leg to open its order. For split orders, **All parts** shows the combined figures when known.
 
 ## Read one trade
 
-Open a trade to see each step, from **Quote requested** to **Delivered** ([what each status means](/trade/order-status#in-the-app)).
+Select a trade to open its order. On a phone, a split order opens its parts first. Choose **Open the order**. Check [order status](/trade/order-status#in-the-app) and settlement separately: a fill can still be awaiting payment.
 
 ## Follow what an account owes
 
-**Treasury › Settlement** shows what is due across accounts. Open one account in **Treasury** for its **Settlement** and **Credit** tabs.
+**Treasury › Settlement** shows what's due across accounts. For one venue account, open **Treasury › Accounts**. Look for **Settlement** and **Credit** where available.
 
-Its **Activity** tab lists its trades and movements, and **Export CSV** saves them. In that file, a fill's amounts read `spent` (`out_basis`) and `credited` (`in_state`) as soon as it trades, before it settles. Read `status_words` for whether it settled: "Filled · settlement due" has not.
+Under **Activity › TetraFi events**, **Export CSV** saves the newest 5,000 matching trades and movements. Narrow filters for the rest. Read `out_basis` and `in_state` together. **Bought · due** means still owed. **Received** means it arrived. Check `status_words` for settlement. The file lists gaps at the end as `# unavailable` or `# unreadable`.
 
 </View>
 
