@@ -18,7 +18,7 @@ import Place from '/snippets/samples/twap-place.mdx';
 - It can use several of your venue accounts: each slice goes where the price is best when it is due.
 - On one account, TetraFi holds funds for the whole amount until the schedule ends. Over several, it sets the whole amount aside, and holds only the slice being sent.
 
-**Needs:** Submit orders ([permissions](/authentication#choose-key-permissions)), on a route that offers it ([where each is offered](/trade/order-types#where-each-is-offered)). Any route that takes limit orders lists `twap`. TetraFi sends each slice, so [`handledBy`](/trade/order-types#characteristics) reads `tetrafi`.
+**Needs:** Submit orders and [venue trading](/authentication#trade-on-your-venue-accounts) (`orders_write` and `venue_trades_write`) on a [route that offers it](/trade/order-types#where-each-is-offered). Any route that takes limit orders lists `twap`. TetraFi sends each slice, so [`handledBy`](/trade/order-types#characteristics) reads `tetrafi`.
 
 ## Place the TWAP
 
@@ -60,7 +60,7 @@ import Place from '/snippets/samples/twap-place.mdx';
 
 The order's `schedule` shows `slicesSent`, `slicesLeft` and `nextAt`. For example, selling 10 USDC for USDT over 600 seconds, every 60 seconds, sends 10 slices of 1 USDC.
 
-What one slice leaves unfilled is spread over the slices still to come.
+Later slices share the amount confirmed unfilled.
 
 <span id="several-accounts" />
 ## Use several venue accounts
@@ -68,9 +68,10 @@ What one slice leaves unfilled is spread over the slices still to come.
 Name up to eight accounts in `venues`, and the order stays one order with one `orderId`. When a slice is due, TetraFi sends it to the account with the best price, fees counted, or splits it between them. The money for later slices is [set aside](#money-set-aside), not held.
 
 <Accordion title="Price limit, funds and accounts left out">
-- **One at a time.** The next slice waits until every part of the last one has ended.
+- **A refusal doesn't cancel later slices.** If an exchange refuses a part for funds or its order rules, the other parts can still fill. TetraFi prices the next slice afresh across the accounts. Check `schedule.slices[].filledQuantity` for the total that filled across them.
+- **A missing answer isn't a refusal.** The next slice normally waits for all parts to end. If an exchange doesn't answer, later slices can go ahead without the amount that might still fill. `schedule.unconfirmedQuantity` gives that amount. `schedule.unconfirmed` lists each `childId` and `quantity`. Don't send it again. A late fill counts against it.
 - **Price limit.** With a `limitPrice`, no slice fills worse than it, fees counted. A slice that can’t is skipped, `outsideLimit`. Without one, `slippageBps` limits each slice from the price when it is sent, and no slice is skipped for its price.
-- **Funds.** Free funds across the accounts must cover the whole amount when you place the order. If less is free when a slice is due, TetraFi sends what there is, marks it `fundsShort`, and spreads the rest over the slices left. `short` says which asset, how much was missing and at which accounts.
+- **Funds.** Free funds across the accounts must cover the whole amount when you place the order. If less is free when a slice is due, TetraFi can send a smaller slice or skip it. If you can read balances, `short` says which asset, how much was missing and at which accounts.
 - **Accounts left out.** A slice skips an account whose fee, book or balance cannot be read, and names it in `leftOut` with the `reason`. The other accounts still trade.
 
 `schedule.accounts` lists the accounts the slices may use.
@@ -97,10 +98,10 @@ Any other choice answers `422 TWAP_VENUES_INVALID`, and `details.accountId` name
 </Accordion>
 
 <Accordion title="When a slice runs out of funds or meets a trading limit">
-- **Its venue refuses it for funds.** Money can leave the account after you place the order. The refused slice reads `fundsShort` with what was `short`, and its venue order carries `VENUE_BALANCE_CHANGED`. The order goes on, and the amount is spread over the slices left.
-- **A trading limit stops it.** The slice reads `notSent`, and `schedule.stoppedByLimit` gives the limit's `code`, the `sliceNos` and a `message`. A per-trade or per-order limit is compared with the whole order's value, never one slice's. The order goes on.
+- **A venue refuses part or all of a slice for funds.** The order goes on. Later slices share the unfilled amount. With access to balances, look for `fundsShort: true` and `short` on the slice. Without that access, the answer omits `fundsShort`, `short` and `limitShort`.
+- **A trading limit stops it.** If no part went out, the slice reads `notSent`. A limit can also stop just one part. `schedule.stoppedByLimit` gives the limit's `code`, the `sliceNos` and a `message`. A per-trade or per-order limit is compared with the whole order's value, never one slice's. The order goes on.
 - **A trading limit makes it smaller.** If a limit is lowered or used up after you place the order, and the price is now less good for you, a slice is sent at what the limits leave. It reads `limitShort`, and the rest goes to the slices left.
-- **It was the last slice.** The order ends `expired` with `endReason: EXPIRE_AT_REACHED`. `filledQuantity` against `quantity` says what was not traded, and the last slice says why.
+- **It was the last slice.** With intervals of at least 30 seconds, TetraFi can try the confirmed remainder once more before the schedule ends. Look for `secondTry` on the last slice. Compare the order's `filledQuantity` with `quantity` and check `schedule.unconfirmedQuantity` before trading any difference.
 </Accordion>
 
 <Accordion title="The plan, slice by slice">
