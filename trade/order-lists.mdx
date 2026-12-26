@@ -18,10 +18,10 @@ import Place from '/snippets/samples/order-list-place.mdx';
 | Kind | What you send | What happens |
 | --- | --- | --- |
 | `oco`, one-cancels-the-other (OCO) | `legs`: two `limit`, `stop`, `takeProfit` or `trailingStop` bodies | The first leg to fill cancels the other. |
-| `oto`, one-triggers-the-other (OTO) | `first`, `then` and `thenSizing` | When `first` fills, TetraFi places `then`. |
+| `oto`, one-triggers-the-other (OTO) | `first`, `then` and optional `thenSizing` | What `first` fills determines how much `then` can trade. |
 | `bracket` | `entry`, `takeProfit` and `stopLoss` | Both exits cover what the entry fills ([when they start](#when-the-exits-of-a-bracket-start)). The first exit to fill cancels the other. |
 
-**Needs:** Submit orders ([permissions](/authentication#choose-key-permissions)), plus Read quotes for a `bracket` with a `market` entry, on a route that offers the kind ([where each is offered](/trade/order-types#where-each-is-offered)). Who holds it is in [`handledBy`](/trade/order-types#characteristics).
+**Needs:** Submit orders and [venue trading](/authentication#trade-on-your-venue-accounts) (`orders_write` and `venue_trades_write`) on a [route that offers the kind](/trade/order-types#where-each-is-offered). A `bracket` with a `market` entry also needs `quotes_write`. An OTO with a `market` follow-up doesn't. [`handledBy`](/trade/order-types#characteristics) says who holds the list.
 
 ## Place the list
 
@@ -40,7 +40,7 @@ import Place from '/snippets/samples/order-list-place.mdx';
 
     | Field | What to send |
     | --- | --- |
-    | `thenSizing` (OTO) | `matchFill`: the follow-up sells what `first` filled. Use it only when the follow-up sells what `first` buys. Or `fixed`: the follow-up has its own amount. |
+    | `thenSizing` (OTO) | `matchFill` (default): put the full base amount of `first` in `then`. With `fixed`, give `then` its own amount, at most that of `first`. Both trade only what `first` delivers, on the opposite side. |
     | `entry` (bracket) | A `limit`, `market`, `stop`, `takeProfit` or `trailingStop` body. A waiting entry's `then` is a `limit` with `timeInForce` `gtc`. |
     | `stopLoss` (bracket) | A `stop` or `trailingStop`, with its `kind`. |
 
@@ -60,11 +60,15 @@ import Place from '/snippets/samples/order-list-place.mdx';
 | `legs` | Its orders. Only the parent has them. |
 | Each leg's `list` | The parent, and the leg's `role`. |
 
-- **To cancel the list,** send `POST /orders/{orderId}/cancel` with the list's id. It cancels every leg ([Cancel an order](/trade/cancel-order)).
+- **To cancel the list,** send `POST /orders/{orderId}/cancel` with the list's id. [Cancelling only the first order](/trade/cancel-order#cancel-one-order) in a TetraFi-held OTO or bracket leaves the follow-up or exits for what filled. If the venue holds the list, cancelling the working first order cancels the whole list.
 - **To list orders,** read `GET /orders`. It lists the parent and each leg: group them by `list.id`. The parent repeats its legs' fills, so **count each `fillId` once**.
 
 <Accordion title="When a leg fills only in part">
-**OCO.** The other leg may fill part of the amount before TetraFi's cancel lands. Then TetraFi sends the leg that fired for the unfilled rest.
+**OTO.** Check `handledBy` and the offer's `followUpStarts`. With `venue`, a leg with `list.legState: "pending"` isn't on the book and watches no trigger. With `tetrafi`, a limit or market follow-up goes out in parts as `first` fills. A stop, take-profit or trailing stop starts watching with the first part big enough to send. It grows with later fills. If it fires while `first` still works, later fills can still go out as they arrive.
+
+On a cash account, TetraFi holds funds for the part of the follow-up it still needs to send. It holds back the next part while it waits for an answer on the last one. Small fills can go together to meet the minimum. Once TetraFi fixes the follow-up's size after `first` ends, a late fill doesn't increase it. If the follow-up never starts, check its `endReason`: `ORDER_LIST_ENTRY_ENDED` for no fill or `ORDER_LIST_ENTRY_FILL_UNSENDABLE` for too little.
+
+**OCO.** When a leg TetraFi watches fires, it waits for any other leg working at the venue to end. A fill on that leg reduces what TetraFi sends. Even a fill reported after cancellation reduces the amount if the fired leg hasn't gone out yet. If the venue hasn't confirmed what filled, TetraFi holds back the amount in doubt.
 
 | Case | What happens | Code |
 | --- | --- | --- |
@@ -72,9 +76,11 @@ import Place from '/snippets/samples/order-list-place.mdx';
 | A leg filled in full | It stops the other. | `RESTING_RELEASE_LIST_SIBLING_FILLED` |
 | A leg is still larger than the rest when it is sent | TetraFi does not send it. | `RESTING_RELEASE_LIST_WINNER_OVER_REST` |
 
-**Bracket.** An entry that ends part filled leaves both exits at what it filled. Below the venue's minimum, TetraFi cancels them (`ORDER_LIST_ENTRY_FILL_UNSENDABLE`), and you close that position yourself.
+**Bracket.** If the entry ends part filled, TetraFi sizes the exits it watches to what the entry delivered. Below the venue's minimum, TetraFi cancels them (`ORDER_LIST_ENTRY_FILL_UNSENDABLE`). Check the position yourself. A fill reported after the exits are sized can leave part of the position without a stop. Check the entry's `review` rather than assuming the exits grew.
 
-**Who holds the exits.** Once TetraFi watches one exit of a bracket, it holds both.
+**If an exit may have filled**, TetraFi leaves that amount out of the other exit. Read `waiting.message` on the leg. In an OCO, if the venue can't find the order that fired, TetraFi keeps the other watched leg inactive while it checks. A late fill ends the pair. If the checks confirm no fill, TetraFi can watch the other leg again.
+
+**Who holds the exits.** Once TetraFi watches one exit of a bracket, it holds both. If the exits sell, they don't reserve the asset while they wait. The one that fires reserves its share. If the exits buy, they [share one hold](#sell-first).
 
 **A cancel TetraFi cannot confirm.** TetraFi puts the list under review (`siblingCancelUnresolved`) rather than risk filling twice. Read `review` on the leg.
 </Accordion>
@@ -104,7 +110,7 @@ A bracket's entry can sell. Its take-profit then sits below the entry and its st
 
 | | What an exit buys back |
 | --- | --- |
-| Without `useExtraFunds` | What the sale's money pays for after its fee. The take-profit buys lower, so it buys back all of it. The stop-loss buys higher, so it buys back a little less. |
+| Without `useExtraFunds` | What the sale pays for at each exit's worst price, fees included. The stop-loss can buy back less than you sold. |
 | With `useExtraFunds: true` | All of it, at either exit's worst price. TetraFi holds the difference from your account when you place the bracket. |
 
 - **Without enough free funds** for `useExtraFunds`, nothing is placed: `422 INSUFFICIENT_BALANCE`, with `details.field` `useExtraFunds`.
