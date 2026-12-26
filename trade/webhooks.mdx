@@ -12,11 +12,11 @@ import WebhookTest from '/snippets/samples/webhook-test.mdx';
 
 TetraFi posts a signed [Standard Webhooks](https://www.standardwebhooks.com) event to your HTTPS endpoint, such as `order.updated` each time one of your orders changes.
 
-**Needs:** Manage webhooks, and Read orders to follow an event ([permissions](/authentication#choose-key-permissions)). An HTTPS endpoint that answers within 10 seconds.
+**Needs:** Manage webhooks, plus Read orders for order events or Treasury read for payout events ([permissions](/authentication#choose-key-permissions)). An HTTPS endpoint that answers within 10 seconds.
 
 **In short**
 
-- An event only says something changed. Read the order for its state.
+- Read the order or payment for its current state.
 - Verify each delivery's signature, answer `2xx` within 10 seconds, then do the work.
 - Deliveries come at least once and in any order, so deduplicate them.
 - TetraFi withholds events about orders the endpoint's owner cannot read.
@@ -70,7 +70,7 @@ For an app's key, that is the workspace that owns the app, never a customer's. A
 
 ## Handle each event
 
-Each change arrives as `{id, type, occurredAt, data}`. Its `version` rises with each change: **a higher version means "read it again"**. Answer an event type you do not know with a `2xx`.
+Each change arrives as `{id, type, occurredAt, data}`. For orders, **a higher `version` means "read it again"**. Answer an event type you do not know with a `2xx`.
 
 **An ended order can send another event.** Even after `terminal` is `true`, a [late wallet payment](/trade/signing-steps#how-it-ends) can change an `unfilled` order to `filled`. A fee's dollar value can also arrive later, or the venue can correct or take back a fill. Its `version` rises again. Start what follows an order's end once, and **read the order again on every higher `version`** to keep its fills and fees right.
 
@@ -130,7 +130,9 @@ Each change arrives as `{id, type, occurredAt, data}`. Its `version` rises with 
 
 </Accordion>
 
-**To hear when money moves,** subscribe to `movement.updated`. It tells you when money arrives in one of your wallets, and each time a payment or a venue withdrawal changes status or gets a new transaction hash.
+**For payouts**, `treasury.payout.needs_checking` means the outcome is unknown. Read the payment. Don't pay again.
+
+**Coming soon:** `movement.updated` will cover company wallet transfers and crypto withdrawals from venue accounts.
 
 <Accordion title="What a movement.updated event tells you">
 
@@ -148,13 +150,14 @@ Each change arrives as `{id, type, occurredAt, data}`. Its `version` rises with 
 }
 ```
 
-- It names no amount or address. Read [`GET …/movements/{movementId}`](/api-reference/treasury/get-movement) for those and for the current status.
-- An event for a new transaction hash can repeat the last `status`.
-- Events of one movement can arrive in any order. A movement that `failed` can still turn `completed`, when its transaction is found later.
-- `kind` is `treasuryTransfer` (a payment from one of your wallets, or a deposit into one) or `venueWithdrawal` (a crypto withdrawal from a venue account). An API key's read answers `404` for a `venueWithdrawal`, so use the event's `status`.
+- The event has no amount, address or `version`. Its `status` is the status at `occurredAt`, not necessarily the current one.
+- Expect an event when TetraFi records a movement or its status changes. A new transaction hash can repeat the same `status`. Events can arrive out of order.
+- For a `treasuryTransfer`, read [`GET …/movements/{movementId}`](/api-reference/treasury/get-movement) for the current status. A payment can still turn up after a failure.
+- For a `venueWithdrawal`, check the withdrawal in the app. An API key can't read it through that route. `completed` means the venue broadcast the withdrawal, not that the recipient received it.
 - `direction` is `in`, `out`, or `within` when a wallet wraps or unwraps its own coin. `kind` and `direction` can gain values.
-- It needs Read treasury, and tells only of wallets and accounts the endpoint's owner can read. An app's own webhook cannot subscribe.
-- **Not every movement sends one.** Deposits into a venue account, bank transfers, an agent's payments for services, what a liquidity provider settles, and a deposit found more than a day late are only in [`GET …/movements`](/api-reference/treasury/list-movements).
+- An API key needs Treasury read. The endpoint's owner must be able to read the activity. An app's own webhook cannot subscribe.
+- **Not every movement sends one.** Personal transfers, bank transfers and deposits into venue accounts are excluded. A wallet deposit first recorded a day or more after it arrived sends no initial event. Later changes still count.
+- Check [`GET …/movements`](/api-reference/treasury/list-movements) for movements you can read. For venue deposits with an API key, use [deposit history](/trade/balances#deposits).
 
 </Accordion>
 

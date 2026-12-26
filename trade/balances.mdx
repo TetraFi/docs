@@ -16,9 +16,8 @@ import VenueConnection from '/snippets/samples/venue-connection.mdx';
 
 **In short**
 
-- One list shows what each wallet and venue (exchange) account holds. Reading never moves money.
-- The list shows TetraFi's last reading. It never asks a chain or venue.
-- An account TetraFi cannot read shows as unavailable, never as zero.
+- An API key reads stored balances for the wallets and venue accounts it can see. Reading never moves money.
+- A missing balance isn't zero. Check the age of each reading.
 - Credit and positions are in [the ledger](/trade/trade-history#read-the-ledger).
 
 **Needs:** Treasury read ([permissions](/authentication#choose-key-permissions)), and your `workspaceId` from [`GET /api/v1/me`](/api-reference/auth/get-current-credential). Paths are under `/api/v1/workspaces/{workspaceId}`.
@@ -27,35 +26,37 @@ import VenueConnection from '/snippets/samples/venue-connection.mdx';
 
 ## Every balance in one list
 
-Read [`GET …/balances`](/api-reference/treasury/list-balances). It returns one row per holding of an account, from TetraFi's last reading, and asks no chain or venue.
+[`GET …/balances`](/api-reference/treasury/list-balances) returns one row per holding. An API key doesn't trigger a refresh.
 
 | Field | Means |
 | --- | --- |
-| `asset` | The asset, whatever form it is held in. An account that holds BTC and WBTC has two rows, both `BTC`. |
-| `nativeAssetId` | The venue's or chain's own id for that form, such as `BTC` or `WBTC`. Before you add rows up, check it. |
-| `amount` | Everything held, spendable or not. |
-| `available` | What you can spend now, after open trades and withdrawals. `null` when TetraFi cannot state it yet, as just after a trade. `availableUnstated` says why. |
-| `locked` | The part of `amount` the venue or custodian itself holds back. `null` when it does not say. |
-| `freshness` | `fresh`, `stale` or `partial`. Treat an unknown value as `stale`. |
-| `valueUsd` | The value in US dollars. `null` without a reference price, never `0`. |
+| `asset` | BTC and WBTC both read `BTC`, on separate rows. |
+| `nativeAssetId` | The form held, such as `WBTC`. Check before adding rows. |
+| `amount` | Total in asset units. Negative means owed. |
+| `available` | Free amount, not permission to spend. `null` means unknown. |
+| `locked` | What the provider holds back. `null` if unreported. |
+| `freshness` | `fresh`, `stale` or `partial`. Treat unknown values as `stale`. |
+| `valueUsd` | US dollar value. Without a price, `null` unless the amount is zero. |
 
 <Accordion title="When available is less than amount">
-Something still open holds the difference: an order, a TWAP's remaining slices or a withdrawal. An order you just placed counts at once, before the venue shows it, so `locked` can still read `0`.
+An open order, a TWAP's remaining slices or a withdrawal can reduce `available`. An order you just placed counts before the venue shows it, so `locked` can still read `0`. Don't calculate `available` by subtracting `locked` from `amount`.
 
 For example, an account holds `0.90984732` BTC, and two TWAPs still have `0.0006` BTC each to sell. `available` reads `0.90864732`. Your open orders are at [`GET /api/v1/orders`](/trade/read-orders#list-your-orders), filtered by `status`.
 </Accordion>
 
 <Accordion title="When available is null">
-A `null` is not zero. You can still order: TetraFi checks the balance itself then, and refuses an order that falls short. Read the row again after `availableUnstated.expectedAt`, when the next reading should start. It is absent when unknown.
+Don't treat `null` as zero or spend against the total. Check the balance again.
+
+**Coming soon:** `availableUnstated` may explain why the amount is unknown. If it gives `expectedAt`, that's when the next read should start, not a promise that it will succeed.
 
 | `availableUnstated.cause` | Means |
 | --- | --- |
-| `withheldUntilRead` | Money moved on the account since the last reading: a fill, a transfer, an order placed or cancelled. |
+| `withheldUntilRead` | The balance may have changed. Wait for the next venue reading. |
 | `readDue` | The reading is old and the next one is not in yet. |
 | `readFailed` | The last read failed. `code` says why. |
 | `paused` | Your workspace paused reading this account. |
-| `notCurrent` | The key or settings changed, and no reading under them is in yet. |
-| `paymentUnproven` | The network has not confirmed a payment from this wallet yet. |
+| `notCurrent` | The account is inactive or the reading doesn't reflect the current key or settings. |
+| `paymentUnproven` | A payment marked complete still lacks network confirmation. Check the payment. Don't pay again. |
 | `notStated`, or a value you do not know | The reading does not say what is free. |
 </Accordion>
 
@@ -69,20 +70,19 @@ Filter with `asset`, `accountKind`, `accountId` and `network`. Page with `cursor
 
 <BalancesFilter />
 
-**An account TetraFi cannot read is in `unreachable`, never a zero row.** Show it as unavailable, not empty. Each entry names its `source` and a `reason`. The `source` is `wallets/…`, `venueAccounts/…` or `bankAccounts/…`. For about a minute after a TetraFi update it can be `balancesList`, `rebuildingAfterUpdate`: the page then has older rows or none. Read it again, and never take an empty page as zero.
+**Check `unreachable` even with rows.** A failed read can leave an older balance. Account gaps use `accounts/…`. Other sources include `accessSettings` and `balancesList`. For `rebuildingAfterUpdate`, read again.
 
 <BalancesUnavailable />
 
 ## Close a day
 
-`GET …/accounts/{accountId}/history?interval=day&from=2026-12-22T00:00:00Z` answers what a wallet or a venue account held at the end of each UTC day since `from`, up to 400 days back. One series per asset, network and `partKey`.
+`GET …/accounts/{accountId}/history?interval=day` returns daily balances for a wallet or venue account. Set `from` to a timestamp 1–400 days ago (default: 7). Include the previous day for the opening balance.
 
-- **A point's date is the day it closes.** Its `total` is that day's closing balance and the next day's opening one. Today's point is the balance so far.
-- **A day without a point was not read.** It is never a zero, and an earlier balance is not carried over it.
-- **Check your books against it.** The opening balance, plus what came in, minus what went out and the fees taken from the account, is the closing one. Leave out TetraFi's own fee (`platform`), which goes on your monthly statement. Take the money in and out from [`GET …/movements`](/api-reference/treasury/list-movements) and the [fills](/trade/trade-history#read-a-page).
-- `units` is `base` where a custodian counts in the asset's smallest unit. Divide those amounts by the asset's decimals.
+- **Use `total`** for the last known balance each UTC day. Today's is provisional. A missing point isn't zero.
+- Keep each combination of `seriesId`, `partKey` and `units` separate. For `base`, divide by 10 raised to the asset's number of decimal places. With six places, `1000000` means one unit.
+- Compare [movements](/api-reference/treasury/list-movements) and [fills](/trade/trade-history#read-a-page) with your books. Exclude fees billed on your statement. Don't subtract fees already in the price twice.
 
-A bank account keeps no history. An API key doesn't see bank accounts, so a bank account's id answers `404 ACCOUNT_NOT_FOUND`.
+An API key can't see bank accounts. Their ids return `404 ACCOUNT_NOT_FOUND`.
 
 ## List your exchange accounts
 
@@ -93,22 +93,22 @@ Read [`GET …/accounts?kind=venueAccount`](/api-reference/treasury/list-account
 | `accountId` (`acct_…`) | Balances and orders. |
 | `ref.resourceId` | The `venueAccountId` that deposit, settlement and credit reads take. |
 | `connections[]` | Its venue connections. |
-| `environment` | `production` is real money, the `networkClass` `mainnet` of a price or quote. `sandbox` and `testnet` are the venue's test sites, the class `testnet`. |
+| `environment` | `production` means real money. `sandbox` and `testnet` are for tests. Don't assume `unknown` is a test. |
 
 <VenueAccountsList />
 
 ## One exchange account
 
-Read `GET …/balances?accountId=acct_…`. It returns what the venue last reported, one row per asset, with `observedAt`. Only a signed-in member can read the venue live. A key sending `read=live` is refused `403 VENUE_PAYMENT_ACTION_MEMBER_SESSION_REQUIRED`.
+`GET …/balances?accountId=acct_…` gives each holding and its `observedAt` time. Only a signed-in member can request a live reading. With an API key, omit `read=live` to avoid `403 VENUE_PAYMENT_ACTION_MEMBER_SESSION_REQUIRED`.
 
 <VenueBalances />
 
 ### Deposits
 
-[`…/venue-accounts/{venueAccountId}/deposit-instructions`](/api-reference/venue-accounts/get-deposit-instructions) lists the asset and network pairs the account takes, in `options`. [`…/deposit-history`](/api-reference/venue-accounts/list-account-deposits) lists credited deposits.
+[`…/venue-accounts/{venueAccountId}/deposit-instructions`](/api-reference/venue-accounts/get-deposit-instructions) lists asset and network pairs in `options`. With an API key, omit all selectors. Only a signed-in member can request deposit details. [`…/deposit-history`](/api-reference/venue-accounts/list-account-deposits) lists credited deposits.
 
 <Accordion title="When the deposit history is empty">
-Empty `items` means no deposits only when `unreachable` is empty too. Otherwise its `reason` says why, such as `VENUE_ENDPOINT_UNAVAILABLE`.
+Check `unreachable` for pairs TetraFi couldn't read. Its `reason` can be `VENUE_ENDPOINT_UNAVAILABLE`. With no gaps, empty `items` means no credits in the stored reading for that period. Check `coverage` for each pair's read time and any later failure. An API key doesn't refresh the history.
 </Accordion>
 
 <Warning>
@@ -122,7 +122,7 @@ A venue that publishes no networks answers `options: []` and lists its assets in
 [`GET …/venue-connections/{connectionId}`](/api-reference/venue-connections/get-venue-connection) shows what the venue reported about the key. The answer never holds a secret.
 
 - **`capabilities`:** each permission's `status` and `reasonCode`, such as `PERMISSION_DISABLED`.
-- **`checks`:** whether trading, deposits and withdrawals work now.
+- **`checks`:** the last check for trades, deposits and withdrawals. An operation may be unchecked.
 
 Only a person in the app connects or replaces a connection. A key gets `403 ASSURANCE_REQUIRED`.
 
@@ -134,11 +134,12 @@ Only a person in the app connects or replaces a connection. A key gets `403 ASSU
 
 | Code | What it means and what to do |
 | --- | --- |
-| `400 BALANCE_LIST_QUERY_INVALID` | A bad parameter. Fix the one `details.field` names. |
-| `404 ACCOUNT_NOT_FOUND` | `accountId` names no account you can read. Send its `acct_…` id, not the venue account's own id. |
-| `409 VENUE_ACCOUNT_REVERIFY_REQUIRED`, `409 VENUE_ACCOUNT_REVOKED` | No current venue key reads the account. Reconnect it in the app. |
-| `409 VENUE_ACCOUNT_FUNDS_IN_WALLETS` | The money is in your own wallets. Read those. |
-| `503 INVENTORY_UNAVAILABLE` | A dependency was briefly unavailable. Retry shortly. |
+| `400 BALANCE_LIST_QUERY_INVALID` | Check the filter named in the message or error details. |
+| `404 ACCOUNT_NOT_FOUND` | Use a visible account's `acct_…` id. |
+| `409 VENUE_ACCOUNT_REVERIFY_REQUIRED` | Verify or replace the venue key. |
+| `409 VENUE_ACCOUNT_REVOKED` | Reconnect the venue account in the app. |
+| `409 VENUE_ACCOUNT_FUNDS_IN_WALLETS` | Read the linked wallets' balances. |
+| `503 INVENTORY_UNAVAILABLE`, `503 BALANCES_UNAVAILABLE` | Retry the read shortly. |
 
 Every other code: [Funding, balances and treasury](/reference/errors/funding-balances-and-treasury). Script: [balances](https://github.com/TetraFi/docs/blob/main/samples/http/balances.sh).
 
