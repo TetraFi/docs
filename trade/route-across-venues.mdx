@@ -36,7 +36,7 @@ Send [`{kind: "market", sell, buy, sellAmount, venues, slippageBps}`](/api-refer
 
 <Steps>
   <Step title="Place the sweep">
-    Send [`POST /api/v1/orders`](/api-reference/orders/place-market) with `{kind: "market", sell, buy, sellAmount, routing: "smart", timeInForce: "ioc"}`. Add one protection: `minReceive`, `maxPay` or `slippageBps` ([or two](#limit-the-whole-order)).
+    Send [`POST /api/v1/orders`](/api-reference/orders/place-market) with `{kind: "market", sell, buy, sellAmount, routing: "smart", timeInForce: "ioc"}`. You can add `minReceive` or `slippageBps` ([or both](#limit-the-whole-order)).
 
     To choose venues, add `filters: {venues: {include, exclude}}`. It takes `{"include": [...]}` or `{"exclude": [...]}`, by venue id ([which ids](/search/filter-and-sort#venues)).
 
@@ -68,6 +68,12 @@ Send [`{kind: "market", sell, buy, sellAmount, venues, slippageBps}`](/api-refer
 A sweep that fills part of the order ends `expired`, with its fills. A sweep that fills nothing ends `unfilled`.
 
 Your protection is all-in, prorated to the fill. If you sell 10 USDC for at least 9.98 USDT, a sweep spending 5 USDC delivers at least 4.99.
+
+<Accordion title="When protection stops a sweep">
+Say you want to buy three units on a pair with no market price. The book offers one unit each at 100, 104 and 108, with no fees. With no protection of your own and no workspace maximum, the [5% limit](/trade/slippage) is 105. The sweep can buy the first two units but not the third.
+
+Read `residual.reason` under `market` on the order check and at the top level on the order. `outsideCeiling` means the 5% limit stopped the sweep. `outsideProtection` means your protection or your workspace's maximum stopped it. Check what filled before ordering any of the rest.
+</Accordion>
 
 <span id="limit-the-whole-order" style={{ scrollMarginTop: '10rem' }}></span>
 <Accordion title="Limit the whole order">
@@ -132,9 +138,24 @@ None of these holds or sends anything. TetraFi admits the same `Idempotency-Key`
 | Code | What it means and what to do |
 | --- | --- |
 | `400 FOK_MULTI_VENUE_UNSUPPORTED` | Fill-or-kill needs one venue. You sent a sweep with `fok` or no `timeInForce`, or `fok` naming several accounts. Send `ioc`. |
-| `422 NO_ELIGIBLE_VENUE` | `details.reason` says why. `noExecutableSource`: nothing can fill now, and `details.excluded` gives each venue's `reason`. `nothingWithinLimit`: no venue is within your protection. Widen it, or retry. |
+| `422 NO_ELIGIBLE_VENUE` | Read `details.reason` and `details.excluded[]` as explained below. For `nothingWithinLimit`, widen your protection or retry. |
 | `409 VENUE_QUOTE_NOT_PRICED` | Without a quote, the venue has no price for your size. `details.cause` says why. |
 | `503 ORDER_BOOK_UNAVAILABLE` | TetraFi could not read its order book. Retry shortly with the same key. |
+
+<Accordion title="Why no venue qualified">
+For either of these values of `details.reason`, wait for the duration in `details.retryAfter` and send the same order again:
+
+- `poolPriceTooOld`: TetraFi could not get a fresh pool price or read the pool's price before the order.
+- `accountUnread`: TetraFi could not read a balance, a fee, a dollar price for a trading limit or the market price it checks a pool against.
+
+With `noExecutableSource`, nothing can fill now. Read each venue's `reason` and `detail` together. Look in `details.excluded[]` on a refusal or `excluded[]` on a check or an order.
+
+| `reason` | `detail` | What it means and what to do |
+| --- | --- | --- |
+| `outsideBound` | `priceImpact` | Your amount would move the price too far. Send less or set `minReceive`, or `maxPay` for an exact amount to buy. |
+| `sourceUnreadable` | `poolPrice` | TetraFi could not read the pool's price before the order. If the order was refused, try again shortly or set your own protection. |
+| `accountTradeLimit` | `noUsdPrice` | Your payment asset has no dollar price, so the account's dollar limit cannot be checked. Pay with an asset that has a dollar price or ask an admin to remove the limit. A smaller order won't help. |
+</Accordion>
 
 <Accordion title="Errors from a request TetraFi cannot route">
 | Code | What it means and what to do |
