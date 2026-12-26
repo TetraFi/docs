@@ -9,7 +9,7 @@ An order's lifecycle is the path it takes from the moment TetraFi accepts it unt
 
 **In short**
 
-- An order is final when its `terminal` field reads `true`. Execution and settlement are then both done.
+- `terminal: true` means the order has ended. It does not stop a transaction your wallet can still send.
 - Watch `terminal`, never `status`. A filled order that is still settling reads `filled` while `terminal` is still `false`.
 - Until the order is final, read it again. Its `next` field says when, or what to do.
 - To act on an order, [read and list](/trade/read-orders) it, [cancel](/trade/cancel-order) or [adjust](/trade/adjust-order) it. After a timeout, [retry and recover](/trade/orders) it without ordering twice.
@@ -63,20 +63,21 @@ flowchart TD
 | `reviewRequired` | A person must review it, or it is on hold. `substatusMessage` says who to contact. |
 | `outcomeUnknown` | Being reconciled; it may have filled. Never order again. |
 | `filled` | Executed in full. From a venue balance, final at once (`settlementStatus` `settled`); on credit, final only when its window settles (`awaitingWindow` until then), or `failed`. |
-| `unfilled` | Nothing traded. It did not fill, or TetraFi never sent it. |
-| `refused` | A pre-trade check refused it before anything was sent. |
+| `unfilled` | The order has no recorded fill. It may never have been sent. On chain, check for a [late payment](/trade/signing-steps#how-it-ends) before trying again. |
+| `refused` | A check stopped the order before it was sent, or a venue refused the first attempt on a route. |
 | `cancelled` | It was cancelled before it was sent, or while it worked. What filled stays filled. |
 | `expired` | A resting order reached its end time, or an `ioc` order ended part unfilled. What filled stays filled. |
 | `failed` | **Not proof nothing traded**: read the fills and the trade's `settlement.failureReason` ([Read one trade](/trade/trade-history#read-one-trade)). |
 | `refunded` | Your funds were returned. |
 
-To trade again, order a new quote.
+Before placing an on-chain order again, check your wallet, `operation.steps[].review` and the order's [token approvals](/trade/cancel-order#when-a-token-approval-stays-open). Even if `next.kind` is `requote`, discard signed transactions you have not sent. If you sent one, wait for its outcome or you could pay twice.
 
 <Accordion title="Partial fills, unsent and refused orders, and on-chain orders">
 
 - **Partial fill.** Read `filledQuantity` and `remainingQuantity`. If the rest ends unfilled, the order reads `cancelled` or `expired` and keeps its fills.
-- **Never sent, or refused.** The order's `endReason` is the code that says why. Look it up in [Error codes](/reference/error-codes): it says what to do next.
-- **On-chain.** An on-chain Basic order reads `status: working` before it signs. An on-chain swap that was never sent reads `notSentReason: ON_CHAIN_UNSENT`. If its approval was already mined, the order keeps that approval's network fee.
+- **Never sent, or refused.** `endReason` says what ended the order. Check `refusalCode` and `refusalDetailCode` when present. For example, `VENUE_ORDER_NOT_SENT` alone does not tell you what stopped the trade.
+- **On-chain.** Under `operation.dispatch`, `outcomeCode: notSent` describes the trade, not every wallet step. With `notSentReason: ON_CHAIN_UNSENT`, check `notSentCause` when present. `SIGNING_STEP_EXPIRED` means the signing deadline passed, `SIGNING_STEP_DECLINED` means the signer declined, and `ORDER_CANCELLED` can mean a cancel closed the step.
+- **After approval.** `ONCHAIN_RUN_ENDED_AT_APPROVAL` means the approval was mined but TetraFi never asked the wallet for the trade. The approval can still be open, and you still pay its network fee. For a route across networks, check `parts[].detail.sourceLeg.review` for a late deposit.
 
 </Accordion>
 
@@ -94,14 +95,15 @@ To trade again, order a new quote.
 
 ## While it is not final
 
-Read `next` to learn what to do. It is present only while there is something to do.
+Read `next` to learn what to do. Check it even after an order ends: `wait` or `contact` can mean a wallet transaction is still under review.
 
 | `next` | What to do |
 | --- | --- |
 | `next.kind: "wait"` | Read it again after `retryAfter`, an ISO 8601 duration such as `PT15S`. |
-| `next.kind: "tokenApprovalOpen"` | Nothing was traded, but the order's token approval is still set, so its amount stays held. Read it again after `retryAfter`, or [have the wallet asked now](/trade/cancel-order#when-a-token-approval-stays-open). |
+| `next.kind: "tokenApprovalOpen"` | The approval is still open, so the funds stay on hold. Read the order again after `retryAfter`. If `next.choices` includes `retry`, you can [ask the wallet to revoke the approval](/trade/cancel-order#when-a-token-approval-stays-open). |
 | `next.kind: "contact"` | A person has to look at the order: contact support with `reference`. |
 | `next.kind: "sign"` | Your own wallet signs `next.step` (its `stepId`, `legId` and `signer`): [Sign with your own wallet](/trade/sign-with-your-own-wallet#submit-a-step). |
+| `next.kind: "approve"` | The wallet's owners must approve the step at `next.approvalUrl` before `next.signBy`. |
 
 Without `next`, read the order again when a [webhook](/trade/webhooks) says it changed.
 
@@ -118,7 +120,7 @@ These fields sit beside `status` and never change it.
 | `refused` | It was refused. |
 | `unresolved` | The venue's answer could not be read back. |
 
-**`review`.** TetraFi flagged the order for a person to check with the venue. Its `reason` says why: for example `venueOrderMissing`, `fillUnreconciled` (an unexpected fill), `fillVoided` (the venue took back a trade it had reported; `GET /orders/{orderId}/fills` lists it with `voided`), `fillUnconfirmed` (the venue has not confirmed that an earlier try filled nothing; nothing more is sent, and the order goes on, or ends as you asked, once it does), `holdUnsettled` or `other`. The set is open: read an unknown value as `other`. Never place an order again while it is under review: it may still fill. Meanwhile an adjust answers `409 ORDER_UNDER_REVIEW`. A cancel is never refused.
+**`review`.** TetraFi flagged the order for a person to check with the venue. Its `reason` says why: for example `venueOrderMissing`, `fillUnreconciled` (an unexpected fill), `fillVoided` (the venue took back a trade it had reported; `GET /orders/{orderId}/fills` lists it with `voided`), `fillUnconfirmed` (the venue has not confirmed that an earlier try filled nothing; nothing more is sent, and the order goes on, or ends as you asked, once it does), `holdUnsettled` or `other`. The set is open: read an unknown value as `other`. Never place an order again while it is under review: it may still fill. Meanwhile an adjust answers `409 ORDER_UNDER_REVIEW`. A [cancel](/trade/cancel-order#cancel-one-order) can still be refused, for example if the venue is reviewing the order.
 
 - `strayOrderFilled` in `review.reason` or `review.otherReasons`: the venue reported a fill that your order may not count. [Check `foundOrders`](/trade/read-orders) before trading again.
 - `stopLost`: check the venue for a [replacement that may still be working](/trade/adjust-order#check-it-worked). Read [`review.newStop`](/trade/stop-orders#replace-a-lost-stop) on the lost stop before placing another.
@@ -170,7 +172,7 @@ Settlement is never a `status`. Read `settlementStatus` for where settlement sta
 | Field | What it says |
 | --- | --- |
 | `settlementStatus` | Where settlement stands on a `mode: "basic"` order: `settled`, `awaitingWindow`, `failed`, and more. It covers all the order's trades and reads the one furthest from settled, so `settled` means every trade is. `unknown`: a fill is still being read, or the venue records no settlement terms. Absent until something fills. |
-| `settlesBy` | The latest time the order settles, or can no longer execute under its terms. For an on-chain Basic swap, it is the last wallet step's send-by time. |
+| `settlesBy` | The latest time the order settles or can execute under its terms. For an on-chain Basic swap, this is the last wallet step's send-by time. It does not guarantee that the network will reject a late transaction. |
 
 - `settlesBy` reads `null` when no time is recorded, for example for an exchange account trade or a same-chain DEX swap.
 - While an order is open, `settlementStatus` covers only what has filled so far.

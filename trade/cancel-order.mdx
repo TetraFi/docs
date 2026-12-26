@@ -19,7 +19,7 @@ You stop an order you no longer want, or settle a two-leg route that stopped hal
 **In short**
 
 - A working limit order stops once the venue confirms. A fill that arrives first wins.
-- An order already sent, moved or ended cannot be cancelled. TetraFi never refunds by cancelling.
+- A cancel cannot undo a payment or revoke a token approval. [Check what your wallet still allows](#when-a-token-approval-stays-open).
 - To change an order instead, [adjust it](/trade/adjust-order).
 
 <View title="With the API" icon="code">
@@ -30,12 +30,14 @@ Send [`POST /api/v1/orders/{orderId}/cancel`](/api-reference/orders/cancel-order
 
 | The order is | What happens |
 | --- | --- |
-| A working limit order | It answers at once with `pendingAction: "cancel"`, then reads `cancelled` once the venue confirms. A fill that arrives first wins. |
-| Never sent | It is withdrawn at once. A Basic venue trade is sent as soon as it is placed, so this is mostly an order waiting for a pay-in. |
-| Sent, moved or ended | You get `409 ORDER_NOT_CANCELLABLE`. TetraFi never refunds by cancelling. |
+| A working limit order or a market order with `timeInForce: gtd` | It answers at once with `pendingAction: "cancel"`, then reads `cancelled` once the venue confirms. A fill that arrives first wins. |
+| Waiting for a pay-in | TetraFi withdraws it at once if no funds have moved. |
+| Waiting for your wallet to sign the trade | You can cancel the open step even after the token approval is mined. The wallet can still send the trade. Reject the prompt in your wallet and [check the order](/trade/signing-steps#how-it-ends). Cancelling does not undo the approval or stop a step that takes it back. |
+| Waiting for the wallet's owners | `202` means TetraFi has asked to withdraw the request. Check `parts[].approvalWithdrawal.status`. With `providerMaySend`, decline it at the wallet provider. With `tooLate`, the part goes ahead. |
+| A one-time trade already sent, or an order that ended | You get `409 ORDER_NOT_CANCELLABLE`. TetraFi never refunds by cancelling. |
 | Split over several venues, and every part has just ended | You get `409 ORDER_NOT_CANCELLABLE` with `details.reason` `lastPartEnded`. The order's own result follows, usually within a second. |
 
-A cancel works even on a frozen workspace, a paused account and an order under review ([`review`](/trade/order-status#while-it-is-not-final)).
+You can ask to cancel even on a frozen workspace or a paused account. If the venue is already reviewing the order, `409 ORDER_NOT_CANCELLABLE` with `details.reason: venueReviewing` means you must wait for its answer.
 
 <RequestHelper />
 
@@ -121,9 +123,9 @@ If the network still has not taken a sent unwrap a day after the swap, `choices`
 
 ### When a token approval stays open
 
-An order can stop before anything is traded with the token approval made for it still set. At a venue that can use an approval by itself (Relay, for example), the order keeps its amount held until your wallet takes the approval back. TetraFi asks the wallet for that at most three times a day. Once those are used up, the order's `next` has the kind `tokenApprovalOpen`, and the order ends by itself, not sent, once the approval is back at zero.
+Cancelling an order does not revoke a token approval on the network. A venue such as Relay can take the money with that approval alone. If `operation.dispatch.uncertainCode` is `ALLOWANCE_CLOSES_EXHAUSTED`, the order is still open and the funds stay on hold. TetraFi could not ask the wallet to revoke the approval, or the requests failed or went unsigned. TetraFi asks automatically up to three times in 24 hours. Follow `next`. With `next.kind: tokenApprovalOpen`, the order ends by itself once the wallet takes the approval back and TetraFi confirms no payment went through.
 
-`next.asksAgainAt` is when TetraFi asks again by itself. It is absent when TetraFi asks no more: then `next.cause` carries the code of what stops it. To have the wallet asked at once, call `POST …/retry` with no body, or `retryOrder(orderId)`, when somebody is there to sign: one call asks once. If that request ends unsigned or its transaction fails, wait until `next.retryAt` before the next call: five minutes at first, and longer each time.
+`next.asksAgainAt` is when TetraFi asks again by itself. It is absent when TetraFi asks no more: then `next.cause` carries the code of what stops it. When `next.choices` includes `retry`, call `POST /api/v1/orders/{orderId}/retry` with no body and a new `Idempotency-Key` to ask the wallet once more. `202` means TetraFi asked, not that the wallet revoked the approval. If that request ends unsigned or its transaction fails, wait until `next.retryAt` before the next call: five minutes at first, and longer each time.
 
 When the wallet can't be asked now, the call answers `409 ROUTE_NOT_HELD`, and `details.reason` says why: `requestOpen` (the wallet is already being asked), `approvalInUse` (another order of the wallet still uses the approval), `askedLately` (the request you asked for just ended; `details.retryAt` says when the next is possible), `signerLeft` (only whoever placed the order signs for its wallet, and they can no longer trade here) or `placerSignsIn` (only whoever placed the order signs for its wallet, and the sign-in they placed it in has ended: they sign in and ask themselves).
 
@@ -135,13 +137,16 @@ With `next.cause` `CLOSE_SIGNED_BY_CLIENT_ONLY` nobody is left to ask: `choices`
 
 After a day, or when nobody is left to ask, `next` also carries a `reference` for support.
 
-An order that has already ended untraded can leave its approval open too, on a wallet whose owners approve each transaction. `GET /orders/{orderId}/token-approval` then says in `askOwners` whether they can be asked to take it back (`possible`), and in `askOwnersFrom` from when. The same `POST …/retry`, with no body, asks them: one owner signs, the approval goes to zero, and the order stays as it ended. A new order that needs the approval waits meanwhile, at most five minutes. A refused call can also name `tetrafiCloses` (TetraFi takes it back by itself), `walletSigns` (whoever holds the wallet does it there), `ownersTogether` (no owner can sign alone), `ownersNotReady` (the wallet's setup is missing something) or `mayStillLand` (a transaction of the order may still take effect). Where the holder or the owners take it back in the wallet itself, the check above comes first.
+An order that has already ended untraded can leave its approval open too, on a wallet whose owners approve each transaction. `GET /orders/{orderId}/token-approval` then says in `askOwners` whether they can be asked to take it back (`possible`), and in `askOwnersFrom` from when. The same `POST …/retry`, with no body, asks them to revoke the approval. Any one owner can sign. The order stays ended. Check the approval again to see whether the transaction went through. A new order that needs the approval waits meanwhile, at most five minutes. A refused call can also name `tetrafiCloses` (TetraFi takes it back by itself), `walletSigns` (whoever holds the wallet does it there), `ownersTogether` (no owner can sign alone), `ownersNotReady` (the wallet's setup is missing something) or `mayStillLand` (a transaction of the order may still take effect). Where the holder or the owners take it back in the wallet itself, the check above comes first.
 
-Before you place an order that ended untraded again, read `GET /orders/{orderId}/token-approval?read=live`: a venue that still holds its approval could take the amount a second time. It lists every approval the order made, and those its route parts made under orders of their own (`partId` names the part).
+On a **working order that needs a token approval**, `POST …/retry` can do the opposite: it asks for approval to spend again. Check `parts[].detail.allowanceLeft` and `allowanceCode` first. If `allowanceCode` is `ONCHAIN_APPROVAL_UNREAD`, read the order again. Do not use `retry` to revoke that approval.
 
-- **Place it again** when every approval is `closed`, or when the call answers `404 TOKEN_APPROVAL_NOT_FOUND`: the order made none.
-- **Don't place it again** while any approval has another `status`, one you don't know included. `open` still allows the amount in `remaining`, `mayHaveBeenUsed` means the amount may already have been taken (ask support first), and `unread` means the network could not be read, never that nothing is left.
-- **Read it again** on `503 TOKEN_APPROVAL_UNAVAILABLE`. With `details.reason` `partOutcomeUnknown` or `approvalStillToCome`, another approval may still come.
+Before placing an unfilled order again, [check for a late payment](/trade/signing-steps#how-it-ends). Then read `GET /api/v1/orders/{orderId}/token-approval?read=live&limit=100` without `part`. Check `readAt`: `read=live` can reuse a network reading less than two seconds old. Without it, a reading can be up to ten minutes old. Follow `nextCursor` until it is `null`. Approvals can change position between pages.
+
+- **Check the whole order.** Wait until every approval is `closed`, including those with a `partId`. For a route part, use `parts[].detail.childOrderId` if present to read that order's approvals. The parent order shows no wallet or transaction to sign for that part. Only `404 TOKEN_APPROVAL_NOT_FOUND` without `part` means TetraFi found no approvals for the whole order. `404 ORDER_NOT_FOUND` tells you nothing about approvals.
+- **Don't place it again** with any other `status`, even one you don't know. `replaced` can still let the venue collect the first payment. With `notRevoked`, nothing is left but TetraFi has not seen the wallet set the approval to zero. The venue may have used it. With `mayHaveBeenUsed`, ask support first. With `unread`, check the wallet's transfers and read again. A missing `remaining` does not mean zero.
+- **To revoke** an `open` approval with `revocableBy: yourWallet`, sign and send the transaction in `nextActions` from that wallet. Read again with `read=live` until `closed`. Do not sign `nextActions` on a `closed` approval to revoke it: that transaction would restore a previous approval. If `tradeShown` is `true`, do not send the trade from the quote.
+- **Wait** on `503 TOKEN_APPROVAL_UNAVAILABLE`. Try again in two minutes for `details.reason: partOutcomeUnknown`, when the order moves on for `approvalStillToCome`, or shortly otherwise. Do not place the order again while the answer is unknown.
 
 <Accordion title="More examples: a cancel sent again, a refused cancel">
   A cancel sent again under its own key answers the order as it stands now and cancels nothing twice; the SDK reads it as `replayed`:
@@ -159,7 +164,8 @@ Read the order. It reads `cancelled` once the venue confirms. Until then, `pendi
 
 | Code | Why, and what to do |
 | --- | --- |
-| `409 ORDER_NOT_CANCELLABLE` | The order was already sent or ended. `details.status` and `details.reason` say which. Nothing changed. |
+| `409 ORDER_NOT_CANCELLABLE` | Read `details.status` and `details.reason` if present. `closesByItself` means TetraFi is checking that no trade followed the token approval. Read the order instead of cancelling again. `expectedEndAt` is an estimate. |
+| `503 SIGNING_STEP_UNAVAILABLE` | The cancel may have closed your signing step. Read the order before trying again. |
 | `409 ORDER_IN_PROGRESS` | You cancelled by `clientOrderId` while its placement is still admitted. Cancel again after `Retry-After`. |
 
 Every other code: [Error codes](/reference/error-codes).

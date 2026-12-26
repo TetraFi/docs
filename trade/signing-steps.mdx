@@ -24,6 +24,7 @@ The paying wallet decides who signs, and the quote's `signing.mode` tells you:
 | --- | --- |
 | `you` | You, for an address TetraFi cannot sign for. |
 | `tetrafi` | TetraFi, for an organisation wallet granted to your key. |
+| `owners` | The wallet's owners approve the trade or each step. When `next.kind` is `approve`, `next.approvalUrl` leads to the request. |
 
 <Accordion title="Naming the wallet, and every signing party">
 - **Naming the wallet:** a `source.tradingWallets` entry is `{wallet, signer?}`. Leave `signer` out to follow the wallet. `signer: "you"` on a wallet TetraFi could sign answers `SIGNING_WALLET_UNSUPPORTED`.
@@ -91,7 +92,7 @@ With `buyAmount`, Uniswap answers with a `maxPay`; the others read `unavailable`
 - **One order at a time per network:** a second order on the same network is refused while the first one holds the wallet.
 
 <Accordion title="Why a wallet takes one order at a time">
-Each step pins the wallet's next nonce, so another order is refused 409 `SIGNING_WALLET_BUSY` (`details.orderId` names the holder) and its quotes read `next.kind` `walletHeld`, with `freesAt` when the time is known. After an unsigned step's `signBy`, the hold lasts until finality shows the nonce did not move, about 20 minutes.
+Each step pins the wallet's next nonce, so another order is refused 409 `SIGNING_WALLET_BUSY` (`details.orderId` names the holder) and its quotes read `next.kind` `walletHeld`, with `freesAt` when the time is known. For an unsigned trade step, TetraFi waits for the network to confirm that nothing was sent. This usually takes 15 to 20 minutes after `signBy` on Ethereum. An unanswered approval can end sooner.
 </Accordion>
 
 <Accordion title="Which wallets a key or a member may sign with">
@@ -104,26 +105,33 @@ Each step pins the wallet's next nonce, so another order is refused 409 `SIGNING
 
 TetraFi relays nothing when your nonce or allowance changed since the quote, or your `minReceive` changes the transaction. The order then opens with a fresh first step in `next`.
 
+**Before you order again**, check your wallet and `operation.steps[]`, even if `terminal` is `true` or `next.kind` is `requote`. If `walletMayStillSend` is `true`, reject the old request in your wallet. Discard any signed transaction you have not sent. If you sent one, wait for its outcome. Check [every token approval](/trade/cancel-order#when-a-token-approval-stays-open) too.
+
+Read each step's `review`. If `next.kind` is `wait`, read the order again after `next.retryAfter`. If it is `contact`, give support `next.reference`. Do not order again while a payment is under review.
+
 <Accordion title="How the order reads after each outcome">
 | What happened | How the order reads |
 | --- | --- |
-| Unsigned by `signBy`, nonce unmoved at finality | `unfilled`, `operation.dispatch.outcomeCode: notSent`; a mined approval stays |
-| Trade step declined, or the order cancelled while it was open | Step `closing`, and the order may read `outcomeUnknown`: you still hold the draft. `unfilled` at finality past `signBy`, about 20 minutes (`expectedEndAt`). A declined approval ends at once |
-| Transaction reverted | Step `reverted`; order `unfilled` or `failed`, with the venue's reason |
-| Network refused it (fee too low, no gas) | Step reopens with a new `stepId` in `next`: sign again |
-| Network dropped it, with no time left to sign again | `outcomeUnknown`, amount held, while the signed trade can still be mined. `unfilled` once its call's own deadline passed (Uniswap) or another transaction used the nonce (`review.heldCause: nonceUnusedNoDeadline`). **Don't trade again first.** To end it, send any transaction at that nonce, both fees 10% higher |
-| Ended, but the network can still take a signed trade | `unfilled`, with `review.reason: mayStillMine` on the step and `next.kind: wait`. The wallet stays held for this order. **Don't trade again**: read the order until `next.kind` is `requote` |
-| That trade was mined after the order ended | `review.reason: lapsedButMined` with its `txHash`, and `next.kind: contact`. Your wallet made the trade: book it from the transaction. [Trade history](/trade/trade-history) marks it `minedAfterEnded` |
-| Another transaction took the pinned nonce | `unfilled`, `outcomeCode: nonceUsedElsewhere` |
-| Workspace stopped unapproved-wallet trading mid-order | Next step refused `SIGNING_WALLET_NOT_ALLOWED`; `unfilled`, `outcomeCode: notSent` |
+| Trade step unsigned, declined or cancelled | While the step is `closing`, the order can read `outcomeUnknown` with no `next`. TetraFi holds the funds and wallet until the network confirms what happened after `signBy`. `expectedEndAt` is an estimate. If your transaction goes through meanwhile, the order can continue. |
+| Approval declined or missed | The order normally ends at once. An approval your wallet sent can still take effect. If the venue can spend it directly, the order may stay open until the wallet takes it back. |
+| Your wallet approved a different amount | Check `approvedInstead` on the step and `operation.dispatch.notSentCause` on the order. `SIGNING_APPROVAL_TOO_LOW` means the approval was too small. `SIGNING_APPROVAL_LOWERED` means it no longer covered the trade when TetraFi checked again. A larger approval can let the trade proceed and leave the excess open. |
+| Your wallet changed a Relay approval | Relay can take payment with the approval alone. TetraFi accepts only the exact amount on an open step. If it finds a changed, nonzero approval while closing the order, it asks the wallet to revoke it instead of trading. A change mined in time can give `notSentCause: SIGNING_APPROVAL_CHANGED`. A late one can leave `QUOTE_EXPIRED_AFTER_APPROVAL` instead. |
+| Transaction reverted | Step `reverted`. Read the order for the outcome and check for any approval left open. |
+| Network refused it (fee too low, no gas) | If `next` asks for a new `stepId`, sign that step. Otherwise wait for the earlier transaction's outcome. |
+| The network may still accept the signed trade | `review.reason: mayStillMine` can appear before or after the order ends. Wait. With `review.heldCause: nonceUnusedNoDeadline`, the trade has no deadline. To stop that signed transaction, use its nonce for another transaction and wait for confirmation. |
+| A step was mined after the order ended | `review.reason: lapsedButMined` does not prove a fill. A late approval may only set an allowance. If `review.movesFunds` is `true`, the step can pay the venue. Follow `next` and check the wallet before placing another order. |
+| A late deposit reached the bridge | `review.reason: lateDepositFollowed` means TetraFi is checking the delivery or refund. Do not send another deposit. A confirmed delivery or swap can change the order to `filled`. For a refund, check `operation.dispatch.refund`. |
+| Another transaction took the pinned nonce | Check `review.txHash` when present. With `review.reason: otherTransactionPaid`, tokens left your wallet. With `nonceUsedElsewhere`, TetraFi cannot tell whether that transaction was your trade. Wait for the review. |
+| Workspace stopped unapproved-wallet trading mid-order | With `SIGNING_WALLET_NOT_ALLOWED`, the order ends without a send unless the step already took an answer. Read the order before trying again. |
 </Accordion>
 
 <Accordion title="Step history, confirmations and late answers">
-  - **History:** the order reads `clientSigned` and lists every step in `operation.steps`, whoever signs it, with its `status` (`pending`, `sent`, `mined`, `reverted`, `refused`, `closing` or `lapsed`) and `txHash` (always with `network`). `order.updated` fires whenever `next` changes ([Webhooks](/trade/webhooks)).
+  - **History:** read `operation.steps` for each step's `status` (`pending`, `sent`, `mined`, `reverted`, `refused`, `closing` or `lapsed`), `network` and `txHash` when available. In [trade history](/trade/trade-history), `lifecycleStatus.primary.key` can read `mayStillMine` or `minedAfterEnded` even while the order reads `unfilled`.
   - **Open values:** every set is open; treat an unknown value as other. Examples: `summary.purpose` `tokenApproval`, `venueFill` or `bridgeDeposit`; `authority.kind` `browserWallet`, `headlessGrant` or `ownerCeremony`; a `GRANT_CAP_EXCEEDED` refusal's `cap` `perTrade` or `daily`.
-  - **Confirmations:** the next step opens once the previous one has 1 confirmation with a status-1 receipt.
-  - **Finality:** a terminal outcome is never delayed for finality nor rewritten; a receipt that later changes raises a review item.
-  - **Late answers:** after `signBy`, a matching transaction mined at the pinned nonce is adopted as the step.
+  - **Confirmations:** a successful approval does not guarantee a trade. Sign only the step `next` asks for. If the contract can take payment with the approval alone, check the wallet's transfers even after the allowance reaches zero.
+  - **Late payment:** on an approval step, `review.txHash` beside `review.moved` identifies the payment, not the approval. `review.moved` gives the `asset`, `amount`, block time `at` and, when known, `approvalTxHash`. It covers one payment, not a total. An amount of `"0"` means someone else paid this one. Neither zero nor a missing `moved` proves that nothing left your wallet. Check its transfers.
+  - **Count once:** `review.alsoNamedBy` lists other orders under review for the same transaction. Count that transaction only once. After a late delivery or refund, `lateWatch.foundTxHash` identifies the original transaction when available.
+  - **Late answers:** a matching transaction can become the order's trade while the step is closing. After the order ends, check the review instead. `lateWatch.nonceUsedAt` alone does not rule out the wallet sending the trade at a different nonce.
 </Accordion>
 
 ## What comes next
@@ -131,7 +139,6 @@ TetraFi relays nothing when your nonce or allowance changed since the quote, or 
 These are planned, not available yet. **Build for them now:** ignore a value you do not know, expect several entries in `signing.signers` and `operation.steps`, and follow the order until `terminal` is `true` ([Designed to grow](/reference/conventions#designed-to-grow)).
 
 <Accordion title="What is planned">
-- **People approve one trade:** `signing.mode` `owners` or `custodian`; the order's `next.kind` is then `approve`, with an `approvalUrl`.
 - **More step types:** Solana, Tron and Bitcoin (PSBT) steps, smart-account user operations and batches.
 - **Custody accounts** TetraFi signs for, and broker trading for a client (`onBehalfOf`).
 - **Multi-leg routes:** steps signed by different parties (`signer` `venue` too), one signature covering several legs (`covers`).

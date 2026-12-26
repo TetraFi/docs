@@ -43,7 +43,7 @@ keywords: ["own wallet", "self-custody", "external wallet", "link", "Linked", "N
 
 ## Check it worked
 
-The order ends like any other. Each signed transaction's hash is under `operation.steps`. A trade takes an approval step first when the venue's allowance is short. Each approval covers only the amount of its trade, so expect both steps each time.
+Check `operation.steps` for the transactions your wallet sent. If the venue needs a token approval, leave the amount unchanged. If the step has `approvedInstead`, check `approvedInstead.approved` against `summary.pay`. `approvedInstead.noLimit: true` means the contract can take any amount. Even a filled order can leave an [open approval](/trade/cancel-order#when-a-token-approval-stays-open).
 
 ## Submit a step
 
@@ -54,16 +54,16 @@ Step 1 goes in the order as `firstStep`. Send every later step to [`POST /api/v1
 | `signedTransaction`, with `raw` | Checks it against the step and relays it to the public mempool. If it stalls, [send it again with a higher fee](#a-transaction-that-stalls). |
 | `signature`, with `signature` | For a message step such as `typedData`: checks it recovers to the step's `from`. |
 | `transactionHash`, with `txHash` | Step endpoint only: you broadcast it, TetraFi checks it on-chain. Browser wallets use this. |
-| `declined` | Step endpoint only, before `signBy`: closes the step. The order ends `unfilled` once the network proves nothing was sent ([How it ends](/trade/signing-steps#how-it-ends)). |
+| `declined` | Step endpoint only, before `signBy`: closes the step. Reject the request in your wallet too. A transaction you already sent can still go through ([How it ends](/trade/signing-steps#how-it-ends)). |
 
-**Sign before `signBy`.** After it, TetraFi answers a signed step or a decline with `410 SIGNING_STEP_EXPIRED` and relays nothing. It still takes a matching `transactionHash` ([How it ends](/trade/signing-steps#how-it-ends)).
+**Sign before `signBy`.** After it, TetraFi answers a signed step or a decline with `410 SIGNING_STEP_EXPIRED` and relays nothing. If you already sent the transaction, report its hash with `kind: transactionHash`. For a matching transaction on a closed step, TetraFi records the hash and returns `409 SIGNING_STEP_NOT_OPEN` with `details.reason: answerNotRelayed`. The network decides whether the transaction goes through.
 
 ## A transaction that stalls
 
 - **Speed it up.** Sign the same step again with the same nonce and both `maxFeePerGas` and `maxPriorityFeePerGas` at least 10% higher: networks drop a smaller raise. Submit it to the same step. Whichever copy is mined is the order's transaction.
-- **Give it up.** A signed transaction can be mined until its nonce is used, even if the network seems to have dropped it. Send another transaction with that nonce from your wallet, such as zero coins to yourself. Once that one is final, the order ends `unfilled` and releases the wallet. A trade whose own deadline has passed also ends by itself.
+- **Give it up.** A signed transaction can still be mined even if the network seems to have dropped it. To stop that copy, send another transaction with the same nonce from your wallet. Check which transaction went through. Reject any old prompt too: the wallet may still send the trade at a different nonce.
 
-Until then the order stays open and holds the wallet on that network, so no other order can spend the same money.
+The order can end while the network can still take a payment. [Check the step's review](/trade/signing-steps#how-it-ends) before you trade again.
 
 <span id="errors-you-may-see" />
 ## If it fails
@@ -72,18 +72,21 @@ Until then the order stays open and holds the wallet on that network, so no othe
 
 | Code | What it means and what to do |
 | --- | --- |
-| `422 SIGNING_STEP_MISMATCH`, `SIGNED_BYTES_MISMATCH` | The signed step differs from the one issued; `details.field` says where (`chainId`: signed for another network; `gas`: a gas limit far from the network's estimate). Sign it unchanged. |
+| `422 SIGNING_STEP_MISMATCH`, `SIGNED_BYTES_MISMATCH` | The signed step differs from the one issued; `details.field` says where (`chainId`: signed for another network; `gas`: a gas limit far from the network's estimate). If `details.mayAlreadyBeSent` is `true`, check that transaction first. Do not sign again while it could still go through. |
+| `403 SIGNING_STEP_REFUSED` | Read the order first. If `details.reason` is `ALLOWANCE_CLOSED_BY_ANOTHER_TRADE`, get a new quote. With `ALLOWANCE_NEEDED_BY_ANOTHER_TRADE`, wait until that trade ends before you request one. |
+| `409 SIGNING_TRANSACTION_NOT_CONFIRMED` | Report the same hash again after `details.retryAfterMs` milliseconds. Do not sign again. |
+| `422 SIGNING_APPROVAL_TOO_LOW` | The approval you sent was mined for less than the trade needs. Compare `details.approvedAmount` with `details.amount` when present. The order ends without a trade, but the smaller approval can stay open. [Check it before trying again](/trade/cancel-order#when-a-token-approval-stays-open). |
 | `422 SIGNED_FEE_OVER_CAP` | The signed gas limit times max fee is above three times the network's estimated fee. The step stays open until `signBy`, because whoever holds the signed transaction can still have it mined. Sign the same step again with a lower fee and the same nonce. |
-| `410 SIGNING_STEP_EXPIRED` | Past `signBy`. Quote again. |
-| `409 SIGNING_STEP_PRICE_MOVED` | The price passed your `minReceive` or `maxPay`. Quote again. |
+| `410 SIGNING_STEP_EXPIRED` | Past `signBy`. Discard any signed transaction you have not sent. If you sent it, wait for its outcome before trading again. |
+| `409 SIGNING_STEP_PRICE_MOVED` | The price passed your `minReceive` or `maxPay`. At placement, get a new quote. At a later step, decline it if you have not sent it. Check the order before trading again. |
 | `409 QUOTE_ALREADY_ORDERED` | This quote has an order (`details.orderId`). Read it; never order again. |
-| `409 SIGNING_STEP_NOT_OPEN` | Already answered, or no longer awaited. Read the order for its next step. |
-| `409 SIGNING_TRANSACTION_REJECTED` | The network refused it. Sign the reopened step (new `stepId`, same nonce). |
+| `409 SIGNING_STEP_NOT_OPEN` | TetraFi no longer takes a signature for this step. A transaction you sent may still go through. Read the order. |
+| `409 SIGNING_TRANSACTION_REJECTED` | The network refused this submission. An earlier transaction may still go through. Sign again only if `next` asks for a new step. |
 | `409 SIGNING_WALLET_BUSY` | Another order (`details.orderId`) holds the wallet on this network. Answer its step, or wait. |
 | `409 FUNDING_SHORTFALL`, `SIGNING_WALLET_FUNDS_SHORT` | Too little of the token, or of the network's coin for the whole network fee (on Base, a data fee too). Fund the wallet, then quote again. |
-| `200` with `status: unfilled` and `refusalDetailCode: VENUE_QUOTE_OUTSIDE_BOUNDS` | The price moved between your order and its send, so nothing was sent. Quote again. |
+| `200` with `status: unfilled` and `refusalDetailCode: VENUE_QUOTE_OUTSIDE_BOUNDS` | The price moved before the trade was sent. [Check the wallet and its approvals](/trade/signing-steps#how-it-ends) before ordering again. |
 
-A `503` names its cause in `details.cause`. Retry shortly. Every signing code: [Signing and grants](/reference/errors/signing-and-grants).
+For `503 SIGNING_STEP_UNAVAILABLE`, check `details.cause` and retry the same request with backoff. More signing codes: [Signing and grants](/reference/errors/signing-and-grants).
 
 </View>
 
