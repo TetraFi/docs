@@ -111,6 +111,26 @@ All four `currentLevel` fields are absent once the order has fired. `trigger.fir
 The trigger check uses the venue's live book, read within 10 s, with no tolerance. To test your own pre-check, [`order-checks.vectors.json`](/api-reference/order-checks.vectors.json) lists the cases and the answer each gets.
 </Accordion>
 
+**A stop fired but hasn't gone out.** With `waiting.reason: "triggeredNotSent"`, `waiting.behindVenueOrderIds` can name orders from earlier changes that are still open on the same position. These are the venue's ids. The field is absent if there are none or you cannot read other orders. If you want to take over, cancel the fired order first. Once the others end, TetraFi can send it.
+
+## Replace a lost stop
+
+Read the lost stop with `GET /api/v1/orders/{orderId}`. Only this read includes `review.newStop`, not a list, stream or webhook. If a [changed order](/trade/adjust-order#check-it-worked) may still be working, you may see `review.newOrder` instead. Check the venue first. Don't size a new stop from `review.unprotectedQuantity` alone.
+
+| `review.newStop.status` | What to do |
+| --- | --- |
+| `open` | If you need a stop, place it on the same pair, side and account for `newStop.quantity` in base units. For a buy that opens a position, check other buys first. The size ignores them. |
+| `covered` | Other open orders could trade all that remains. Don't add a stop. Those orders need not be stops. |
+| `nothingLeft` | There's no position left on this account to protect. |
+| `tooSmall` | What's left is below the venue's minimum for a stop. |
+| `mayTurnUp` | The venue could still show the lost stop or its replacement. Wait. Read the order again after `waitsUntil`. The wait can extend, and no event marks that time. If there's no time, follow `detail`. |
+| `unsettled` | Another order could still trade or have filled more. Wait for it to settle, then read again. |
+| `takeProfitFirst` | Cancel the take-profit in the same list. Wait until it ends, then read the lost stop again for the size. |
+| `withheld` | You can't read the account balance. Ask someone with View wallets to check. |
+| `unread` or an unknown value | The size isn't known. Don't place a stop yet. Read again or check your position at the venue. |
+
+Only `open` gives a `quantity`. TetraFi doesn't place the new stop for you. Check the old terms (`triggerPrice`, `limitPrice` or `trailing`) against the market first. The trigger price may already have been crossed. With `covered`, `unsettled` or `takeProfitFirst`, `otherOrderId` can identify the other order if you may read it.
+
 ## Trailing stop
 
 A trailing stop protects a gain as the price moves your way. Its trigger moves only in your favour. It fires when the price turns by your distance.
