@@ -5,11 +5,11 @@ keywords: ["monetize", "markup", "price policy", "markupPpm", "pair markup", "cu
 description: "Set a markup on your customer app. It is inside every price the app gives your customers, and it is yours."
 ---
 
-You earn on your customers' trades through the **price policy** of your [customer app](/integrations/overview). TetraFi prices your hedge, adds your markup and gives the customer one price. You collect from the customer and pay them yourself ([whose money moves](/integrations/firm-prices#whose-money-moves)).
+You earn on your customers' trades through the **price policy** of your [customer app](/integrations/overview). TetraFi prices your hedge, adds your markup and gives the customer one price. By default [you handle customer payments](/integrations/firm-prices#whose-money-moves).
 
 ## Set your markup
 
-A markup is in parts per million (PPM) of the price: 100 PPM is one basis point, 0.01%. It runs from 0 to 100,000 (10%). Every customer app starts at 0, so you earn nothing until you set one.
+A markup is in parts per million (PPM) of the price: 100 PPM is one basis point, 0.01%. It runs from 0 to 100,000 (10%). A new policy starts at 0.
 
 <Steps>
   <Step title="Read the policy">
@@ -29,7 +29,7 @@ A markup is in parts per million (PPM) of the price: 100 PPM is one basis point,
     { "kind": "markup", "subject": { "kind": "app" }, "pairId": "USDT~ETH", "markupPpm": 400 }
     ```
 
-    Change it with `PUT …/price-policy/rules/{ruleId}`, or remove it with `DELETE`. Each change is live at once.
+    Change it with `PUT …/price-policy/rules/{ruleId}`, or remove it with `DELETE`. Both need `If-Match`. On `412 REVISION_CHANGED`, read the policy again before retrying.
   </Step>
 </Steps>
 
@@ -47,8 +47,8 @@ Put customers in groups and give each group its markup, or give one customer its
 
 At each step, a markup for the pair comes before the one for every pair. So with 25 basis points for everyone, 8 for the group Gold and 5 for Orchard, a customer in Gold pays 8 and Orchard pays 5, whatever its group.
 
-- **Groups:** `POST …/customer-groups` makes one, and `forNewCustomers` starts new customers in it. To move a customer, read `integration.customerGroupId` from its workspace. Send that value as `expectedCustomerGroupId` and the destination as `customerGroupId` in `PATCH /api/v1/workspaces/{customerId}`. Use `null` for no group. If someone moved the customer first, `409 CUSTOMER_GROUP_CHANGED` returns both `details.expectedCustomerGroupId` and `details.currentCustomerGroupId`. Nothing was saved. Read the workspace again and check the new prices before retrying. Your customers never read which group they are in.
-- **Look before you save:** `POST …/price-policy/preview` with your rule under `rule` names the customers it would reach, the markup it would really give, and today's. When an every-pair markup replaces prices for specific pairs, `pairsReplaced.rules` lists up to 20 of those rules. `pairsReplaced.totalCount` counts them all, and `pairsReplaced.markupPpm` gives the new markup before fees and limits. What a save would refuse is refused here too.
+- **Groups:** `POST …/customer-groups` makes one, and `forNewCustomers` starts new customers in it. Moving a customer also needs `customers` at write. Read `customerGroupId` under `integration` on its workspace. Send that value as `expectedCustomerGroupId` and the destination as `customerGroupId` in `PATCH /api/v1/workspaces/{customerId}`. Use `null` for no group. If someone moved the customer first, `409 CUSTOMER_GROUP_CHANGED` returns both `details.expectedCustomerGroupId` and `details.currentCustomerGroupId`. Nothing was saved. Read the workspace again and check the new prices before retrying. Your customers never read which group they are in.
+- **Look before you save:** `POST …/price-policy/preview` with a markup under `rule` shows where it would apply and compares markups when available. Without `customers` at read you get counts, not names, and can't preview one customer's rule. `pairsReplaced.rules` lists up to 20 displaced rules; `pairsReplaced.totalCount` counts all and `pairsReplaced.markupPpm` gives the new markup before fees and limits. A preview doesn't reserve a rule. On `PRICE_RULE_EXISTS`, edit the existing one.
 - **What changed, and who changed it:** `GET …/price-policy/versions` lists every save. A price keeps the version it was made with.
 
 ## Choose who bears the TetraFi fee
@@ -74,7 +74,7 @@ For example, a customer sells 10,000 USDC, your hedge brings 10,000 USDT, your m
 ## What each side sees
 
 - **Your customer** gets one all-in price from your app. The answer has no markup line and doesn't name the venue behind it.
-- **You** get a receipt for each firm price at `GET …/integrations/{integrationId}/price-receipts`. It says what the hedge sold and bought, then each step of the price: the hedge's costs, the TetraFi fee, your markup and the rounding. A price raised to your smallest margin has a `minimum` line too. `markupEarned` is what you keep if the hedge fills as quoted: your markup, that line and the rounding, less the TetraFi fee with `absorb`. The app's key needs `trades` at read here, not `pricing`. Filter with `customer` (your reference or our id), `from` and `to`, and page with `limit` and `cursor`. Any other parameter is refused.
+- **You** get a receipt for each firm price at `GET …/integrations/{integrationId}/price-receipts`. With `trades` at read, your key sees the quoted amounts, costs, fee and `markupEarned`: what you keep if the hedge fills as quoted. That includes rounding and any increase to meet your minimum, less the fee with `absorb`. Add `pricing` at read for the rates and breakdown, including a `minimum` line when that margin raises the price. Filter by `customer` (reference or id). Set dates with `from` and `to`. Use `open=true` for unused prices still valid. Page with `limit` and `cursor`.
 
 Neither your customer nor a liquidity provider can read a receipt.
 
@@ -101,9 +101,9 @@ One call lists every customer's trades, newest first, with your side of each. Se
 
 - **`route`** is what the customer traded, and `delivery` the payment you recorded.
 - **`dealing`** is yours alone: the customer and the deal behind the trade. Don't show it to customers.
-- **What you earned isn't told to a key.** `markupEarnedUnknown` reads `notTold` on every trade. A person who may see your wallets reads it in TetraFi, on the trade and in the file they download from **Trades**. On a firm price, your key still reads what the price itself held: `markupEarned` of its [price receipt](#what-each-side-sees).
-- **Your key never reads which LP you hedged with,** its order number, the hedge's transaction, what the hedge traded or whether it covers the customer. Your people read the LP in TetraFi, on the trade's page and in the file they download there. What the hedge traded, and whether it covers the customer, is for those who may also see your wallets.
-- **The day is when the order was placed.** Take the days in turn, and page with `cursor` until `nextCursor` is `null`.
+- **What you earned isn't told to a key.** `markupEarnedUnknown` reads `notTold` on booked trades. A person who may see your wallets reads it in TetraFi, on the trade and in the file they download from **Trades**. On a firm price, your key still reads what the price itself held: `markupEarned` of its [price receipt](#what-each-side-sees).
+- **Your key never reads which LP you hedged with,** its order number, the hedge's transaction, what the hedge traded or whether it covers the customer. Staff with wallet access can check the hedge in TetraFi or in their download.
+- **Dates use `tradedAt`:** the first fill, or the agreed time for a trade entered by hand. Until then, `createdAt` counts. Pass `nextCursor` as `cursor` until there's no next page.
 - **For one customer,** add `customer` with your reference. **For a file,** add `format=csv` and leave out `limit`.
 
 ## Next
