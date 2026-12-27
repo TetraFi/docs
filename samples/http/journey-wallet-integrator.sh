@@ -5,6 +5,8 @@
 # Then serve a person you know only by wallet: create it, find it, price for it, see its
 # order refused because nobody gave its name, state the name, wait for the check, order.
 # Needs bash, curl 7.84+, jq, uuidgen and openssl.
+# The app and key need customers, customerWallets, quotes, orders and pause at write.
+# Set pause before creating the key: it starts at none.
 # Use a fresh RUN_ID and the id of a real customer of another app.
 # Optional: CUSTOMER_WALLET and CUSTOMER_NAME, your user's own. TETRAFI_PLACE_ORDER=1 places
 # the last order; without it, or when no source has a firm price, the order steps are skipped.

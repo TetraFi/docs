@@ -3,10 +3,13 @@
 # Serve customers you verify yourself with a sandbox app key: create a business and a
 # person, record what you verified, ask for prices for them, pause and resume one,
 # then close and erase both.
-# Set SELL_ASSET, BUY_ASSET and SELL_AMOUNT to a pair your connected venues price, and
-# it also takes one customer's order and hedges it there.
+# If you set SELL_ASSET, the script places two sandbox orders for one customer
+# and hedges them at your connected venues. Set BUY_ASSET and SELL_AMOUNT to
+# choose what to buy and how much to sell each time. It records one payment
+# reference on both trades to show how one payment can cover both.
 # Needs bash, curl 7.84+, jq, uuidgen and openssl. Use a fresh RUN_ID.
-# The app's customers, quotes, orders, pause and delivery permissions must be at write.
+# Even without a pair, the app and key need customers, quotes, orders, pause and
+# delivery at write, and trades at read.
 set -euo pipefail
 
 helper="$(dirname "$0")/request-helper.sh"

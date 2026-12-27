@@ -3,7 +3,9 @@
 # Run a member app for your own team with its sandbox key: create a managed trader,
 # list it, change its role, check who the app may act for, then remove it.
 # Needs bash, curl 7.84+, jq and (for a signing key) openssl.
-# Use a fresh RUN_ID and the member id of a colleague who has not approved the app.
+# The app and key need members, quotes and orders at write. The app must be able
+# to give Trader but not Viewer. Use a fresh RUN_ID and the member id of a
+# colleague in the app's audience who has never approved it.
 set -euo pipefail
 
 helper="$(dirname "$0")/request-helper.sh"
