@@ -22,7 +22,7 @@ import SweepLimitPlace from '/snippets/samples/sweep-limit-place.mdx';
 | --- | --- | --- |
 | `venues` (default) | The one account you name by its `acct_…` id | `fok`, `ioc`, or `gtc` for a limit |
 | `best` | The best-ranked venue you can execute at now | `ioc` or `fok` |
-| `smart` (a sweep) | Split across the venues you trade, within your protection or limit | `ioc` only |
+| `smart` (a sweep) | Split across the venues you trade, within your protection or limit | `ioc`, or `gtc` for a limit |
 
 **Needs:** Read quotes and Submit orders ([permissions](/authentication#choose-key-permissions)), and funded accounts at the venues you include ([Set up](/before-you-trade)).
 
@@ -55,7 +55,7 @@ Send [`{kind: "market", sell, buy, sellAmount, venues, slippageBps}`](/api-refer
     | `parts` | What each venue did ([Read an order's parts](/trade/read-orders#read-one-order)). |
     | `parts[].detail.venueOrders[].limitPrice` | The worst price that venue order was sent at. |
     | `parts[].detail.venueOrders[].boundBy` | What stopped it growing: `size`, `limit`, `depth`, `funds`, `stageCap` or `venueMaximum`. |
-    | `excluded` | Each venue left out, and why. |
+    | `parts[]` with `detailKind: notUsed` | Each venue left out, in `reason.source`, and why. It was never tried. |
     | `limitedBy` | Each account or wallet whose money capped a part, and what it could spend. Empty when nothing did. Without the right to read balances, `amount` is absent. |
 
     <SweepRead />
@@ -94,10 +94,12 @@ Read `residual.reason` under `market` on the order check and at the top level on
 
 ## Place a limit across venues
 
-Send [`kind: "limit"`](/api-reference/orders/place-limit) with `routing: "smart"`, `timeInForce: "ioc"` and no `venues`. It takes what your venues offer now at `limitPrice` or better, and cancels the rest.
+Send [`kind: "limit"`](/api-reference/orders/place-limit) with `routing: "smart"` and no `venues`. It takes what your venues offer now at `limitPrice` or better. What happens to the rest depends on `timeInForce`:
 
-- **The limit is all-in:** each venue's price is compared with its fee included.
-- **It never waits.** To leave an order open, place a [limit order](/trade/limit-orders) at one account.
+- `ioc` cancels it.
+- `gtc`, the default for a limit order, lets it rest until it fills, you cancel it or `expireAt` passes.
+
+The limit is all-in: each venue's price is compared with its fee included.
 
 <SweepLimitPlace />
 
@@ -148,7 +150,7 @@ For either of these values of `details.reason`, wait for the duration in `detail
 - `poolPriceTooOld`: TetraFi could not get a fresh pool price or read the pool's price before the order.
 - `accountUnread`: TetraFi could not read a balance, a fee, a dollar price for a trading limit or the market price it checks a pool against.
 
-With `noExecutableSource`, nothing can fill now. Read each venue's `reason` and `detail` together. Look in `details.excluded[]` on a refusal or `excluded[]` on a check or an order.
+With `noExecutableSource`, nothing can fill now. Read each venue's `reason` and `detail` together. Look in `details.excluded[]` on a refusal, `excluded[]` on a check, or the order's `parts[]` with `detailKind: notUsed`.
 
 | `reason` | `detail` | What it means and what to do |
 | --- | --- | --- |
@@ -161,7 +163,6 @@ With `noExecutableSource`, nothing can fill now. Read each venue's `reason` and 
 | Code | What it means and what to do |
 | --- | --- |
 | `400 INVALID_REQUEST` | `details.field` names the cause. It is `venues` with `smart` or `best` (use `filters.venues`), `routing` with a `marketQuoteId`, `best` on a limit order, or `filters` matching mainnet and testnet venues. |
-| `422 SMART_ROUTING_UNAVAILABLE` | A smart order would have to wait: you sent `gtc`, with or without `expireAt`, or left `timeInForce` out of a limit order. Send `ioc`. |
 | `422 PRICE_BASIS_UNSUPPORTED`, `422 POST_ONLY_WITH_TAKER_TIF` | You sent a limit across venues with `limitPriceBasis: "venue"`, or with `postOnly`. Leave them out. |
 | `422 TIME_IN_FORCE_UNSUPPORTED` | You sent `routing: "best"` with `gtd`, but a market order never rests. Send `ioc` or `fok`. |
 </Accordion>

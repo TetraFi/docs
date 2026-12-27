@@ -28,7 +28,18 @@ Prices only? Use [Get prices](/api-reference/trading/get-prices).
 </ParamField>
 
 <ParamField header="On-Behalf-Of" type="string">
-  Whom this request acts for. Only an app's API key may send it; any other credential that sends it is refused.
+  Whom this request acts for.
+
+  <details>
+  <summary>Rules</summary>
+
+  - An app's API key sends it.
+  - On `POST /api/v1/quotes`, `GET /api/v1/prices`, `GET /api/v1/orders/{orderId}`, `POST /api/v1/orders/{orderId}/cancel`, and on `POST /api/v1/orders` for an order at the market or at a limit, a signed-in member of the app's workspace who holds `trade_for_customers` may too, and names a customer by its TetraFi id.
+  - Any other credential, and a session on any other call, is refused.
+  - On `GET /api/v1/prices` a member app's name is checked and changes nothing in the answer: the prices are the workspace's own.
+  - `GET /api/v1/prices/stream` takes it from an app that trades for its customers only.
+
+  </details>
 
   Format: 1 to 128 characters.
 </ParamField>
@@ -328,7 +339,15 @@ Prices only? Use [Get prices](/api-reference/trading/get-prices).
             </ParamField>
 
             <ParamField body="include" type="string[]">
-              Keep only these venues when the list is nonempty: a venue id keeps that network class only, an execution type or catalogue venue keeps every class.
+              Keep only these venues: a venue id keeps that network class only, an execution type or catalogue venue keeps every class.
+
+              <details>
+              <summary>Rules</summary>
+
+              - Leave it out for every venue you may use.
+              - On an order (`POST /orders`, its preflight) an empty list names no venue and is refused, 400 INVALID_REQUEST with `details.field` `filters.venues.include`; on `POST /quotes` and `GET /prices`, which commit nothing, an empty list keeps every venue.
+
+              </details>
             </ParamField>
 
           </Expandable>
@@ -410,9 +429,10 @@ Prices only? Use [Get prices](/api-reference/trading/get-prices).
       `order` if you will accept a firm quote from this answer: each is then prepared as published.
 
       <details>
-      <summary>Rules</summary>
+      <summary>What each value means</summary>
 
-      Default `compare` prepares at the accept; the accept answers the same.
+      - Default `compare` prepares at the accept; the accept answers the same.
+      - `plan` adds `plan` to the answer: indicative, market quotes only, for a `sellAmount`, with no `subscribe`.
 
       </details>
     </ParamField>
@@ -480,14 +500,8 @@ Prices only? Use [Get prices](/api-reference/trading/get-prices).
     </ParamField>
 
     <ParamField body="trigger" type="string">
-      Who started the request: `person` (default) or `auto`, your client's own re-ask.
-
-      <details>
-      <summary>Rules</summary>
-
-      `auto` asks market quotes only (firm in `types`: 400 `AUTO_TRIGGER_MARKET_ONLY`) and gets half a venue's price-read allowance (past it, 429).
-
-      </details>
+      Who started the request: `person` (default) or `auto`, your client's own re-ask. `auto` asks market quotes only (firm in `types`: 400 `AUTO_TRIGGER_MARKET_ONLY`), gets half a venue's price-read allowance (past it,
+      429) and has its own limit of one every 3 seconds, so it never delays a person's request.
     </ParamField>
 
     <ParamField body="onBehalfOf" type="string">
@@ -517,12 +531,14 @@ Prices only? Use [Get prices](/api-reference/trading/get-prices).
     </ParamField>
 
     <ParamField body="preferredWallets" type="object">
-      Per CAIP-2 chain, a wallet `{wallet, signer?}` the caller prefers to pay from, used only where the venue account links it; never refuses.
+      Per CAIP-2 chain, a wallet `{wallet, signer?}` to pay from.
 
       <details>
       <summary>Rules</summary>
 
+      - It removes no quote: where it can't pay, the card is priced from the venue account's default wallet and its `walletSelection` fit says `doesNotFit`; an order on that card is refused with `WALLET_DOES_NOT_FIT`.
       - `source.tradingWallets` wins.
+      - Your own personal wallet is never passed over: a venue another wallet or account would pay is left out as `ownWalletNotTakenHere`.
       - [Choose with source](https://tetrafi.mintlify.app/trade/choose-source-and-destination#choose-with-source).
 
       </details>
@@ -601,11 +617,25 @@ Firm quotes in quotes, protected estimates in marketQuotes, and each venue's out
     </ResponseField>
 
     <ResponseField name="netReceived" type="object" required>
-      `buy.amount` minus every other cost, converted at the Reference mid: for comparison and sort only, never what lands.
+      `buy.amount` less the fees you pay apart in the bought Asset.
+
+      <details>
+      <summary>Rules</summary>
+
+      It leaves out fees on your statement and your own wallet's network fee, so compare quotes by `allIn`, not by this.
+
+      </details>
     </ResponseField>
 
     <ResponseField name="vsMid" type="object" required>
-      The all-in receipt (`netReceived` less statement fees) against the Reference mid, in bps to one decimal, positive when better; `unavailable` with a reason when unreadable.
+      The all-in amount against the Reference mid, in bps to one decimal, positive when better: `netReceived` less statement fees and your own wallet's gas, or, on a `buyAmount` request, what you pay plus that gas.
+
+      <details>
+      <summary>Rules</summary>
+
+      `unavailable` with a reason when unreadable.
+
+      </details>
     </ResponseField>
 
     <ResponseField name="readiness" type="object" required>
@@ -618,7 +648,8 @@ Firm quotes in quotes, protected estimates in marketQuotes, and each venue's out
       <details>
       <summary>Rules</summary>
 
-      In the bought Asset.
+      - In the bought Asset.
+      - Where `marketKind` is `redeemAtEstimate` it is the least the trade is sent at: the vault takes no minimum, so once it is sent, less can arrive.
 
       </details>
     </ResponseField>
@@ -670,11 +701,25 @@ Firm quotes in quotes, protected estimates in marketQuotes, and each venue's out
     </ResponseField>
 
     <ResponseField name="netReceived" type="object" required>
-      `buy.amount` minus every other cost, converted at the Reference mid: for comparison and sort only, never what lands.
+      `buy.amount` less the fees you pay apart in the bought Asset.
+
+      <details>
+      <summary>Rules</summary>
+
+      It leaves out fees on your statement and your own wallet's network fee, so compare quotes by `allIn`, not by this.
+
+      </details>
     </ResponseField>
 
     <ResponseField name="vsMid" type="object" required>
-      The all-in receipt (`netReceived` less statement fees) against the Reference mid, in bps to one decimal, positive when better; `unavailable` with a reason when unreadable.
+      The all-in amount against the Reference mid, in bps to one decimal, positive when better: `netReceived` less statement fees and your own wallet's gas, or, on a `buyAmount` request, what you pay plus that gas.
+
+      <details>
+      <summary>Rules</summary>
+
+      `unavailable` with a reason when unreadable.
+
+      </details>
     </ResponseField>
 
     <ResponseField name="readiness" type="object" required>
@@ -743,6 +788,13 @@ Firm quotes in quotes, protected estimates in marketQuotes, and each venue's out
 
         <ResponseField name="overall" type="string" required>
           The best all-in price of the class (an entry exists only for a class with a quote).
+
+          <details>
+          <summary>Rules</summary>
+
+          A quote for the whole amount asked comes before one that fills only part of it.
+
+          </details>
         </ResponseField>
 
       </Expandable>
@@ -751,12 +803,19 @@ Firm quotes in quotes, protected estimates in marketQuotes, and each venue's out
   </Expandable>
 </ResponseField>
 
-<Accordion title="Other fields (8)">
+<Accordion title="Other fields (9)">
 
 <ResponseField name="referenceMid" type="object">
   The Reference mid the cards were priced against, read once per request.
 
-  Absent when the read failed or ran late: cards then read `noReferenceMid`, never a 0 spread.
+  <details>
+  <summary>Rules</summary>
+
+  - Absent when the read failed or ran late: cards then read `noReferenceMid`, never a 0 spread.
+  - Absent too for the API key of an app that trades for its own customers, and for a customer on the app's site: `vsMid` then reads `notShownToCaller`.
+  - A signed-in person of the app's workspace reads both.
+
+  </details>
 
   <Expandable title="fields">
     <ResponseField name="buyPerSell" type="string" required>
@@ -800,12 +859,13 @@ Firm quotes in quotes, protected estimates in marketQuotes, and each venue's out
 </ResponseField>
 
 <ResponseField name="hint" type="object">
-  Only when `quotes` and `marketQuotes` are both empty: what could bring prices (`NO_COUNTERPARTY_CONNECTED`, `MORE_COUNTERPARTIES_AVAILABLE`, or `KEY_VENUE_TRADING_REQUIRED` for a key with indicative prices only).
+  Only when `quotes` and `marketQuotes` are both empty: what could bring a quote.
 
   <details>
-  <summary>Rules</summary>
+  <summary>What each code means</summary>
 
-  Still a 200.
+  - Still a 200.
+  - `KEY_VENUE_TRADING_REQUIRED` and `KEY_WALLET_REQUIRED` name what your key lacks, `AMOUNT_NOT_QUOTED` another amount, `NO_COUNTERPARTY_CONNECTED` and `MORE_COUNTERPARTIES_AVAILABLE` a venue to connect.
 
   </details>
 
@@ -836,15 +896,204 @@ Firm quotes in quotes, protected estimates in marketQuotes, and each venue's out
 
   <Expandable title="each item">
     <ResponseField name="check" type="string" required>
-      The key of the check that could not run, as the workspace policy's inconclusive-check modes name it (for example originatorSanctions). An open set.
+      The key of the check that could not run, as the workspace policy's inconclusive-check modes name it (for example originatorSanctions), or `screening` for a customer being checked.
+
+      <details>
+      <summary>Rules</summary>
+
+      An open set.
+
+      </details>
     </ResponseField>
 
     <ResponseField name="code" type="string" required>
-      Always `checkCouldNotRun`. An open set: treat an unknown code as information.
+      A check that could not run, or a customer still being checked, on the answer that adds a wallet to one.
+
+      <details>
+      <summary>Rules</summary>
+
+      An open set: treat an unknown code as information.
+
+      </details>
     </ResponseField>
 
     <ResponseField name="message" type="string" required>
       The note for a person: which check could not run, why, and that the workspace's setting let it through.
+
+      <details>
+      <summary>Rules</summary>
+
+      For a customer being checked, that alone.
+
+      </details>
+    </ResponseField>
+
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="plan" type="object">
+  Only with `intent: plan`: where the amount can be sold now, and what it brings.
+
+  <Expandable title="fields">
+    <ResponseField name="kind" type="string" required>
+      `whole`: the one leg takes all of the amount, but for a last part of at most 1% in total (`residual`), and no source's own limit is what left it.
+
+      <details>
+      <summary>What each value means</summary>
+
+      - `partial`: the leg takes less; it is the one that takes the most, and `residual` is what is left.
+      - `unavailable`: no source takes any of it now, and `reason` says why.
+
+      </details>
+    </ResponseField>
+
+    <ResponseField name="legs" type="object[]" required>
+      What to sell, and where: one entry today, none when `kind` is `unavailable`.
+
+      <details>
+      <summary>Rules</summary>
+
+      Read it as a list: a later version may sell at several sources.
+
+      </details>
+
+      <Expandable title="each item">
+        <ResponseField name="buy" type="object" required>
+          What lands.
+        </ResponseField>
+
+        <ResponseField name="sell" type="object" required>
+          What it takes.
+        </ResponseField>
+
+        <ResponseField name="fees" type="object[]" required>
+          Every fee line of the price.
+        </ResponseField>
+
+        <ResponseField name="validUntil" type="string<date-time>" required>
+          Past this time ask again. It ends the indication, and holds no price until then.
+        </ResponseField>
+
+        <ResponseField name="venue" type="object" required>
+          The venue block, the one reference to a venue on every read: orders, fills, attempts, pairs, prices and quotes.
+
+          <details>
+          <summary>Rules</summary>
+
+          A protocol version is part of the venue's identity.
+
+          </details>
+        </ResponseField>
+
+        <ResponseField name="holder" type="string" required>
+          Whether the price allows for the limits of whoever holds the tokens (a wallet the issuer blocked, a missing approval).
+
+          <details>
+          <summary>What each value means</summary>
+
+          - `checked`: it was read for the wallet `source.tradingWallets` names on this network.
+          - `notChecked`: it was not, because the request names none there.
+          - `notApplicable`: this source trades from an account, not from a wallet.
+
+          </details>
+        </ResponseField>
+
+        <ResponseField name="netReceived" type="object" required>
+          What the sale brings after the fees taken in its price.
+        </ResponseField>
+
+        <ResponseField name="shortfall" type="object">
+          What your own account or wallet there still lacks to sell this, in the sold Asset.
+
+          Absent when it holds enough, when that was not read, and when your key may not see balances.
+        </ResponseField>
+
+        <ResponseField name="observedAt" type="string<date-time>">
+          When the price was read; absent when the source states no time.
+        </ResponseField>
+
+        <ResponseField name="allIn" type="object">
+          What it comes to once every cost is counted, your network fee and those billed on your statement included: sources are compared by its `amount`.
+
+          <details>
+          <summary>Rules</summary>
+
+          - Absent when one of those costs could not be read; a source whose costs all read goes first.
+          - The cost not read is in `fees` with `amount` null, but for your network fee on a network whose own coin TetraFi doesn't know: that one has no line.
+
+          </details>
+        </ResponseField>
+
+      </Expandable>
+    </ResponseField>
+
+    <ResponseField name="quality" type="string" required>
+      Always `indicative`.
+
+      One of `firm` · `executable` · `indicative`.
+    </ResponseField>
+
+    <ResponseField name="reason" type="string">
+      Always when `kind` is `unavailable`.
+
+      <details>
+      <summary>Rules</summary>
+
+      With a leg, only `partNotPriced` or `partNotAsked`: another source says it takes more, and its price for that is missing here, so ask again.
+
+      </details>
+
+      One of `pairNotServed` · `noPriceNow` · `partNotPriced` · `partNotAsked`.
+    </ResponseField>
+
+    <ResponseField name="residual" type="object">
+      What the legs leave of the amount asked, in the sold Asset, and why.
+
+      Absent when nothing is left.
+
+      <details>
+      <summary>Rules</summary>
+
+      - `reason`: `lotRounding` or `sizedUnder` on a `whole` plan, `lotUnknown` or no reason where nothing explains a rest that small.
+      - On a `partial` one `venueMaximum`, `noFunds` where your own credit line there is the limit, or no reason where the source's price simply covers less.
+
+      </details>
+
+      <Expandable title="fields">
+        <ResponseField name="amount" type="object" required>
+          The difference, positive, in the asked side's Asset; on a multi-leg route holding its middle asset, in that asset.
+        </ResponseField>
+
+        <ResponseField name="direction" type="string" required>
+          Whether less (short) or more (over) happened than was asked.
+
+          One of `short` · `over`.
+        </ResponseField>
+
+        <ResponseField name="venueMinimum" type="object | null">
+          When what was left is below every venue's minimum, so was not sent: the lowest such minimum, in that venue's asset. Absent otherwise.
+        </ResponseField>
+
+        <ResponseField name="refusalCode" type="string | null">
+          Why a further order for what was left was refused, when one was tried and refused: its error code (the error catalogue's). Absent otherwise.
+        </ResponseField>
+
+        <ResponseField name="lot" type="object | null">
+          The venue step it rounds against, when read: the lot (base amount step) for `lotRounding` and `lotRoundingAndFee`, the quote precision step for `venuePrecision`.
+        </ResponseField>
+
+        <ResponseField name="reason" type="string | null">
+          Why, when a rule proves it: absent when no cause is known (never a default).
+
+          <details>
+          <summary>Every value (21)</summary>
+
+          `lotRounding` · `lotRoundingAndFee` · `priceImprovement` · `notFilled` · `bandClamped` · `venuePrecision` · `noFunds` · `balanceUnreadable` · `assetNotListed` · `outsideProtection` · `noDepth` · `ownRestingOrder` · `outsideCeiling` · `sizedUnder` · `settledBelowQuote` · `spentBelowQuote` · `feeSetAside` · `networkFeeSetAside` · `venueFee` · `lotUnknown` · `venueMaximum`
+
+          </details>
+        </ResponseField>
+
+      </Expandable>
     </ResponseField>
 
   </Expandable>
@@ -882,7 +1131,7 @@ Firm quotes in quotes, protected estimates in marketQuotes, and each venue's out
         </ResponseField>
 
         <ResponseField name="amount" type="string | null" required>
-          `null` on a stub quote that carries no price (`sources[].priceOnRequest`).
+          `null` on a stub quote that carries no price (a source that reads `priceOnRequest`).
 
           Format: a decimal number written as a string, up to 96 characters.
         </ResponseField>
@@ -952,7 +1201,7 @@ Firm quotes in quotes, protected estimates in marketQuotes, and each venue's out
         </ResponseField>
 
         <ResponseField name="amount" type="string | null" required>
-          `null` on a stub quote that carries no price (`sources[].priceOnRequest`).
+          `null` on a stub quote that carries no price (a source that reads `priceOnRequest`).
 
           Format: a decimal number written as a string, up to 96 characters.
         </ResponseField>
@@ -1074,7 +1323,7 @@ Firm quotes in quotes, protected estimates in marketQuotes, and each venue's out
 | Code | What happened, what to do | Placed anything? | Retry? |
 | :--- | :--- | :--- | :--- |
 | 400 [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>INVALID_<wbr />REQUEST</code>](/reference/errors/requests-keys-and-access#INVALID_REQUEST) | The request could not be read or has the wrong shape. Correct the request as the message and details say, then send it again. | No | No |
-| 400 [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>QUOTE_<wbr />REQUEST_<wbr />KIND_<wbr />REQUIRED</code>](/reference/errors/quotes-prices-and-assets#QUOTE_REQUEST_KIND_REQUIRED) | The quote request is missing its required kind tag. Send kind: pair for a fresh quote or kind: requote to refresh one. | Check | No |
+| 400 [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>QUOTE_<wbr />REQUEST_<wbr />KIND_<wbr />REQUIRED</code>](/reference/errors/quotes-prices-and-assets#QUOTE_REQUEST_KIND_REQUIRED) | The quote request is missing its required kind tag. Send kind: pair for fresh quotes, kind: venue for one venue's firm quote, or kind: requote to refresh a quote. | Check | No |
 | 400 [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>ASSET_<wbr />UNKNOWN</code>](/reference/errors/quotes-prices-and-assets#ASSET_UNKNOWN) | The asset is not in the catalogue. Use an asset listed by GET /assets. | Check | No |
 | 400 [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>AMOUNT_<wbr />INVALID</code>](/reference/errors/quotes-prices-and-assets#AMOUNT_INVALID) | An amount is not a positive exact decimal within the asset's precision. Correct the request body as the message says, then send it again. | Check | No |
 | 403 [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>INSUFFICIENT_<wbr />SCOPE</code>](/reference/errors/requests-keys-and-access#INSUFFICIENT_SCOPE) | The API key lacks the scope this operation needs. A key's scopes can't be added after it is created: create a new key holding details.requiredScope or request a token with it. | Check | No |
@@ -1092,7 +1341,7 @@ Firm quotes in quotes, protected estimates in marketQuotes, and each venue's out
 </AccordionGroup>
 
 
-<Accordion title="Errors (36)">
+<Accordion title="Errors (39)">
 
 **400**
 
@@ -1101,9 +1350,12 @@ Firm quotes in quotes, protected estimates in marketQuotes, and each venue's out
 - [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>AUTO_<wbr />TRIGGER_<wbr />MARKET_<wbr />ONLY</code>](/reference/errors/wallets-and-custody#AUTO_TRIGGER_MARKET_ONLY)<br />Send trigger person, or leave trigger out, to ask firm quotes; or drop firm from types to keep the automatic refresh.
 - [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>IDEMPOTENCY_<wbr />KEY_<wbr />INVALID</code>](/reference/errors/requests-keys-and-access#IDEMPOTENCY_KEY_INVALID)<br />Send one Idempotency-Key of 1 to 255 characters.
 - [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>INVALID_<wbr />REQUEST</code>](/reference/errors/requests-keys-and-access#INVALID_REQUEST)<br />Correct the request as the message and details say, then send it again.
+- [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>NETWORK_<wbr />FILTER_<wbr />NOT_<wbr />ALLOWED</code>](/reference/errors/quotes-prices-and-assets#NETWORK_FILTER_NOT_ALLOWED)<br />For a customer price, remove `filters.networks`. On an analytics read, remove the filter or grouping the message names.
 - [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>NETWORK_<wbr />UNKNOWN</code>](/reference/errors/quotes-prices-and-assets#NETWORK_UNKNOWN)<br />Use a network a GET /pairs route names in sellNetwork or buyNetwork.
-- [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>QUOTE_<wbr />REQUEST_<wbr />KIND_<wbr />INVALID</code>](/reference/errors/quotes-prices-and-assets#QUOTE_REQUEST_KIND_INVALID)<br />Use kind: pair or kind: requote with that kind's documented fields.
-- [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>QUOTE_<wbr />REQUEST_<wbr />KIND_<wbr />REQUIRED</code>](/reference/errors/quotes-prices-and-assets#QUOTE_REQUEST_KIND_REQUIRED)<br />Send kind: pair for a fresh quote or kind: requote to refresh one.
+- [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>ON_<wbr />BEHALF_<wbr />OF_<wbr />REQUIRED</code>](/reference/errors/requests-keys-and-access#ON_BEHALF_OF_REQUIRED)<br />Send `On-Behalf-Of` with the member or, from an app that trades for its customers, the customer: the reference your app gave it, or our id.
+- [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>QUOTE_<wbr />REQUEST_<wbr />KIND_<wbr />INVALID</code>](/reference/errors/quotes-prices-and-assets#QUOTE_REQUEST_KIND_INVALID)<br />Use kind: pair, kind: venue or kind: requote with that kind's documented fields.
+- [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>QUOTE_<wbr />REQUEST_<wbr />KIND_<wbr />REQUIRED</code>](/reference/errors/quotes-prices-and-assets#QUOTE_REQUEST_KIND_REQUIRED)<br />Send kind: pair for fresh quotes, kind: venue for one venue's firm quote, or kind: requote to refresh a quote.
+- [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>VENUE_<wbr />FILTER_<wbr />NOT_<wbr />ALLOWED</code>](/reference/errors/venues-and-accounts#VENUE_FILTER_NOT_ALLOWED)<br />Remove the field the message names (filters.venues, venueId or venueCode).
 - [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>VENUE_<wbr />UNKNOWN</code>](/reference/errors/venues-and-accounts#VENUE_UNKNOWN)<br />Use an id that GET /api/v1/venues lists, or the venue.id of a source in your quote answers.
 
 **403**
@@ -1111,17 +1363,17 @@ Firm quotes in quotes, protected estimates in marketQuotes, and each venue's out
 - [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>API_<wbr />KEY_<wbr />ORGANISATION_<wbr />WALLET_<wbr />NOT_<wbr />GRANTED</code>](/reference/errors/wallets-and-custody#API_KEY_ORGANISATION_WALLET_NOT_GRANTED)<br />Use an organisation wallet the key is granted, or manage destinations in the app: a workspace Owner or ManageCredentials holder can add the wallet to the key's grant.
 - [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>PLATFORM_<wbr />JURISDICTION_<wbr />BLOCKED</code>](/reference/errors/compliance#PLATFORM_JURISDICTION_BLOCKED)<br />Trading is unavailable in this jurisdiction under platform rules.
 - [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>SIGNING_<wbr />WALLET_<wbr />NOT_<wbr />ALLOWED</code>](/reference/errors/signing-and-grants#SIGNING_WALLET_NOT_ALLOWED)<br />Fix what details.cause names: use a key with venue trading on, turn it on for the key, or ask a wallet manager for the Trade right; or name another wallet.
-- [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>WORKSPACE_<wbr />CANNOT_<wbr />TRADE_<wbr />NOT_<wbr />SENT</code>](/reference/errors/requests-keys-and-access#WORKSPACE_CANNOT_TRADE_NOT_SENT)<br />Contact TetraFi support. Once the workspace can trade again, place the order again if you still want it.
+- [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>WORKSPACE_<wbr />CANNOT_<wbr />TRADE_<wbr />NOT_<wbr />SENT</code>](/reference/errors/requests-keys-and-access#WORKSPACE_CANNOT_TRADE_NOT_SENT)<br />A workspace created in the last few minutes is checked before it can trade: try again in a minute. Otherwise contact TetraFi support. Once the workspace can trade again, place the order again if you still want it.
 
 **404**
 
 - [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>QUOTE_<wbr />NOT_<wbr />FOUND</code>](/reference/errors/quotes-prices-and-assets#QUOTE_NOT_FOUND)<br />Check the id named by details.field, or request a new quote.
 - [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>QUOTE_<wbr />REQUEST_<wbr />NOT_<wbr />FOUND</code>](/reference/errors/quotes-prices-and-assets#QUOTE_REQUEST_NOT_FOUND)<br />Check the quote request id, or request quotes again. Check the quoteRequestId.
-- [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>WORKSPACE_<wbr />NOT_<wbr />FOUND</code>](/reference/errors/requests-keys-and-access#WORKSPACE_NOT_FOUND)<br />Use your authenticated workspace id in the path. For a customer, create its workspace first, then ask for a new quote.
+- [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>WORKSPACE_<wbr />NOT_<wbr />FOUND</code>](/reference/errors/requests-keys-and-access#WORKSPACE_NOT_FOUND)<br />Send your own workspace's id, `workspaceId` of GET /api/v1/me. With a customer app's key, only a path that goes on with /integrations or /webhooks takes that id: every other one names a customer, by our id or your reference. GET /api/v1/workspaces lists them; create a missing one with POST /api/v1/workspaces. One you had erased answers by our id only: its reference ended with it.
 
 **409**
 
-- [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>IDEMPOTENCY_<wbr />CONFLICT</code>](/reference/errors/requests-keys-and-access#IDEMPOTENCY_CONFLICT)<br />Send it as a new request. Use a new Idempotency-Key for a different request.
+- [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>IDEMPOTENCY_<wbr />CONFLICT</code>](/reference/errors/requests-keys-and-access#IDEMPOTENCY_CONFLICT)<br />If you are repeating the first request, send its own body again with this key: the answer is what that request did. Its order may still be being placed, so read it (details.readTarget) or check your orders before you send a different request with a new Idempotency-Key.
 - [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>IDEMPOTENCY_<wbr />OUTCOME_<wbr />UNKNOWN</code>](/reference/errors/requests-keys-and-access#IDEMPOTENCY_OUTCOME_UNKNOWN)<br />Stop retrying this key. Read the resource back (details.readTarget names the read where the operation has one) and send a new Idempotency-Key only once that read shows nothing happened.
 - [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>LEGACY_<wbr />CEX_<wbr />LANE_<wbr />RETIRED</code>](/reference/errors/orders#LEGACY_CEX_LANE_RETIRED)<br />Connect the provider as a venue account, then request new quotes.
 - [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>PERSONAL_<wbr />TARGET_<wbr />NOT_<wbr />ALLOWED</code>](/reference/errors/wallets-and-custody#PERSONAL_TARGET_NOT_ALLOWED)<br />Name an organisation wallet the credential is granted.
@@ -1129,7 +1381,7 @@ Firm quotes in quotes, protected estimates in marketQuotes, and each venue's out
 - [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>QUOTE_<wbr />REPLAY_<wbr />SCOPE_<wbr />CHANGED</code>](/reference/errors/quotes-prices-and-assets#QUOTE_REPLAY_SCOPE_CHANGED)<br />Request quotes again. Request quotes again with a new Idempotency-Key.
 - [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>QUOTE_<wbr />REQUEST_<wbr />NOT_<wbr />REPEATABLE</code>](/reference/errors/quotes-prices-and-assets#QUOTE_REQUEST_NOT_REPEATABLE)<br />Request quotes again: POST /quotes with a pair body.
 - [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>REQUOTE_<wbr />REFUSED</code>](/reference/errors/quotes-prices-and-assets#REQUOTE_REFUSED)<br />Act on details.reason, or request fresh quotes.
-- [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>TRADING_<wbr />PAUSED</code>](/reference/errors/orders#TRADING_PAUSED)<br />When details.pausedBy is integrator and details.scope is workspace, the app's API key resumes this customer: POST /api/v1/workspaces/&#123;workspaceId&#125;/resume. When details.scope is integration, the app's API key, or a member of the integrator's workspace who may pause customer trading, resumes the app: POST /api/v1/workspaces/&#123;workspaceId&#125;/integrations/&#123;integrationId&#125;/resume. Neither resume lifts the other pause. When it is tetrafi, contact TetraFi with the request ID; the workspace's other apps still trade.
+- [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>TRADING_<wbr />PAUSED</code>](/reference/errors/orders#TRADING_PAUSED)<br />Without details.pausedBy, do what the message says: contact the company you trade through, or TetraFi. When details.pausedBy is integrator and details.scope is workspace, the app's API key resumes this customer: POST /api/v1/workspaces/&#123;workspaceId&#125;/resume. When details.scope is integration, the app's API key, or a member of the integrator's workspace who may pause customer trading, resumes the app: POST /api/v1/workspaces/&#123;workspaceId&#125;/integrations/&#123;integrationId&#125;/resume. Neither resume lifts the other pause, and another stop may still apply after it: the next request says so. When it is tetrafi, contact TetraFi with the request ID; the workspace's other apps still trade. Once trading resumes, an order this code refused may be sent again with the same Idempotency-Key and body: nothing was placed under the key, so it is judged afresh. If its quote has expired by then, request a new quote.
 - [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>WORKSPACE_<wbr />CLOSED</code>](/reference/errors/requests-keys-and-access#WORKSPACE_CLOSED)<br />It does not reopen. Create a new workspace, under another reference, for new work; file an erasure request to remove the closed one's personal data.
 
 **410**

@@ -24,6 +24,8 @@ const capitalise = (word) => word.charAt(0).toUpperCase() + word.slice(1);
 // A fragment may cite its internal design record or ticket in brackets, by its number. This page is public, so a
 // bracket holding only such a reference is dropped; the leak gate still refuses one written any other way.
 const INTERNAL_CITATION = /\s*\((?:ADR[ -]?\d{3,4}|(?:KO|AQ|FD|CEX|BACKEND|CHAIN|INFRA|PLAN|FRONTEND)-\d+)\)/gi;
+// The same reference at the start of a bracket that goes on: the reference goes, the words stay.
+const CITATION_BEFORE_WORDS = /\((?:ADR[ -]?\d{3,4}|(?:KO|AQ|FD|CEX|BACKEND|CHAIN|INFRA|PLAN|FRONTEND)-\d+)[,:;]\s+/gi;
 
 // TetraFi's own admin routes are not part of the public API, so the page never names one.
 const ADMIN_ROUTE = /\/admin\//;
@@ -70,7 +72,7 @@ export function changelogEntries(changelog) {
     if (!text) continue;
     const match = ENTRY.exec(text);
     if (!match) throw new Error(`CHANGELOG_ENTRY_UNREADABLE ${text.slice(0, 80)}`);
-    const words = withoutAdminRoutes(text.slice(match[0].length).replace(/\s*\n\s*/g, ' ').replace(INTERNAL_CITATION, '').replace(LEADING_SEPARATOR, '').trim());
+    const words = withoutAdminRoutes(text.slice(match[0].length).replace(/\s*\n\s*/g, ' ').replace(INTERNAL_CITATION, '').replace(CITATION_BEFORE_WORDS, '(').replace(LEADING_SEPARATOR, '').trim());
     if (words === null) continue;
     entries.push({ date: match[1], label: capitalise((match[2] ?? match[3] ?? 'Change').trim()), text: words });
   }

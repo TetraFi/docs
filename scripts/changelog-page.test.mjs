@@ -24,6 +24,8 @@ test('entries read every label form, and a missing label is a plain change', () 
 test('a bracketed internal reference is dropped from an entry; other brackets stay', () => {
   const cited = changelog.replace('(orders) a new field', '(orders) a new field (ADR 0046), kept (see below) (KO-12)');
   assert.equal(changelogEntries(cited)[1].text, '(orders) a new field, kept (see below) on two lines.');
+  const led = changelog.replace('(orders) a new field', '(orders) a new field (KO-12, the change that keeps it)');
+  assert.equal(changelogEntries(led)[1].text, '(orders) a new field (the change that keeps it) on two lines.');
 });
 
 // Catches an entry lost from its date's page, a line with no label, a date out of order, or a link to no page.

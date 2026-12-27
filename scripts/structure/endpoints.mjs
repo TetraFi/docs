@@ -29,6 +29,21 @@ export const ENDPOINTS = {
     webhooks: ['order.updated'],
     likely: ['INVALID_REQUEST', 'PROTECTION_REQUIRED', 'INSUFFICIENT_SCOPE', 'FUNDING_SHORTFALL', 'QUOTE_EXPIRED', 'VENUE_QUOTE_OUTSIDE_BOUNDS', 'IDEMPOTENCY_CONFLICT', 'ORDER_IN_PROGRESS'],
   },
+  'POST /api/v1/orders/preflight': {
+    purpose: 'Check a limit order before placing it: where it would go, what it would hold, what Place will ask.',
+    useItTo: [
+      'Learn which venue account a limit order would rest on, and what it would hold there.',
+      'Catch a refusal Place would give (a price off tick, too little balance) without placing anything.',
+      'See which steps the check could not judge (`notComputed`), each with its cause.',
+    ],
+    notThis: 'Ready to trade? Use [Place a limit order](/api-reference/orders/place-limit).',
+    rate: 'per key',
+    next: [
+      ['POST /api/v1/orders', 'place the same body once the plan is what you want'],
+    ],
+    webhooks: [],
+    likely: ['INVALID_REQUEST', 'PRICE_NOT_ON_TICK', 'QUANTITY_NOT_ON_LOT', 'INSUFFICIENT_BALANCE', 'CLIENT_ORDER_ID_IN_USE', 'INTEGRATION_ROUTE_NOT_ALLOWED'],
+  },
   'GET /api/v1/orders/{orderId}': {
     purpose: 'Follow one order until it is final, and see what to do next.',
     useItTo: [
@@ -92,7 +107,7 @@ export const ENDPOINTS = {
       ['POST /api/v1/orders/{orderId}/cancel', 'stop it while it works'],
     ],
     webhooks: ['order.updated'],
-    likely: ['INVALID_REQUEST', 'PRICE_NOT_ON_TICK', 'QUANTITY_NOT_ON_LOT', 'POST_ONLY_WOULD_TAKE', 'TIME_IN_FORCE_UNSUPPORTED', 'SMART_ROUTING_UNAVAILABLE', 'INSUFFICIENT_BALANCE', 'IDEMPOTENCY_CONFLICT'],
+    likely: ['INVALID_REQUEST', 'PRICE_NOT_ON_TICK', 'QUANTITY_NOT_ON_LOT', 'POST_ONLY_WOULD_TAKE', 'TIME_IN_FORCE_UNSUPPORTED', 'INSUFFICIENT_BALANCE', 'IDEMPOTENCY_CONFLICT'],
   },
   'POST /api/v1/orders kind=stop': {
     purpose: 'Wait for the market to reach a price, then send an order to cap a loss.',

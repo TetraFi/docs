@@ -25,7 +25,7 @@ const ORDER = ranked({
   fees: { essential: ['fees'], rare: ['feesInPrice', 'unrecordedFees'] },
   settlement: { common: ['settlementStatus', 'settlesBy'], rare: ['settlementStatement', 'settlementCarriedInto', 'settlementUntrackedReason', 'fundingModel', 'settlement', 'fundingAccount', 'creditReservation', 'payIn'] },
   when: { essential: ['createdAt'], common: ['updatedAt', 'endedAt', 'timeInForce', 'expireAt'], rare: ['sendBy', 'nextAttemptAt', 'verifiedAt'] },
-  how: { common: ['venue', 'venues', 'parts', 'routing'], rare: ['postOnly', 'route', 'executionMethod', 'handledBy', 'handledByReason', 'quoteWatch', 'excluded', 'operation', 'tradingSource', 'deliverTo'] },
+  how: { common: ['venue', 'venues', 'parts', 'routing'], rare: ['postOnly', 'route', 'executionMethod', 'handledBy', 'handledByReason', 'quoteWatch', 'operation', 'tradingSource', 'deliverTo'] },
   links: { essential: ['next'], common: ['actions', 'statusUrl'], rare: ['signing'] },
   diagnostics: { rare: ['refusalDetailCode', 'refusalOtherOrderId', 'refusalRetryAfter', 'refusalFix', 'travelRule'] },
 });
@@ -37,14 +37,14 @@ const MARKET_BODY = ranked({
   howMuch: { essential: ['sellAmount', 'buyAmount'] },
   price: { essential: ['slippageBps'], common: ['minReceive', 'maxPay', 'slippageReference', 'acknowledgeHighSlippage'] },
   when: { common: ['timeInForce'] },
-  how: { essential: ['venues'], common: ['routing', 'filters'], rare: ['wallet', 'funding', 'onBehalfOf', 'ownerAuthorization'] },
+  how: { essential: ['venues'], common: ['routing', 'filters'], rare: ['wallet', 'payingWallets', 'receivingWallets', 'funding', 'onBehalfOf', 'ownerAuthorization'] },
   links: { rare: ['firstStep', 'signature', 'sourceTransaction', 'stepUpProof'] },
   diagnostics: { common: ['travelRule'] },
 });
 
 // The other order types' bodies (draft-reference-lists §4.2 to §4.9, checked against the rfq admission rules).
 const QUOTE_BODY = ranked({
-  identity: { required: ['kind', 'quoteId'], essential: ['clientOrderId'], rare: ['continuesOrderId', 'onBehalfOf', 'tradePreparationId', 'sourceAuthorizationId'] },
+  identity: { required: ['kind', 'quoteId'], essential: ['clientOrderId'], rare: ['continuesOrderId', 'onBehalfOf', 'customerRequest', 'tradePreparationId', 'sourceAuthorizationId'] },
   settlement: { common: ['settlementWindowId'], rare: ['funding', 'fundingDepositId', 'wallet'] },
   links: { common: ['signature', 'stepUpProof'], rare: ['firstStep', 'ownerAuthorization', 'sourceTransaction'] },
   diagnostics: { common: ['travelRule'] },
@@ -53,9 +53,9 @@ const LIMIT_BODY = ranked({
   identity: { essential: ['clientOrderId'] },
   what: { required: ['kind', 'base', 'quote', 'side'] },
   howMuch: { essential: ['quantity', 'quoteAmount'] },
-  price: { required: ['limitPrice'], rare: ['limitPriceBasis'] },
+  price: { required: ['limitPrice'], rare: ['limitPriceBasis', 'peg', 'maxGasShareBps'] },
   when: { essential: ['timeInForce'], common: ['expireAt'] },
-  how: { essential: ['venues'], common: ['postOnly', 'routing', 'filters'] },
+  how: { essential: ['venues'], common: ['postOnly', 'routing', 'filters'], rare: ['sellNetwork', 'buyNetwork', 'payingWallets', 'receivingWallets'] },
   diagnostics: { rare: ['travelRule'] },
 });
 // Stop and take-profit share one body.
@@ -150,7 +150,7 @@ export const SHAPES = {
     ],
     shapes: [
       { key: 'venue', title: 'Venue quote', send: '`quoteId`, and only what its `next` asks for',
-        required: ['kind', 'quoteId'], fields: ['clientOrderId', 'signature', 'settlementWindowId', 'stepUpProof', 'travelRule', 'onBehalfOf', 'funding', 'fundingDepositId', 'tradePreparationId', 'wallet'] },
+        required: ['kind', 'quoteId'], fields: ['clientOrderId', 'signature', 'settlementWindowId', 'stepUpProof', 'travelRule', 'onBehalfOf', 'funding', 'fundingDepositId', 'tradePreparationId', 'wallet', 'customerRequest'] },
       { key: 'advanced', title: 'Advanced quote', send: '`quoteId`, and the signature, approval or transaction its `next` asks for',
         required: ['kind', 'quoteId'], fields: ['clientOrderId', 'signature', 'settlementWindowId', 'travelRule', 'onBehalfOf', 'firstStep', 'ownerAuthorization', 'sourceAuthorizationId', 'sourceTransaction', 'continuesOrderId'] },
     ],
@@ -160,8 +160,10 @@ export const SHAPES = {
     rules: [
       'Send exactly one of `quantity` and `quoteAmount`.',
       'With `routing: venues` (the default), `venues` names exactly one venue account.',
-      '`routing: smart` takes no `venues` and needs `timeInForce: ioc`; `fok` and `gtc` are refused with it.',
-      '`routing: smart` refuses `expireAt`, `postOnly` and `limitPriceBasis: allIn`.',
+      '`routing: smart` takes no `venues`. With `gtc` (the default) what is left rests; with `ioc` it is cancelled; `fok` is refused.',
+      '`routing: smart` refuses `postOnly`, `maxGasShareBps` and `limitPriceBasis: venue`: its limit is all-in.',
+      '`peg` goes only with `routing: smart`, `gtc` and `quantity`, and without `sellNetwork` and `buyNetwork`.',
+      '`sellNetwork` and `buyNetwork` go only with `routing: smart`; with `gtc`, send both, and `quantity`.',
       '`routing: best` is refused: it places a market order.',
       '`filters` goes only with `routing: smart`.',
       '`timeInForce` defaults to `gtc`. `postOnly` and `expireAt` (at most 30 days ahead) go only with `gtc`, where the route offers them.',
@@ -169,9 +171,9 @@ export const SHAPES = {
     ],
     shapes: [
       { key: 'account', title: 'One account', send: '`venues` with one account id; it can rest (`gtc`)',
-        required: ['kind', 'base', 'quote', 'side', 'limitPrice', 'venues'], fields: [...LIMIT_TERMS, 'timeInForce', 'expireAt', 'postOnly', 'limitPriceBasis'] },
-      { key: 'smart', title: 'Smart sweep', send: '`routing: smart` and `timeInForce: ioc`; it sweeps venues at your price or better',
-        required: ['kind', 'base', 'quote', 'side', 'limitPrice', 'routing', 'timeInForce'], fields: [...LIMIT_TERMS, 'filters'] },
+        required: ['kind', 'base', 'quote', 'side', 'limitPrice', 'venues'], fields: [...LIMIT_TERMS, 'timeInForce', 'expireAt', 'postOnly', 'limitPriceBasis', 'maxGasShareBps'] },
+      { key: 'smart', title: 'Smart sweep', send: '`routing: smart`; it sweeps venues at your price or better, then rests (`gtc`) or cancels (`ioc`) what is left',
+        required: ['kind', 'base', 'quote', 'side', 'limitPrice', 'routing'], fields: [...LIMIT_TERMS, 'timeInForce', 'expireAt', 'limitPriceBasis', 'filters', 'peg', 'sellNetwork', 'buyNetwork', 'payingWallets', 'receivingWallets'] },
     ],
   },
   OrderRequestBodyStop: { rules: ['`trigger.price` must not already be on the wrong side of the market (TRIGGER_PRICE_INVALID).', ...WAITING_RULES] },
@@ -253,7 +255,7 @@ export const SHAPES = {
       { key: 'fromQuote', title: 'From a market quote', send: '`marketQuoteId` and one protection',
         required: ['kind', 'marketQuoteId'], fields: ['clientOrderId', 'slippageBps', 'minReceive', 'maxPay', 'slippageReference', 'acknowledgeHighSlippage', 'timeInForce', ...QUOTE_CONTEXT] },
       { key: 'direct', title: 'Direct', send: '`sell`, `buy`, one amount, `venues` (or `routing`) and one protection',
-        required: ['kind', 'sell', 'buy'], fields: ['sellAmount', 'buyAmount', 'venues', 'routing', 'filters', 'slippageBps', 'minReceive', 'maxPay', 'slippageReference', 'acknowledgeHighSlippage', 'timeInForce', 'clientOrderId', 'travelRule'] },
+        required: ['kind', 'sell', 'buy'], fields: ['sellAmount', 'buyAmount', 'venues', 'routing', 'filters', 'slippageBps', 'minReceive', 'maxPay', 'slippageReference', 'acknowledgeHighSlippage', 'timeInForce', 'payingWallets', 'receivingWallets', 'clientOrderId', 'travelRule'] },
     ],
   },
 };

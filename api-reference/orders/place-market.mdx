@@ -10,7 +10,6 @@ api: "POST https://api.tetrafi.io/api/v1/orders"
 | Shape | You send |
 | :--- | :--- |
 | From a market quote | `marketQuoteId` and one protection |
-| At a price level | `levelId` and one amount; it fills in full or not at all |
 | Direct | `sell`, `buy`, one amount, `venues` (or `routing`) and one protection |
 
 **Needs** Write orders · **Signs** [if your key does](/sign-requests) · **Rate** [per key](/reference/rate-limits) · [Guide](/trade/market-orders) · **Every order type** [Place order](/api-reference/orders/place-order)
@@ -23,12 +22,47 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
   Makes a retry safe: one key and body within 24 hours return the first answer, never a second order. Required, 1 to 255 bytes: [rules](https://tetrafi.mintlify.app/trade/orders#retries-and-recovery).
 </ParamField>
 
+<ParamField header="X-Agreed-Allocations" type="string | null">
+  Optional.
+
+  <details>
+  <summary>Rules</summary>
+
+  The details.allocationsDigest of a 409 ORDER_ALLOCATIONS_AFFECTED, sent with a new Idempotency-Key: the order is placed even though it lowers the funds allocated to those open orders.
+
+  </details>
+</ParamField>
+
+<ParamField header="X-Checked-Plan" type="string | null">
+  Optional.
+
+  <details>
+  <summary>Rules</summary>
+
+  - The `fingerprint` of this order's check (POST /api/v1/orders/preflight), sent with the Idempotency-Key of the order.
+  - An order that would do more than that plan said is refused with 409 ORDER_PLAN_CHANGED and nothing is sent; what the plan's `fingerprint` says is not held is not judged. clientOrderId, stepUpProof and tradePreparationId may be added or changed after the check.
+  - Without the header nothing changes.
+
+  </details>
+</ParamField>
+
 <ParamField header="Prefer" type="string | null">
   Optional. `respond-async` (RFC 7240) answers 202 once the order is claimed, where its kind allows; refusals before the claim still answer here. Then follow `statusUrl`.
 </ParamField>
 
 <ParamField header="On-Behalf-Of" type="string">
-  Whom this request acts for. Only an app's API key may send it; any other credential that sends it is refused.
+  Whom this request acts for.
+
+  <details>
+  <summary>Rules</summary>
+
+  - An app's API key sends it.
+  - On `POST /api/v1/quotes`, `GET /api/v1/prices`, `GET /api/v1/orders/{orderId}`, `POST /api/v1/orders/{orderId}/cancel`, and on `POST /api/v1/orders` for an order at the market or at a limit, a signed-in member of the app's workspace who holds `trade_for_customers` may too, and names a customer by its TetraFi id.
+  - Any other credential, and a session on any other call, is refused.
+  - On `GET /api/v1/prices` a member app's name is checked and changes nothing in the answer: the prices are the workspace's own.
+  - `GET /api/v1/prices/stream` takes it from an app that trades for its customers only.
+
+  </details>
 
   Format: 1 to 128 characters.
 </ParamField>
@@ -37,7 +71,7 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
 
 <Accordion title="Rules every shape follows">
 
-- Send exactly one of `sellAmount` and `buyAmount` (direct and price-level shapes).
+- Send exactly one of `sellAmount` and `buyAmount` (direct shape).
 - Send at most one protection: `minReceive`, `maxPay` or `slippageBps`. None means no price limit at the venue.
 - A sweep (`routing: smart`) may send two: `slippageBps` with `minReceive` or `maxPay` for the whole order.
 - `minReceive` goes with `sellAmount`, `maxPay` with `buyAmount`.
@@ -141,7 +175,15 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
     </ParamField>
 
     <ParamField body="slippageBps" type="integer">
-      Protection as a tolerance in basis points (1 to 9999) from the quote's estimate, or a sweep's own book read, rounded in your favour. [Protection](https://tetrafi.mintlify.app/trade/slippage#how-your-bound-becomes-the-price-sent).
+      Protection as a tolerance in basis points (1 to 9999) from the quote's estimate, or a sweep's own book read, rounded in your favour.
+
+      <details>
+      <summary>Rules</summary>
+
+      - It bounds the venue's price; TetraFi's own fee is billed on your statement and is not in it.
+      - [Protection](https://tetrafi.mintlify.app/trade/slippage#how-your-bound-becomes-the-price-sent).
+
+      </details>
 
       Format: at least 0.
     </ParamField>
@@ -151,7 +193,7 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
     </ParamField>
 
   </Tab>
-  <Tab title="All fields (31)">
+  <Tab title="All fields (32)">
 
     <ParamField body="kind" type="string" required>
       `market`.
@@ -242,7 +284,15 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
     </ParamField>
 
     <ParamField body="slippageBps" type="integer">
-      Protection as a tolerance in basis points (1 to 9999) from the quote's estimate, or a sweep's own book read, rounded in your favour. [Protection](https://tetrafi.mintlify.app/trade/slippage#how-your-bound-becomes-the-price-sent).
+      Protection as a tolerance in basis points (1 to 9999) from the quote's estimate, or a sweep's own book read, rounded in your favour.
+
+      <details>
+      <summary>Rules</summary>
+
+      - It bounds the venue's price; TetraFi's own fee is billed on your statement and is not in it.
+      - [Protection](https://tetrafi.mintlify.app/trade/slippage#how-your-bound-becomes-the-price-sent).
+
+      </details>
 
       Format: at least 0.
     </ParamField>
@@ -257,17 +307,6 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
       Format: letters, digits, `_` and `-`, 1 to 64 characters.
     </ParamField>
 
-    <ParamField body="levelId" type="string">
-      A price level's levelId from `GET /prices` or its topic, with one amount: a fill-or-kill at that level's price, at most its size.
-
-      <details>
-      <summary>Rules</summary>
-
-      The level names pair, side and account.
-
-      </details>
-    </ParamField>
-
     <ParamField body="minReceive" type="object">
       The least to receive, for a quote that fixes what you pay: an amount in the buy asset, copied from the quote.
 
@@ -275,6 +314,9 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
       <summary>Rules</summary>
 
       - A sweep holds it per unit.
+      - It counts the venue's fees; TetraFi's own fee is billed on your statement and is not in it.
+      - With `routing` `smart` you may send it beside `slippageBps`: each venue keeps to its slippage, and the order as a whole never goes past this amount.
+      - For `redeemAtEstimate`, `minReceive` is the least the trade is sent at, and less can arrive.
       - [Protection](https://tetrafi.mintlify.app/trade/slippage#how-your-bound-becomes-the-price-sent).
 
       </details>
@@ -294,7 +336,16 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
     </ParamField>
 
     <ParamField body="maxPay" type="object">
-      The most to pay, for a quote that fixes what you receive: an amount in the sell asset, copied from the quote. [Protection](https://tetrafi.mintlify.app/trade/slippage#how-your-bound-becomes-the-price-sent).
+      The most to pay, for a quote that fixes what you receive: an amount in the sell asset, copied from the quote.
+
+      <details>
+      <summary>Rules</summary>
+
+      - It counts the venue's fees; TetraFi's own fee is billed on your statement and is not in it.
+      - With `routing` `smart` you may send it beside `slippageBps`: each venue keeps to its slippage, and the order as a whole never goes past this amount.
+      - [Protection](https://tetrafi.mintlify.app/trade/slippage#how-your-bound-becomes-the-price-sent).
+
+      </details>
 
       <Expandable title="fields">
         <ParamField body="asset" type="string" required>
@@ -354,7 +405,15 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
             </ParamField>
 
             <ParamField body="include" type="string[]">
-              Keep only these venues when the list is nonempty: a venue id keeps that network class only, an execution type or catalogue venue keeps every class.
+              Keep only these venues: a venue id keeps that network class only, an execution type or catalogue venue keeps every class.
+
+              <details>
+              <summary>Rules</summary>
+
+              - Leave it out for every venue you may use.
+              - On an order (`POST /orders`, its preflight) an empty list names no venue and is refused, 400 INVALID_REQUEST with `details.field` `filters.venues.include`; on `POST /quotes` and `GET /prices`, which commit nothing, an empty list keeps every venue.
+
+              </details>
             </ParamField>
 
           </Expandable>
@@ -428,7 +487,46 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
     </ParamField>
 
     <ParamField body="wallet" type="string">
-      As on a quote order: the wallet that pays for an unbound card.
+      The wallet that pays.
+
+      <details>
+      <summary>What each code means</summary>
+
+      - On a market quote, as on a quote order: the wallet that pays for an unbound card.
+      - On a direct smart order with both networks named: the one wallet (an organisation wallet id, as in `payingWallets`) every part paid from a wallet is paid from, in place of each venue account's default.
+      - It must be linked to a venue account on the sell network (`ORDER_WALLET_NOT_LINKED`) and be one you may pay from (`ONCHAIN_WALLET_NOT_USABLE`).
+      - A venue account it isn't linked to takes no such part.
+      - An account at an exchange or a desk still pays from what it holds there.
+      - Left out, each venue account pays from its own default.
+
+      </details>
+    </ParamField>
+
+    <ParamField body="payingWallets" type="string[]">
+      With `routing` `smart` and both networks named: the wallets (organisation wallet ids) you agree a route's part may be paid from.
+
+      <details>
+      <summary>Rules</summary>
+
+      - A part that would pay from any other is refused before anything is placed (`ROUTE_WALLET_NOT_CONFIRMED`).
+      - Send the `payingWalletId` of each route in the plan you reviewed.
+      - Left out, the order is held to the wallets its routes pay from at the moment it is placed.
+      - A signed-in member must send it where each trade is confirmed with two-factor.
+      - For an API key that may not see the wallets' balances, `POST /orders/preflight` refuses where the best routes would use a wallet you didn't name, whatever that wallet holds, so it can refuse an order that `POST /orders` would place without that route.
+      - A passed check can still be refused by `POST /orders`: a wallet you named may be short by then, and the route that takes its place uses another.
+
+      </details>
+    </ParamField>
+
+    <ParamField body="receivingWallets" type="string[]">
+      The same for the wallets a route's part may arrive in: send the `receivingWalletId` of each route in the plan you reviewed.
+
+      <details>
+      <summary>Rules</summary>
+
+      A signed-in member must send it where each trade is confirmed with two-factor and a part arrives in a wallet other than the one it pays from.
+
+      </details>
     </ParamField>
 
     <ParamField body="signature" type="string">
@@ -448,13 +546,11 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
     </ParamField>
 
   </Tab>
-  <Tab title="By shape (3)">
+  <Tab title="By shape (2)">
 
     **From a market quote.** Send `marketQuoteId` and one protection. Must send: `kind`, `marketQuoteId`. Also takes: `slippageBps`, `clientOrderId`, `minReceive`, `maxPay`, `slippageReference`, `acknowledgeHighSlippage`, `timeInForce`, `fundingDepositId`, `continuesOrderId`, `settlementWindowId`, `sourceAuthorizationId`, `tradePreparationId`, `onBehalfOf`, `funding`, `ownerAuthorization`, `wallet`, `signature`, `stepUpProof`, `sourceTransaction`, `firstStep`.
 
-    **At a price level.** Send `levelId` and one amount; it fills in full or not at all. Must send: `kind`, `levelId`. Also takes: `sellAmount`, `buyAmount`, `clientOrderId`, `timeInForce`.
-
-    **Direct.** Send `sell`, `buy`, one amount, `venues` (or `routing`) and one protection. Must send: `kind`, `sell`, `buy`. Also takes: `sellAmount`, `buyAmount`, `slippageBps`, `venues`, `clientOrderId`, `minReceive`, `maxPay`, `slippageReference`, `acknowledgeHighSlippage`, `timeInForce`, `routing`, `filters`, `travelRule`.
+    **Direct.** Send `sell`, `buy`, one amount, `venues` (or `routing`) and one protection. Must send: `kind`, `sell`, `buy`. Also takes: `sellAmount`, `buyAmount`, `slippageBps`, `venues`, `clientOrderId`, `minReceive`, `maxPay`, `slippageReference`, `acknowledgeHighSlippage`, `timeInForce`, `routing`, `filters`, `travelRule`, `payingWallets`, `receivingWallets`.
 
   </Tab>
 </Tabs>
@@ -493,7 +589,7 @@ Order created: the order (`mode` `basic` or `advanced`; `kind` the product).
 <Accordion title="Other essential fields (7)">
 
 <ResponseField name="kind" type="string" required>
-  The order's kind: `quote`, `market`, `limit`, waiting (`stop`, `takeProfit`, `trailingStop`, `twap`) or a list (`oco`, `oto`, `bracket`; see `legs`).
+  The order's kind: `quote`, `market`, `limit`, waiting (`stop`, `takeProfit`, `trailingStop`, `twap`), a list (`oco`, `oto`, `bracket`; see `legs`) or `recorded`: a trade a dealer and its customer agreed outside TetraFi, which the dealer recorded (see `recorded`).
 </ResponseField>
 
 <ResponseField name="asked" type="object">
@@ -539,7 +635,7 @@ Order created: the order (`mode` `basic` or `advanced`; `kind` the product).
 | 409 [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>FUNDING_<wbr />SHORTFALL</code>](/reference/errors/funding-balances-and-treasury#FUNDING_SHORTFALL) | The venue account or paying wallet holds less than the trade needs. Fund the venue account or top up the wallet, then request a new quote. | No | No |
 | 410 [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>QUOTE_<wbr />EXPIRED</code>](/reference/errors/quotes-prices-and-assets#QUOTE_EXPIRED) | This quote has expired. Request a new quote, then place the order on it. | No | No |
 | 409 [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>VENUE_<wbr />QUOTE_<wbr />OUTSIDE_<wbr />BOUNDS</code>](/reference/errors/orders#VENUE_QUOTE_OUTSIDE_BOUNDS) | The venue's price moved outside the order's limit: it is below the order's minimum receive, or costs more than the order may pay for its exact receipt. Act on details.remediation: requote, request a new price and order that, with a minimum receive at or below details.currentReceive if the level must hold, or a maxPay at least details.currentPay. | No | No |
-| 409 [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>IDEMPOTENCY_<wbr />CONFLICT</code>](/reference/errors/requests-keys-and-access#IDEMPOTENCY_CONFLICT) | This request repeats an earlier one, but with a different body. Send it as a new request. | Check | No |
+| 409 [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>IDEMPOTENCY_<wbr />CONFLICT</code>](/reference/errors/requests-keys-and-access#IDEMPOTENCY_CONFLICT) | This request repeats an earlier one, but with a different body. If you are repeating the first request, send its own body again with this key: the answer is what that request did. | Check | No |
 | 409 [<code style={{ overflowWrap: 'anywhere', whiteSpace: 'normal' }}>ORDER_<wbr />IN_<wbr />PROGRESS</code>](/reference/errors/orders#ORDER_IN_PROGRESS) | This order is still being placed: a placement not answered within 15 seconds answers this while it carries on, as does a second request under the same Idempotency-Key while the first still runs. Wait for the Retry-After period, then send the same request again with the same Idempotency-Key and clientOrderId: it waits for the placement and answers its one order. | Check | Yes, same key |
 
 Every error it can answer: [Place order](/api-reference/orders/place-order#what-every-order-type-shares).
@@ -566,19 +662,6 @@ curl --request POST https://api.tetrafi.io/api/v1/orders \
     "kind": "market",
     "marketQuoteId": "mq_01JH8Z3K6A2B4C6D8E0F2G4H6J",
     "slippageBps": 50,
-    "clientOrderId": "bot-0001"
-  }'
-```
-
-```bash At a price level
-curl --request POST https://api.tetrafi.io/api/v1/orders \
-  --header "X-API-Key: $TETRAFI_API_KEY" \
-  --header "Idempotency-Key: $(uuidgen)" \
-  --header "Content-Type: application/json" \
-  --data '{
-    "kind": "market",
-    "levelId": "lv_v1~binance-orderbook~6f1c2a7e-3b4d-4c8e-9a51-2d7e0b9c4f10~BTC~USDT~a~0.00045~47926.76~9b1f…",
-    "buyAmount": "0.00045",
     "clientOrderId": "bot-0001"
   }'
 ```
@@ -646,9 +729,11 @@ curl --request POST https://api.tetrafi.io/api/v1/orders \
     "base": "BTC",
     "quote": "USDT"
   },
-  "children": [
+  "parts": [
     {
-      "childId": "0193c4b2-7e16-7c55-8a40-1d9e3b7f2a61",
+      "partId": "4d0c8f27-91ab-5e36-8b7d-2f6a9c1e5b40",
+      "executorKind": "exchange",
+      "detailKind": "exchange",
       "venue": {
         "id": "binance-orderbook-testnet",
         "executionTypeId": "binance-orderbook",
@@ -660,23 +745,27 @@ curl --request POST https://api.tetrafi.io/api/v1/orders \
         "logoUrl": null,
         "networkClass": "testnet"
       },
-      "venueAccountId": "8f3a2c71-5d4e-4b09-a6c8-2e1f7d9b0c35",
-      "accountId": "acct_7c1e9a40b2d35f6e8a01c4d79b2e3f58",
-      "venueOrderId": "3929189",
-      "replacedVenueOrders": [],
-      "side": "buy",
-      "quantity": "0.00045",
-      "limitPrice": "48166.39",
-      "sentAs": "protectiveLimit",
-      "boundBy": "size",
-      "timeInForce": "ioc",
+      "location": {
+        "kind": "venueAccount",
+        "venueAccountId": "8f3a2c71-5d4e-4b09-a6c8-2e1f7d9b0c35",
+        "accountId": "acct_7c1e9a40b2d35f6e8a01c4d79b2e3f58"
+      },
       "status": "filled",
-      "filledQuantity": "0.00045",
+      "priceKind": "firm",
+      "quantity": {
+        "asset": "BTC",
+        "amount": "0.00045"
+      },
+      "filled": {
+        "asset": "BTC",
+        "amount": "0.00045"
+      },
       "averagePrice": {
         "amount": "47926.76",
         "base": "BTC",
         "quote": "USDT"
       },
+      "averagePriceBasis": "allIn",
       "fees": [
         {
           "kind": "trading",
@@ -689,7 +778,52 @@ curl --request POST https://api.tetrafi.io/api/v1/orders \
           }
         }
       ],
-      "acknowledgedAt": "2026-12-13T15:42:27.335749Z"
+      "limitedBy": null,
+      "reason": null,
+      "watch": null,
+      "triesShown": 1,
+      "triesTotal": 1,
+      "detail": {
+        "detailKind": "exchange",
+        "venueOrders": [
+          {
+            "childId": "0193c4b2-7e16-7c55-8a40-1d9e3b7f2a61",
+            "attempt": 1,
+            "venueOrderId": "3929189",
+            "replaced": [],
+            "side": "buy",
+            "quantity": "0.00045",
+            "limitPrice": "48166.39",
+            "restingQuantity": "0",
+            "sentAs": "protectiveLimit",
+            "boundBy": "size",
+            "timeInForce": "ioc",
+            "status": "filled",
+            "filledQuantity": "0.00045",
+            "averagePrice": {
+              "amount": "47926.76",
+              "base": "BTC",
+              "quote": "USDT"
+            },
+            "fees": [
+              {
+                "kind": "trading",
+                "amount": "0",
+                "asset": "BTC",
+                "includedInPrice": false,
+                "takenFrom": "receive",
+                "usd": {
+                  "valuation": "pending"
+                }
+              }
+            ],
+            "acknowledgedAt": "2026-12-13T15:42:27.335749Z"
+          }
+        ],
+        "moves": {
+          "count": 0
+        }
+      }
     }
   ],
   "marketQuoteId": "mq_01JH8Z3K6A2B4C6D8E0F2G4H6J",
@@ -756,6 +890,7 @@ curl --request POST https://api.tetrafi.io/api/v1/orders \
     {
       "fillId": "0193c4b2-7e2a-79d0-b3c1-6e5f4a8d9c02",
       "childId": "0193c4b2-7e16-7c55-8a40-1d9e3b7f2a61",
+      "partId": "4d0c8f27-91ab-5e36-8b7d-2f6a9c1e5b40",
       "venueOrderId": "3929189",
       "legId": "leg_0",
       "quantity": {

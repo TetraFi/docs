@@ -65,11 +65,11 @@ const FEES = {
 };
 
 // ---- Get capabilities --------------------------------------------------------------------------------------------
-// 16 fields, returned by this call only: the page shows the essentials first.
+// Its fields are returned by this call only: the page shows the essentials first.
 const CAPABILITIES = ranked({
   identity: { essential: ['workspaceId', 'kind', 'abilities'] },
   status: { essential: ['capabilities', 'platformStatus', 'lifecycle', 'account', 'workspace', 'screening'],
-    common: ['marketTriggers', 'holdsAdvanced', 'informationNeeded', 'bookAccountsEnabled'], rare: ['analytics', 'liquidityProviders'] },
+    common: ['marketTriggers', 'holdsAdvanced', 'informationNeeded', 'bookAccountsEnabled'], rare: ['analytics'] },
 });
 const READY = {
   bookAccountsEnabled: true, marketTriggers: 'available', workspaceId: IDS.workspace, kind: 'business', abilities: [{ ability: 'serve', status: 'live' }], platformStatus: 'active',
