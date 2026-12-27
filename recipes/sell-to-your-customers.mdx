@@ -5,17 +5,17 @@ keywords: ["dealer", "OTC desk", "sell to customers", "markup", "customer app", 
 description: "From an empty workspace to a customer's first trade at your price: exchange account, markup, customer, live price, order, webhook and your books."
 ---
 
-At the end, a customer of yours has bought at your price, and you can read what you earned. You keep your own customers, screens and payments; TetraFi trades on your exchange accounts and adds your markup.
+Sell at your price and check the trade in your books. TetraFi trades on your exchange accounts and, by default, you handle customer payments yourself.
 
 <Note>
-**Two things to know first.** A price at the market moves until the order is there; for a price that holds, connect an [OTC desk](/integrations/firm-prices). And TetraFi doesn't see what your customer pays you, so you check that yourself.
+**Use a sandbox app and a test exchange for this example.** [Check where to test](#try-it-first). Production orders use real money. Prices move until the order arrives; for a price that holds, ask for a [firm price](/integrations/firm-prices).
 </Note>
 
-**Needs:** a business workspace, a person with two-factor who manages venues and credentials, and an exchange account of your own with funds for both sides of a pair.
+**Needs:** a business workspace, someone with two-factor who can manage venues, credentials and [app permissions](/integrations/overview#permissions-and-keys), and a funded exchange account. To turn on `serve`, you also need `manage_abilities`.
 
 ## Choose the app or the API
 
-Every step below can be done in the app, under **Integrations**. Use the API for what your own product does.
+Start under **Integrations**. Use the API for what your product does.
 
 | In the app | Needs the API |
 | --- | --- |
@@ -28,22 +28,27 @@ Every step below can be done in the app, under **Integrations**. Use the API for
 
 <Steps>
   <Step title="Create the app">
-    Under **Integrations**, create a **customer app**. It is the "you" your customers read in every answer. Raise the [permissions](/integrations/overview#permissions-and-keys) before you create a key: prices, pausing, markups and webhooks start at none.
+    Create a [customer app](/integrations/overview). Set these permissions on the app first, then on its key:
+
+    | Level | Rows |
+    | --- | --- |
+    | Write | `customers`, `quotes`, `orders`, `pricing`, `webhooks`, `delivery` |
+    | Read | `livePrices`, `trades` |
   </Step>
   <Step title="Connect your exchange account">
-    [Connect it](/before-you-trade#connect-a-venue-account) with a key that may trade and may not withdraw. Each customer order trades here first, so it needs funds for both sides.
+    [Connect the test account](/before-you-trade#connect-a-venue-account) with a venue key that can trade but not withdraw.
   </Step>
   <Step title="Create the app's key">
-    Turn on **Venue trading** and list your server's addresses. A key made without it never gains it. Check it with your first call:
+    Enable **Venue trading** and list your server's IP addresses. Keep both secrets. [Sign every call](/sign-requests), including this one. Send `X-API-Key` and use `Content-Type: application/json` for JSON bodies.
 
     ```http
     GET /api/v1/me
     ```
 
-    `integration.needs` lists [what is still missing](/integrations/overview#what-needs-can-say). `noVenue` and `keyCannotTrade` stop every order; `noMarkup` only says that you earn nothing yet.
+    Check `dataScope` is `sandbox`. Keep `workspaceId` for your own workspace. Use the `id` under `integration` as the app id. [Resolve missing requirements](/integrations/overview#what-needs-can-say) such as `noVenue` or `keyCannotTrade`.
   </Step>
   <Step title="Set your markup">
-    It starts at 0. This sets 25 basis points for everyone; [prices per group and customer](/monetize#prices-per-group-and-customer) come later. Send the policy's `ETag` in `If-Match`.
+    First `GET` this path. Send its quoted `ETag` in `If-Match` to set [your default markup](/monetize) to 0.25%. On `412 REVISION_CHANGED`, read and check it again.
 
     ```http
     PATCH /api/v1/workspaces/{workspaceId}/integrations/{integrationId}/price-policy
@@ -53,7 +58,7 @@ Every step below can be done in the app, under **Integrations**. Use the API for
     ```
   </Step>
   <Step title="Create the customer">
-    Send your own id for it and its full name. The same call again returns the same customer.
+    Use a fresh reference in place of `customer-17` throughout. A matching request returns the same customer. On `409 WORKSPACE_FIELDS_DIFFER`, [check the existing customer](/integrations/customers#create-a-customer).
 
     ```http
     POST /api/v1/workspaces
@@ -62,18 +67,18 @@ Every step below can be done in the app, under **Integrations**. Use the API for
     { "reference": "customer-17", "kind": "business", "profile": { "legalName": "Example Imports AG" } }
     ```
 
-    It can order once `standing.requirements` is empty, usually within a minute ([its standing](/integrations/customers#check-its-standing)).
+    Keep the returned `id` as `{customerId}`. Read `GET /api/v1/workspaces/{customerId}?view=full` and [check its standing](/integrations/customers#check-its-standing). Wait for `standing.requirements` to be empty.
   </Step>
   <Step title="Show it a live price">
-    Your markup and the TetraFi fee are inside. Name the customer to get its own price.
+    Use `GET /api/v1/pairs` without a customer header. For this example, check that selling USDT for ETH lists `market` under `orderTypes`. Then ask for the [customer's estimate](/integrations/live-prices):
 
     ```http
-    GET /api/v1/prices?base=ETH&quote=USDT
+    GET /api/v1/prices?base=ETH&quote=USDT&side=buy&sellAmount=30
     On-Behalf-Of: customer-17
     ```
   </Step>
   <Step title="Order for it">
-    By amount or by sum, each with a worst price: [Order at the market](/integrations/market-orders).
+    [Set up the webhook](/trade/webhooks#set-up-an-endpoint) **before ordering**. Subscribe only to `order.updated` here, not `order.part.updated`. Check `orderEstimate`, then [order at the market](/integrations/market-orders). The example allows 2% slippage, the most the price may move against you. Replace the sample `Idempotency-Key` with a fresh one. Reuse it only to retry the same order.
 
     ```http
     POST /api/v1/orders
@@ -91,22 +96,24 @@ Every step below can be done in the app, under **Integrations**. Use the API for
     ```
   </Step>
   <Step title="Hear of every change">
-    [Create a webhook](/trade/webhooks#set-up-an-endpoint) for `order.updated`. It names the customer by your `reference`, and says what was paid and received so far.
+    Keep `orderId` from the `202` response. Check the webhook signature. `order.updated` gives your `reference` and amounts so far. Read `GET /api/v1/orders/{orderId}` with `On-Behalf-Of: customer-17`. Wait until `terminal` is true and `confirming` is false.
   </Step>
   <Step title="Read the trade in your books">
+    Use your own workspace id, without `On-Behalf-Of`:
+
     ```http
     GET /api/v1/workspaces/{workspaceId}/trades?customer=customer-17
     ```
 
-    `route` is what your customer traded. `dealing` is yours alone: which customer it was, and [why the rest did not fill](/integrations/market-orders#why-the-rest-did-not-fill).
+    Leave the header off for payments too. Match `tradeId` to the returned `orderId`. `route` shows what traded. Keep `dealing` private. [Actual earnings](/monetize#books-for-your-app) aren't shown to keys.
   </Step>
   <Step title="Settle with your customer">
-    Collect and pay outside TetraFi, once `confirming` is `false`. Then tell TetraFi, so that your books say what is still to settle. In both calls `{workspaceId}` is your customer's id, not your own workspace's.
+    Settle only the final amounts in `done`, not the amount requested. If nothing traded, stop here. Record both payments against the customer, not your workspace.
 
     When the customer's money arrived:
 
     ```http
-    PUT /api/v1/workspaces/{workspaceId}/trades/{tradeId}/marks/received
+    PUT /api/v1/workspaces/{customerId}/trades/{tradeId}/marks/received
 
     {"note": "wire 2026-12-24/0042"}
     ```
@@ -114,34 +121,37 @@ Every step below can be done in the app, under **Integrations**. Use the API for
     When you paid the customer, which also marks your side as sent:
 
     ```http
-    PATCH /api/v1/workspaces/{workspaceId}/trades/{tradeId}
+    PATCH /api/v1/workspaces/{customerId}/trades/{tradeId}
 
     {"delivery": {"reference": "payment 0042"}}
     ```
 
-    The note is optional: without one, send `{}`. Both are your word: TetraFi doesn't see this money, and [moves none of it](/integrations/firm-prices#whose-money-moves). The app and its key need `delivery` at write.
+    For `MARK_NOTE_NOT_YOURS`, send `{}` instead. For `DEAL_NOT_BOOKED`, check the trade before retrying.
 
-    If you paid on-chain, send the transaction instead, as `{"delivery": {"txHash": "0x…", "network": "eip155:1"}}`. TetraFi reads its receipt. If the receipt doesn't show this payment, your side stays marked as sent, `dealing.marks.sent.check` says why, and your customer reads `checking` with no reason. Look at the transaction yourself:
+    For an on-chain payment, replace the reference with two fields. Set `txHash` to `0x` followed by 64 hex digits. Look up the payment's test network in `GET /api/v1/assets`. Send its `eip155` id as `network`. Check the transaction yourself:
 
-    - **It paid this trade:** say so with `PUT …/marks/sent`. Your customer then reads `sent`. A receipt never lists a network's own coin, such as ETH on Ethereum, so that always needs your word.
-    - **It was another transaction:** send the right one the same way. It replaces the first.
+    - **Failed:** TetraFi removes a sent mark based only on this transaction. Don't assume payment.
+    - **Paid but not shown:** check `dealing.marks.sent.check`. Confirm with `PUT …/marks/sent` and `{}`. The customer sees `sent` instead of `checking`.
+    - **Wrong transaction:** record the right one instead.
   </Step>
 </Steps>
 
 ## Try it first
 
-Test exchanges aren't on `https://api.tetrafi.io`: a sandbox app there has customers and webhooks, but no price. [Ask us](/support) for a test environment with a test exchange, or make your first trade a small one with a production app.
+Test exchanges aren't on `https://api.tetrafi.io`: a sandbox app there has customers and webhooks, but no price. [Ask us](/support) for a test environment with a test exchange.
 
 ## Errors you may see
 
 | Code | What to do |
 | --- | --- |
+| `401 AUTH_REQUIRED` | Check [request signing](/sign-requests), including the customer header. |
+| `403 INSUFFICIENT_SCOPE` | Check both app and key against the table above. Create a new key for missing permissions. |
 | `403 VENUE_TRADE_SCOPE_REQUIRED` | The key was created without venue trading. Create another one. |
-| `422 PAIR_NOT_TRADED` | No venue you connected trades this pair. If `GET /api/v1/pairs` lists nothing, you have connected none: `integration.needs` says `noVenue`. |
+| `422 PAIR_NOT_TRADED` | Choose a pair offering `market`. An empty list alone doesn't mean no venue is connected. |
 | `403 CAPABILITY_BLOCKED` | `CUSTOMER_NAME_MISSING` in `details.capabilityBlockers`: the customer has no name yet. Send it. |
-| `403 WORKSPACE_CANNOT_TRADE_NOT_SENT` | A customer you created in the last few minutes is still being checked: try again in a minute. If it lasts, [ask support](/support). |
+| `403 WORKSPACE_CANNOT_TRADE_NOT_SENT` | For a new workspace, retry in a minute. Otherwise [ask support](/support). |
 | `409 DEALER_CANNOT_TAKE_ORDER` | No price is within the worst price now, or your side can't take it, such as an exchange account short of funds. Mend it, or send the same request again. |
-| `409 TRADING_PAUSED` | You paused this customer or the whole app. `details.scope` says which. |
+| `409 TRADING_PAUSED` | Check `details.scope` and `details.pausedBy`. [Resume your pause](/integrations/customers#pause-and-resume) or contact support. |
 
 Every other code: [Error codes](/reference/error-codes).
 
