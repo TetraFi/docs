@@ -23,8 +23,6 @@ export const IDS = {
   clientOrderId: 'bot-0001',
   // The venue connection of that account (the same id the Accounts section's examples use).
   connection: 'c41d7e2a-9b85-4f06-a3e1-7d2c5b9f0e64',
-  // A price level's id is opaque; this one has the format GET /prices returns.
-  level: 'lv_v1~binance-orderbook~6f1c2a7e-3b4d-4c8e-9a51-2d7e0b9c4f10~BTC~USDT~a~0.00045~47926.76~9b1f…',
 };
 
 const VENUE = { id: 'binance-orderbook-testnet', executionTypeId: 'binance-orderbook', name: 'Binance Exchange (testnet)', venueId: 'binance',
@@ -34,7 +32,6 @@ const PRICE = { amount: '47926.76', base: 'BTC', quote: 'USDT' };
 // The market order body, one per shape (the keys are the shape titles: the example picker shows the key).
 export const MARKET_REQUESTS = {
   'From a market quote': { kind: 'market', marketQuoteId: IDS.marketQuote, slippageBps: 50, clientOrderId: IDS.clientOrderId },
-  'At a price level': { kind: 'market', levelId: IDS.level, buyAmount: '0.00045', clientOrderId: IDS.clientOrderId },
   Direct: { kind: 'market', sell: { asset: 'USDT' }, buy: { asset: 'BTC' }, buyAmount: '0.00045', venues: [IDS.account], slippageBps: 50, clientOrderId: IDS.clientOrderId },
 };
 

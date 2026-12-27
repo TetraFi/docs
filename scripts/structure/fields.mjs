@@ -32,7 +32,7 @@ const ORDER = ranked({
 
 // The market order body (draft-reference-lists §4.1).
 const MARKET_BODY = ranked({
-  identity: { required: [], essential: ['marketQuoteId'], common: ['clientOrderId', 'levelId'], rare: ['continuesOrderId', 'fundingDepositId', 'settlementWindowId', 'sourceAuthorizationId', 'tradePreparationId'] },
+  identity: { required: [], essential: ['marketQuoteId'], common: ['clientOrderId'], rare: ['continuesOrderId', 'fundingDepositId', 'settlementWindowId', 'sourceAuthorizationId', 'tradePreparationId'] },
   what: { required: ['kind'], essential: ['sell', 'buy'] },
   howMuch: { essential: ['sellAmount', 'buyAmount'] },
   price: { essential: ['slippageBps'], common: ['minReceive', 'maxPay', 'slippageReference', 'acknowledgeHighSlippage'] },
@@ -239,7 +239,7 @@ export const SHAPES = {
   },
   OrderRequestBodyMarket: {
     rules: [
-      'Send exactly one of `sellAmount` and `buyAmount` (direct and price-level shapes).',
+      'Send exactly one of `sellAmount` and `buyAmount` (direct shape).',
       'Send at most one protection: `minReceive`, `maxPay` or `slippageBps`. None means no price limit at the venue.',
       'A sweep (`routing: smart`) may send two: `slippageBps` with `minReceive` or `maxPay` for the whole order.',
       '`minReceive` goes with `sellAmount`, `maxPay` with `buyAmount`.',
@@ -252,8 +252,6 @@ export const SHAPES = {
     shapes: [
       { key: 'fromQuote', title: 'From a market quote', send: '`marketQuoteId` and one protection',
         required: ['kind', 'marketQuoteId'], fields: ['clientOrderId', 'slippageBps', 'minReceive', 'maxPay', 'slippageReference', 'acknowledgeHighSlippage', 'timeInForce', ...QUOTE_CONTEXT] },
-      { key: 'atLevel', title: 'At a price level', send: '`levelId` and one amount; it fills in full or not at all',
-        required: ['kind', 'levelId'], fields: ['sellAmount', 'buyAmount', 'clientOrderId', 'timeInForce'] },
       { key: 'direct', title: 'Direct', send: '`sell`, `buy`, one amount, `venues` (or `routing`) and one protection',
         required: ['kind', 'sell', 'buy'], fields: ['sellAmount', 'buyAmount', 'venues', 'routing', 'filters', 'slippageBps', 'minReceive', 'maxPay', 'slippageReference', 'acknowledgeHighSlippage', 'timeInForce', 'clientOrderId', 'travelRule'] },
     ],
