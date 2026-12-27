@@ -31,7 +31,8 @@ function localTerms(root) {
   const { terms } = JSON.parse(readFileSync(file, 'utf8'));
   if (!Array.isArray(terms) || !terms.length) throw new Error(`LEAK_TERMS_EMPTY ${file}`);
   const escaped = terms.map((t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  return { rule: 'internal-term', severity: 'hard', re: new RegExp(`\\b(?:${escaped.join('|')})\\b`, 'gi') };
+  // An underscore ends a term too: `\b` counts it as part of the word, so a code such as `NAME_RATE_OLD` hid the name in it.
+  return { rule: 'internal-term', severity: 'hard', re: new RegExp(`(?<![A-Za-z0-9])(?:${escaped.join('|')})(?![A-Za-z0-9])`, 'gi') };
 }
 
 // A name is allowed only when the public spec uses it as a schema property or parameter name.

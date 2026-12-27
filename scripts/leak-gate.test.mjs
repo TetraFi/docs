@@ -8,7 +8,7 @@ import path from 'node:path';
 import { rulesFor, scanText } from './leak-rules.mjs';
 
 const terms = path.join(mkdtempSync(path.join(tmpdir(), 'leak-terms-')), 'terms.json');
-writeFileSync(terms, JSON.stringify({ terms: ['example-internal-host'] }));
+writeFileSync(terms, JSON.stringify({ terms: ['example-internal-host', 'exampleClient'] }));
 process.env.TETRAFI_LEAK_TERMS = terms;
 const rules = rulesFor(import.meta.dirname, new Set());
 const caught = (text) => scanText(text, rules).map((h) => h.rule);
@@ -25,6 +25,13 @@ test('credential and id shapes are caught', () => {
 test('backend source paths are caught', () => {
   for (const sample of [['crates', 'api', 'src', 'integrator_codes.rs'].join('/') + ' owns the rows', 'see ' + ['retry_after', 'rs'].join('.')])
     assert.ok(caught(sample).includes('internal-source-path'), `not caught: ${sample}`);
+});
+
+test('a private name inside a code or an id is caught, inside a longer word it is not', () => {
+  for (const sample of ['EXAMPLECLIENT_RATE_OLD', 'code `X_EXAMPLECLIENT`', 'exampleclient-ethereum', '"exampleClient"'])
+    assert.ok(caught(sample).includes('internal-term'), `not caught: ${sample}`);
+  for (const sample of ['exampleclients', 'anexampleclient', 'exampleclient2'])
+    assert.ok(!caught(sample).includes('internal-term'), `caught: ${sample}`);
 });
 
 test('ordinary docs text passes', () => {
