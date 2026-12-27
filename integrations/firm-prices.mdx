@@ -5,39 +5,39 @@ description: "What to connect before your customer app can price and order, whic
 keywords: ["firm price", "customer app", "empty quotes", "venue trading", "venueTrade", "ipAllowlist", "venueTradeScopeRequired", "priceUnavailable", "sandbox pair", "testnet", "ORDER_TYPE_UNSUPPORTED", "pay the customer", "delivery", "proceeds"]
 ---
 
-The price you give a customer is your own hedge at one of your venues, plus [your markup](/monetize). So the app needs a venue to hedge at, and a key that may trade there.
+Here you cover the customer's trade with one at your venue (the hedge). Your price includes [your markup](/monetize).
 
 **Needs:** a customer app ([Integrations overview](/integrations/overview)), and a person with two-factor who can connect venues and create the app's keys.
 
 ## Set up before the first price
 
-Without both of these, a firm request still answers `200`, with an empty `quotes`.
+Without a venue or trading access, even a `200` can have empty `quotes`.
 
 1. **Connect a venue** that trades the pair, in the workspace that owns the app ([how](/before-you-trade#connect-a-venue-account)). Relay and Across move assets between networks, so they can't hedge a customer's price.
 2. **Create the app's key with Venue trading on,** or send `venueTrade: true` and an `ipAllowlist`. The app needs `quotes` and `orders` at write. This key signs every request, and an older key can't gain venue trading ([the rules](/authentication#trade-on-your-venue-accounts)).
 
-**Which pairs can you price?** [`GET /api/v1/pairs`](/api-reference/trading/list-pairs) with the app's key lists them: the pairs a connected venue can quote firm, on test networks for a sandbox app and main networks for a production one. Each is a candidate: ask for a firm price once, in the size you need, before you offer it to customers.
+**Which pairs can you price?** Call [`GET /api/v1/pairs`](/api-reference/trading/list-pairs) with the app key alone. Look for `quote` in `orderTypes` for the direction you need. Ask for that size before you offer it.
 
 ## When there is no price
 
-Read `sources[].reason`. `venueTradeScopeRequired` means the key was created without venue trading: create a new one. Its `fix` is only `{"kind": "none"}`, since you may show the answer to your customer: `integration.needs` on [`/me`](/api-reference/auth/get-current-credential) lists everything your app and its key lack. Every other reason: [Source reasons](/reference/source-reasons).
+Read `sources[].reason`. For `venueTradeScopeRequired`, check venue trading. If the key never had it, create another. If `fix` says `{"kind": "none"}`, check the key yourself. See `integration.needs` on [`/me`](/api-reference/auth/get-current-credential). See [Source reasons](/reference/source-reasons).
 
 ## What the app can order
 
-`kind: "quote"` with the `quoteId`, or an order [at the market](/integrations/market-orders). Limit and stop orders get `422 ORDER_TYPE_UNSUPPORTED`, and no order can be cancelled or adjusted.
+For `POST /api/v1/quotes`, ask for `types: ["firm"]` and name the customer. On `POST /api/v1/orders`, send `kind: "quote"` and the returned `quoteId`. Keep the same `On-Behalf-Of` and use a fresh `Idempotency-Key`. For `422 ORDER_TYPE_UNSUPPORTED`, check `orderTypes`. Besides [market orders](/integrations/market-orders) the pair may take a limit, a stop or a take-profit. Only waiting orders can be cancelled.
 
-**Reading orders.** Send `On-Behalf-Of` to list orders, read one or find it by quote. An order carries its `fills`. `/orders/{orderId}/fills`, `/orders:aggregate`, events and trade settlement aren't open to a customer app. For all customers: [your books](/monetize#books-for-your-app).
+**Reading orders.** Send `On-Behalf-Of` to list orders, read one or find it by quote. Read `fills` on the order, not `/orders/{orderId}/fills`. For all customers use [your books](/monetize#books-for-your-app), not `/orders:aggregate`.
 
-**When your venue account is short.** The order gets `409 PRICE_NO_LONGER_AVAILABLE`, like any price that has gone. Nothing is traded. `details.reason` is `noHedgePrice`, the one word your key reads for anything of your own that stopped the trade behind the price. One of your people reads which it was in TetraFi: add funds, then ask for a new price. An accepted order ends with that code in `refusalCode`, and `dealing.attempts` in your books says why.
+**If your account is short,** `409 PRICE_NO_LONGER_AVAILABLE` means nothing traded. Your key sees `noHedgePrice` in `details.reason` for several problems on your side. Have someone who can see your wallets check the cause, then ask for another price. After acceptance, check `refusalCode` on the order and `dealing.attempts` in your books.
 
 ## Whose money moves
 
-**Only yours.** TetraFi trades at your venue, with your account. It never takes money from your customer and never pays them. Your customer signs nothing, and no coins go to its wallet: `deliverTo` is refused.
+**By default you settle outside TetraFi.** Only your account trades at the venue. Your customer signs nothing here and receives no coins from that order: leave out `deliverTo`.
 
 1. **Collect** what the customer sells, in your own product.
-2. **Order.** Your venue account pays for the hedge and receives what it buys. The customer's order reading `filled` means that hedge filled, not that the customer was paid.
+2. **Order.** Your venue account pays for the hedge and receives what it buys. A `filled` order confirms the customer's trade, not payment.
 3. **Pay** the customer the amount on their trade, yourself.
-4. **Record it, if you like:** `PATCH /api/v1/workspaces/{workspaceId}/trades/{tradeId}` with `{"delivery": {"txHash": "0x…", "network": "eip155:1"}}` or `{"delivery": {"reference": "your own reference"}}`. `workspaceId` is your customer's here. It marks your side as sent, and the customer sees it. The key needs `delivery` at write. **A second record replaces the first.**
+4. **Record it** with `PATCH /api/v1/workspaces/{workspaceId}/trades/{tradeId}` and `{"delivery": {"reference": "your own reference"}}`. Use the customer's id and its order id. This marks your side sent. The key needs `delivery` at write. **A second record replaces the first.** [On-chain payments](/recipes/sell-to-your-customers#set-it-up-and-make-the-first-trade) need the right network.
 
 An order that ends `unfilled` traded nothing: return what you collected, or ask for a new price.
 
