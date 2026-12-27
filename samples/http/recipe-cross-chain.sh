@@ -14,11 +14,11 @@
 #   TETRAFI_TO_CHAIN        CAIP-2 chain you buy on (default: that route's buy network)
 #   TETRAFI_AMOUNT          the amount you sell (default 10: bridges have a minimum, a few USDC on test networks)
 #   TETRAFI_SLIPPAGE_BPS    how far below a market quote's estimate you accept, in basis points (default 50)
+#   TETRAFI_NETWORK_CLASS   restrict every leg to testnet or mainnet (default: either)
 #   TETRAFI_PLACE_ORDER=1   places the order (yes also works); without it the script stops before ordering
 #
-# Progress goes to stderr; the last line printed is one JSON summary. A search with no quote you
-# can order is an answer, not an error: the summary says why. Any other API error prints its
-# error body and exits 1.
+# Progress goes to stderr; the last line printed is one JSON summary. No orderable quote or
+# no confirmed fill exits non-zero. An unknown outcome may have filled: reconcile it, don't resubmit.
 set -euo pipefail
 
 helper="$(dirname "$0")/request-helper.sh"
@@ -57,8 +57,10 @@ amount=${TETRAFI_AMOUNT:-10}
 # The chains come from GET /pairs: each cross-chain route of the asset to
 # itself names the network it sells on (sellNetwork) and buys on (buyNetwork).
 pairs=$(tetrafi GET "/api/v1/pairs?sellAsset=$asset&buyAsset=$asset")
-routes=$(jq -c '[.items[].routes[]? | select(.location == "crossChain")
-  | select(.sellNetwork and .buyNetwork)
+network=${TETRAFI_NETWORK_CLASS:-}
+routes=$(jq -c --arg n "$network" '[.items[].routes[]? | select(.location == "crossChain")
+  | select($n == "" or .venue.networkClass == $n)
+  | select(.sellNetwork and .buyNetwork and .sellNetwork != .buyNetwork)
   | {venue: .venue.id, from: .sellNetwork, to: .buyNetwork}]
   | unique' <<<"$pairs")
 echo "{\"asset\":\"$asset\",\"routes\":$routes}" >&2
@@ -80,13 +82,13 @@ to_chain=$(jq -r '.to' <<<"$route")
 
 # region recipe-cross-chain-quote
 # The same asset on both sides, each side pinned to its chain, and only cross-chain quotes kept.
-request=$(jq -nc --arg asset "$asset" --arg amount "$amount" --arg from "$from_chain" --arg to "$to_chain" '{
+request=$(jq -nc --arg asset "$asset" --arg amount "$amount" --arg from "$from_chain" --arg to "$to_chain" --arg n "$network" '{
   kind: "pair",
   sell: {asset: $asset, network: $from},
   buy: {asset: $asset, network: $to},
   sellAmount: $amount,
   filters: {locations: ["crossChain"]}
-}')
+} | if $n != "" then .filters.networkClass = $n else . end')
 quotes=$(quote "$request")
 
 # Every venue asked, with its outcome. apiKeyOrganisationWalletScopeRequired or onchainWalletNotUsable
@@ -100,16 +102,23 @@ jq -c '.sources[] | select(.status != "filteredOut") | {venue: .venue.id, offer,
 jq -c '(.quotes + .marketQuotes)[] | {quoteId, marketQuoteId, venue: .legs[0].venue.id, next: .next.kind,
   sell: "\(.sell.amount) on \(.sell.network)", buy: "\(.buy.amount) on \(.buy.network)", minReceive,
   settles, tradingSource: (.tradingSource | {kind, financialAccountId, network}), fundingModel}' <<<"$quotes" >&2
-quote=$(jq -c 'first((.quotes + .marketQuotes)[] | select(.next.kind == "order" and .signing.mode != "you")) // empty' <<<"$quotes")
+quote=$(jq -c --arg f "$from_chain" --arg t "$to_chain" --arg n "$network" '
+  first((.quotes + .marketQuotes)[]
+    | select(.next.kind == "order" and .signing.mode == "tetrafi"
+      and .tradingSource.kind == "wallet" and .tradingSource.network == $f
+      and (.tradingSource.financialAccountId | type == "string" and length > 0)
+      and .sell.network == $f and .buy.network == $t and (.legs | length > 0)
+      and all(.legs[]; $n == "" or (.venue.networkClass == $n
+        and (.network == null or .network.network == $n))))) // empty' <<<"$quotes")
 # endregion
 
 if [[ -z $quote ]]; then
   jq -c --arg f "$from_chain" --arg t "$to_chain" '{from: $f, to: $t, orderable: false,
     ownWallet: [(.quotes + .marketQuotes)[] | select(.next.kind != "order") | {venue: .legs[0].venue.id, next: .next.kind}],
     reasons: [.sources[] | select(.status == "unavailable") | {venue: .venue.id, reason}]}' <<<"$quotes"
-  exit 0
+  exit 1
 fi
-quote_id=$(jq -r '.quoteId // .marketQuoteId' <<<"$quote")
+quote_id=$(jq -er '(.quoteId // .marketQuoteId) | select(type == "string" and length > 0)' <<<"$quote")
 
 if [[ ${TETRAFI_PLACE_ORDER:-} != 1 && ${TETRAFI_PLACE_ORDER:-} != yes ]]; then
   jq -c --arg f "$from_chain" --arg t "$to_chain" --arg q "$quote_id" \
@@ -135,7 +144,7 @@ jq -c '{kind, mode, orderId, quoteId, marketQuoteId, status, terminal, statusUrl
 # Follow the order at the statusUrl the answer gave until terminal is true, polling every 10
 # seconds, or after next.retryAfter when it says to wait. Follow these common progress fields
 # even for a kind this client does not know; never infer failure or resubmit from kind.
-status_url=$(jq -r '.statusUrl' <<<"$placed")
+status_url=$(jq -er '.statusUrl | select(type == "string" and length > 0)' <<<"$placed")
 for _ in $(seq 1 60); do
   state=$(tetrafi GET "$status_url")
   jq -c '{kind, mode, status, terminal, filledQuantity, next}' <<<"$state" >&2
@@ -157,5 +166,7 @@ fi
 
 jq -c --arg f "$from_chain" --arg t "$to_chain" --arg q "$quote_id" --arg k "$idempotency_key" \
   --argjson state "$state" --argjson p "$placed" \
-  '{from: $f, to: $t, quoteId: $q, kind: $p.kind, mode: $p.mode, id: $p.orderId,
+  '{from: $f, to: $t, quoteId: $q, kind: $p.kind, mode: $p.mode, orderId: $p.orderId,
     status: $state.status, terminal: $state.terminal, idempotencyKey: $k}' <<<'{}'
+jq -e --argjson placed "$placed" '(.orderId | type == "string" and length > 0)
+  and .orderId == $placed.orderId and .terminal == true and .status == "filled"' <<<"$state" >/dev/null

@@ -6,21 +6,20 @@
 # Ask that venue only. Its quotes trade on your account there: tradingSource names it (kind venueAccount).
 # A desk answers a firm quote (quotes, quoteId) when you name it; an exchange's order book answers
 # a market quote (marketQuotes, marketQuoteId) with the least it fills at, minReceive.
-request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" --arg venue "$venue" '{
-  kind: "pair", sell: {asset: $sell}, buy: {asset: $buy}, sellAmount: $amount,
-  filters: {venues: {include: [$venue]}}
-}')
+request=$(jq -c --arg venue "$venue" '.filters.venues = {include: [$venue]}' <<<"$request")
 quotes=$(quote "$request")
 jq -c '.sources[] | select(.status != "filteredOut") | {venue: .venue.id, offer, status, reason}' <<<"$quotes" >&2
-quote=$(jq -c 'first((.quotes + .marketQuotes)[] | select(.tradingSource.kind == "venueAccount")) // empty' <<<"$quotes")
+quote=$(jq -c --arg v "$venue" --arg n "$network" 'first((.quotes + .marketQuotes)[]
+  | select(.tradingSource.kind == "venueAccount" and (.legs | length > 0)
+    and all(.legs[]; .venue.id == $v and ($n == "" or .venue.networkClass == $n)))) // empty' <<<"$quotes")
 if [[ -z $quote ]]; then
   jq -c --arg v "$venue" '{venue: $v, orderable: false, sources: [.sources[] | {venue: .venue.id, offer, status, reason}]}' <<<"$quotes"
-  exit 0
+  exit 1
 fi
 jq -c '{quoteId, marketQuoteId, venue: .legs[0].venue.id, mode: .legs[0].venue.integrationMode,
   sell: .sell.amount, buy: .buy.amount, minReceive, next: .next.kind,
   until: (.expiresAt // .orderableUntil)}' <<<"$quote" >&2
-quote_id=$(jq -r '.quoteId // .marketQuoteId' <<<"$quote")
+quote_id=$(jq -er '(.quoteId // .marketQuoteId) | select(type == "string" and length > 0)' <<<"$quote")
 ```
 
 </CodeGroup>

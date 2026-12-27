@@ -66,7 +66,9 @@ check() { jq -e "$@" <<<"$reply" >/dev/null; }
 
 # region journey-broker-me
 request me 200 GET /api/v1/me
-check '.integration.type == "customers" and .integration.status == "active"'
+check '.dataScope == "sandbox" and .integration.type == "customers" and .integration.status == "active"'
+# Remember today's date for the statement, even if an order finishes tomorrow.
+from=$(date -u +%FT00:00:00Z)
 # endregion
 
 # region journey-broker-business
@@ -242,7 +244,7 @@ if [[ -n ${SELL_ASSET:-} ]]; then
     if check '.terminal == true'; then break; fi
     sleep 2
   done
-  check '.terminal == true and .status == "filled"'
+  check --arg id "$order_id" '.orderId == $id and .terminal == true and .status == "filled"'
   # endregion
 
   # A second order, so that one payment to your customer can cover both.
@@ -250,18 +252,19 @@ if [[ -n ${SELL_ASSET:-} ]]; then
   headers=("Idempotency-Key: second-$RUN_ID" "On-Behalf-Of: $reference")
   request order-second 202 POST /api/v1/orders "$(take)"
   second_id=$(jq -er '.orderId' <<<"$reply")
+  [[ $second_id != "$order_id" ]]
   for _ in $(seq 1 30); do
     headers=("On-Behalf-Of: $reference")
     request order-second-read 200 GET "/api/v1/orders/$second_id"
     if check '.terminal == true'; then break; fi
     sleep 2
   done
-  check '.terminal == true and .status == "filled"'
+  check --arg id "$second_id" '.orderId == $id and .terminal == true and .status == "filled"'
 
   # region journey-broker-confirmation
   # The confirmation your customer gets: when it was booked, and who traded with them.
   request trades 200 GET "/api/v1/workspaces/$id/trades?limit=10"
-  check '.items | length == 2'
+  check '(.items | length == 2) and ([.items[].tradeId | select(type == "string" and length > 0)] | unique | length == 2)'
   trades=$(jq -er '.items[].tradeId' <<<"$reply")
   while IFS= read -r trade; do
     request trade-confirmation 200 GET "/api/v1/workspaces/$id/trades/$trade"
@@ -301,8 +304,7 @@ else
 fi
 
 # region journey-broker-statement
-# This customer's trades since midnight as one CSV file, with your own side of each.
-from=$(date -u +%FT00:00:00Z)
+# Use midnight UTC on the day you started, even when the second trade came the next day.
 statement="/api/v1/workspaces/$id/trades?format=csv&from=$from"
 if [[ -n ${TETRAFI_SIGNING_SECRET:-} ]]; then
   csv=$(tetrafi GET "$statement" '' -w $'\n%{http_code}')

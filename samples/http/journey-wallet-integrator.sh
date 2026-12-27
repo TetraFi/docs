@@ -228,10 +228,10 @@ order_id=$(jq -er '.orderId' <<<"$reply")
 for _ in {1..30}; do
   headers=("On-Behalf-Of: qa-run-$RUN_ID-w")
   request z 200 GET "/api/v1/orders/$order_id"
-  if jq -e '.terminal' <<<"$reply" >/dev/null; then break; fi
+  if jq -e '.terminal == true' <<<"$reply" >/dev/null; then break; fi
   sleep 2
 done
-jq -e '.status == "filled"' <<<"$reply" >/dev/null
+jq -e --arg id "$order_id" '.orderId == $id and .terminal == true and .status == "filled"' <<<"$reply" >/dev/null
 # endregion
 else
   why=notAsked; if [[ -z $quote_id ]]; then why=noPrice; fi
@@ -246,3 +246,6 @@ request aa 200 POST "/api/v1/workspaces/$id/close" "$body"
 # region journey-wallet-integrator-wallet-erase
 request ab 202 POST "/api/v1/workspaces/$id/erasure-requests" "$body"
 # endregion
+
+# A requested order without a price wasn't placed. Finish the cleanup before reporting it.
+if [[ ${TETRAFI_PLACE_ORDER:-} == 1 && -z $quote_id ]]; then exit 1; fi

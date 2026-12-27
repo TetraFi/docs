@@ -14,11 +14,11 @@
 #   TETRAFI_SELL, TETRAFI_BUY, TETRAFI_AMOUNT  the pair and the amount you sell (default 10 USDC for
 #                           USDT; Binance refuses an order worth less than 5)
 #   TETRAFI_SLIPPAGE_BPS    on a market quote, how far below its estimate you accept, in basis points (default 50)
+#   TETRAFI_NETWORK_CLASS   restrict every leg to testnet or mainnet (default: either)
 #   TETRAFI_PLACE_ORDER=1   places the order (yes also works); without it the script stops before ordering
 #
-# Progress goes to stderr; the last line printed is one JSON summary. A search with no quote you
-# can order is an answer, not an error: the summary says why. Any other API error prints its
-# error body and exits 1.
+# Progress goes to stderr; the last line printed is one JSON summary. No orderable quote or
+# no confirmed fill exits non-zero. An unknown outcome may have filled: reconcile it, don't resubmit.
 set -euo pipefail
 
 helper="$(dirname "$0")/request-helper.sh"
@@ -58,16 +58,20 @@ amount=${TETRAFI_AMOUNT:-10}
 # Without TETRAFI_VENUE, find your exchange accounts' venues from one off-chain search: only your
 # connected venue accounts answer it.
 venue=${TETRAFI_VENUE:-}
+network=${TETRAFI_NETWORK_CLASS:-}
+request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" --arg n "$network" '{
+  kind: "pair", sell: {asset: $sell}, buy: {asset: $buy}, sellAmount: $amount,
+  filters: {locations: ["offChain"]}}
+  | if $n != "" then .filters.networkClass = $n else . end')
 if [[ -z $venue ]]; then
-  found=$(quote "$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" '{
-    kind: "pair", sell: {asset: $sell}, buy: {asset: $buy}, sellAmount: $amount,
-    filters: {locations: ["offChain"]}}')")
+  found=$(quote "$request")
   jq -c '.sources[] | select(.status != "filteredOut") | {venue: .venue.id, status, reason}' <<<"$found" >&2
-  venue=$(jq -r 'first(.quotes[] | select(.legs[0].venue.integrationMode == "basic") | .legs[0].venue.id) // empty' <<<"$found")
+  venue=$(jq -r 'first((.quotes + .marketQuotes)[] | select(.legs[0].venue.integrationMode == "basic")
+    | .legs[0].venue.id) // empty' <<<"$found")
 fi
 if [[ -z $venue ]]; then
   echo '{"orderable":false,"reason":"NO_VENUE_ACCOUNT_QUOTE"}'
-  exit 0
+  exit 1
 fi
 # endregion
 
@@ -75,21 +79,20 @@ fi
 # Ask that venue only. Its quotes trade on your account there: tradingSource names it (kind venueAccount).
 # A desk answers a firm quote (quotes, quoteId) when you name it; an exchange's order book answers
 # a market quote (marketQuotes, marketQuoteId) with the least it fills at, minReceive.
-request=$(jq -nc --arg sell "$sell" --arg buy "$buy" --arg amount "$amount" --arg venue "$venue" '{
-  kind: "pair", sell: {asset: $sell}, buy: {asset: $buy}, sellAmount: $amount,
-  filters: {venues: {include: [$venue]}}
-}')
+request=$(jq -c --arg venue "$venue" '.filters.venues = {include: [$venue]}' <<<"$request")
 quotes=$(quote "$request")
 jq -c '.sources[] | select(.status != "filteredOut") | {venue: .venue.id, offer, status, reason}' <<<"$quotes" >&2
-quote=$(jq -c 'first((.quotes + .marketQuotes)[] | select(.tradingSource.kind == "venueAccount")) // empty' <<<"$quotes")
+quote=$(jq -c --arg v "$venue" --arg n "$network" 'first((.quotes + .marketQuotes)[]
+  | select(.tradingSource.kind == "venueAccount" and (.legs | length > 0)
+    and all(.legs[]; .venue.id == $v and ($n == "" or .venue.networkClass == $n)))) // empty' <<<"$quotes")
 if [[ -z $quote ]]; then
   jq -c --arg v "$venue" '{venue: $v, orderable: false, sources: [.sources[] | {venue: .venue.id, offer, status, reason}]}' <<<"$quotes"
-  exit 0
+  exit 1
 fi
 jq -c '{quoteId, marketQuoteId, venue: .legs[0].venue.id, mode: .legs[0].venue.integrationMode,
   sell: .sell.amount, buy: .buy.amount, minReceive, next: .next.kind,
   until: (.expiresAt // .orderableUntil)}' <<<"$quote" >&2
-quote_id=$(jq -r '.quoteId // .marketQuoteId' <<<"$quote")
+quote_id=$(jq -er '(.quoteId // .marketQuoteId) | select(type == "string" and length > 0)' <<<"$quote")
 # endregion
 
 # region recipe-exchange-funds
@@ -99,7 +102,7 @@ quote_id=$(jq -r '.quoteId // .marketQuoteId' <<<"$quote")
 jq -c '{readiness}' <<<"$quote" >&2
 if [[ $(jq -r '.next.kind' <<<"$quote") != order ]]; then
   jq -c '{quoteId, marketQuoteId, orderable: false, next: .next.kind, readiness}' <<<"$quote"
-  exit 0
+  exit 1
 fi
 # endregion
 
@@ -116,7 +119,8 @@ order_body=$(jq -c --argjson bps "${TETRAFI_SLIPPAGE_BPS:-50}" 'if .quoteId then
 # Store the Idempotency-Key with your record of the order before you send it.
 idempotency_key=$(openssl rand -hex 16)
 if placed=$(tetrafi POST /api/v1/orders "$order_body" "Idempotency-Key: $idempotency_key"); then
-  jq -c '{kind, mode, quoteId, marketQuoteId, status, parts: [.parts[]? | {venue: .venue.id, status}]}' <<<"$placed" >&2
+  jq -c '{kind, mode, orderId, quoteId, marketQuoteId, status, parts: [.parts[]? | {venue: .venue.id, status}]}' <<<"$placed" >&2
+  placed_id=$(jq -er '.orderId' <<<"$placed")
 elif [[ -n $(jq -r '.error // empty' <<<"$placed" 2>/dev/null) ]]; then
   # A refusal names its code, for example FUNDING_SHORTFALL, and nothing was placed.
   exit 1
@@ -130,15 +134,15 @@ fi
 recovered=$(tetrafi GET "/api/v1/orders/by-quote/$quote_id")
 jq -c '{status, orderId, statusUrl}' <<<"$recovered" >&2
 if [[ $(jq -r '.status' <<<"$recovered") != ordered ]]; then
-  jq -c --arg q "$quote_id" '{quoteId: $q, ordered: false, status}' <<<"$recovered"
-  exit 0
+  jq -c --arg q "$quote_id" '{quoteId: $q, status}' <<<"$recovered"
+  exit 1
 fi
 # endregion
 
 # region recipe-exchange-status
 # Read the trade at its statusUrl until terminal is true, polling every 10 seconds, or after
 # next.retryAfter when it says to wait. outcomeUnknown is not a failure: the trade may have filled.
-status_url=$(jq -r '.statusUrl' <<<"$recovered")
+status_url=$(jq -er '.statusUrl | select(type == "string" and length > 0)' <<<"$recovered")
 for _ in $(seq 1 30); do
   trade=$(tetrafi GET "$status_url")
   jq -c '{status, terminal, filledQuantity, averagePrice, next}' <<<"$trade" >&2
@@ -152,4 +156,9 @@ jq -c '{filledQuoteAmount, parts: [.parts[]? | {status, fees: [.fees[]? | {amoun
 # endregion
 
 jq -c --arg q "$quote_id" --arg v "$venue" --arg k "$idempotency_key" --argjson t "$trade" \
-  '{venue: $v, quoteId: $q, kind: $t.kind, mode: $t.mode, id: .orderId, status: $t.status, terminal: $t.terminal, idempotencyKey: $k}' <<<"$recovered"
+  '{venue: $v, quoteId: $q, kind: $t.kind, mode: $t.mode, orderId, status: $t.status, terminal: $t.terminal, idempotencyKey: $k}' <<<"$recovered"
+jq -e --argjson recovered "$recovered" '(.orderId | type == "string" and length > 0)
+  and .orderId == $recovered.orderId and .terminal == true and .status == "filled"' <<<"$trade" >/dev/null
+if [[ -n ${placed_id:-} ]]; then
+  jq -e --arg id "$placed_id" '.orderId == $id' <<<"$recovered" >/dev/null
+fi
