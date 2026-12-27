@@ -21,32 +21,32 @@ import Erase from '/snippets/samples/journey-wallet-integrator-erase.mdx';
 
 Each customer has a workspace under your app. Use your own customer id as its **reference**.
 
-Their orders move only your money: you collect from the customer and pay them ([whose money moves](/integrations/firm-prices#whose-money-moves)).
+By default, [you collect and pay](/integrations/firm-prices#whose-money-moves).
 
-**Needs:** a [customer app and key](/integrations/overview). **View customers** lets you read and list. **Manage customers** lets you create, edit, close and erase. **Pause customer trading** lets you pause and resume.
+**Needs:** a [customer app and key](/integrations/overview) with `customers` at write and `pause` at write. Reading alone needs `customers` at read.
 
-[`journey-wallet-integrator.sh`](https://github.com/TetraFi/docs/blob/main/samples/http/journey-wallet-integrator.sh) runs this page with a sandbox app key: set `TETRAFI_BASE_URL`, `TETRAFI_API_KEY`, a fresh `RUN_ID`, and `OTHER_CUSTOMER_ID`, the id of a customer of another app.
+[`journey-wallet-integrator.sh`](https://github.com/TetraFi/docs/blob/main/samples/http/journey-wallet-integrator.sh) also tests wallets and quotes: follow [its setup](/recipes/serve-wallet-users) and set `TETRAFI_BASE_URL`, `TETRAFI_API_KEY`, a fresh `RUN_ID`, and `OTHER_CUSTOMER_ID`, the id of a customer of another app.
 
 ## How a customer works
 
-- **Your reference** is unique within your app. Another app can't look up this customer.
+- **Your reference** is unique within your app.
 - **Check `platformStatus`** for a pause or closure. Closing doesn't erase personal data.
 
 ## Create a customer
 
-Send your reference. A customer is `individual` unless you send `kind: "business"`.
+Send your reference. A customer is `individual` unless you send `kind: "business"`. Use a stable reference without personal data. If `WORKSPACE_REFERENCE_TAKEN` says it belongs to an erased customer, choose another.
 
 **Send the name in `profile`.** Use `legalName` for a business or `fullName` for a person. TetraFi checks it before orders. A wallet alone isn't enough. The workspace's `name` is only a label.
 
-**Send its wallets now,** as `wallets: [{"address": "…"}]`, with **Manage customer wallets**. An app's key can't add one later, and no read lists them: find the customer that holds one with `GET /api/v1/workspaces?wallet=<address>`.
+**Send wallets at creation**, up to 100, as `wallets: [{"address": "…"}]` with `customerWallets` at write. An app key can't add one later. To find who holds one, use `GET /api/v1/workspaces?wallet=<address>`.
 
 <Create />
 
-The answer is `201` with the customer, and its `id` is TetraFi's id for it. Send the same body again and you get `200` with the same customer:
+Keep the `id` from the `201` answer. Repeating a matching request returns `200`:
 
 <Replay />
 
-The same reference with a different field is refused with `409 WORKSPACE_FIELDS_DIFFER`; `details.fields` names each field that differs. Change the customer with an edit instead.
+`409 WORKSPACE_FIELDS_DIFFER` lists mismatches in `details.fields`. Edit the customer instead. Wallets can't change.
 
 <Conflict />
 
@@ -84,7 +84,7 @@ Ignore `kybStatus`: it reads `notStarted` for every customer.
 
 ### Pause and resume
 
-[Pause](/api-reference/workspaces/pause-workspace) stops a customer trading, with a reason: `customerRequest`, `complianceReview`, `suspectedFraud`, `paymentIssue` or `other`. Its status reads `suspended`, and while it does its [live price](/integrations/live-prices) reads `priceUnavailable`.
+[Pause](/api-reference/workspaces/pause-workspace) stops a customer trading, with a reason: `customerRequest`, `complianceReview`, `suspectedFraud`, `paymentIssue` or `other`. Its status reads `suspended`. A pause alone gives [live price](/integrations/live-prices) reason `tradingPaused`.
 
 <Pause />
 
@@ -92,15 +92,15 @@ Ignore `kybStatus`: it reads `notStarted` for every customer.
 
 <Resume />
 
-`409 TRADING_PAUSED` with `details.scope` `integration` means the whole app is paused: [resume it](/api-reference/integrations/resume-app-trading). While it is, `integration.tradingPause` of `GET /api/v1/me` says who paused it and when; the app's `status` stays `active`.
+For `409 TRADING_PAUSED`, check `details.scope`. The value `integration` covers the whole app. On `/me`, look under the app for `tradingPause`. [Resume your pause](/api-reference/integrations/resume-app-trading); for TetraFi's, [contact support](/support).
 
 ## Close and erase a customer
 
-[Close](/api-reference/workspaces/close-workspace) ends a customer for good. Name it again in `confirmReference`: its reference, or our id if it has none. A value that doesn't match is `409 WORKSPACE_CLOSE_CONFIRMATION_MISMATCH`. Its status reads `deactivated`. The reference stays with the closed customer: creating with it again answers `200` and returns the closed one, so check `platformStatus`. To serve the same person again, use a new reference.
+[Close](/api-reference/workspaces/close-workspace) is final. For `409 WORKSPACE_HAS_OPEN_WORK`, finish what's open first. Send the reference (our id if none) in `confirmReference`, or get `409 WORKSPACE_CLOSE_CONFIRMATION_MISMATCH`. A matching create still returns `200` with `deactivated`. To serve them again, use a new reference.
 
 <Close />
 
-Once closed, ask for its personal data to be erased with the same confirmation. The answer is `202` with an erasure request whose `status` is `pending` and whose `deadlineAt` says when it will be done. Keep our `id`: once it is erased, your reference no longer finds the customer and can't be used for another.
+Request erasure with the same confirmation. `202` means `pending`. Check `status` by `deadlineAt`. On failure, read `failureCode`. Keep our `id`: after erasure the reference neither finds the customer nor works for another.
 
 <Erase />
 
