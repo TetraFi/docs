@@ -180,11 +180,13 @@ export const REFERENCE = [
       [`GET ${W}/members`, 'List members'],
       [`PATCH ${W}/members/{userId}`, 'Update member'],
       [`DELETE ${W}/members/{userId}`, 'Delete member'],
+      [`POST ${W}/invitations`, 'Create member invitation', SUB],
       [`GET ${W}/members/{userId}/pause`, 'Get member pause', SUB],
       [`POST ${W}/members/{userId}/pause`, 'Pause member', SUB],
       [`POST ${W}/members/{userId}/resume`, 'Resume member', SUB],
     ] },
     { resource: 'Apps', guide: '/integrations/overview', ops: [
+      [`GET ${W}/integrations/{integrationId}/analytics`, 'Get trading figures', { guide: '/monetize#books-for-your-app' }],
       [`POST ${W}/integrations/{integrationId}/pause`, 'Pause app trading'],
       [`POST ${W}/integrations/{integrationId}/resume`, 'Resume app trading'],
     ] },

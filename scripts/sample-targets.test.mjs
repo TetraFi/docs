@@ -37,12 +37,14 @@ const answer = (statusUrl, terminal) => {
     buy: { amount: '9.9', network: 'eip155:8453' }, minReceive: { asset: 'USDT', amount: '9.9' },
     signing: { mode: 'none' }, tradingSource: { kind: 'venueAccount' }, readiness: {},
   };
+  // A bridge's move: a market quote TetraFi executes from an organisation wallet on the chain it sells on.
+  const bridge = { signing: { mode: 'tetrafi' }, tradingSource: { kind: 'wallet', network: 'eip155:1', financialAccountId: 'fa_synthetic' } };
   return {
     status: 'ordered', orderId: 'ord_synthetic', statusUrl, terminal,
     items: [{ routes: [{ location: 'crossChain', sellNetwork: 'eip155:1', buyNetwork: 'eip155:8453',
       venue: { id: 'venue_synthetic' } }] }],
     sources: [{ status: 'quoted', venue: { id: 'venue_synthetic' }, offer: '9.9', reason: null }],
-    quotes: [{ quoteId: 'q_synthetic', ...quote }], marketQuotes: [{ marketQuoteId: 'mq_synthetic', ...quote }],
+    quotes: [{ quoteId: 'q_synthetic', ...quote }], marketQuotes: [{ marketQuoteId: 'mq_synthetic', ...quote, ...bridge }],
     access_token: TOKEN, token_type: 'Bearer', expires_in: 900, scope: 'orders_read',
     authKind: 'serviceAccount', auth: 'oauth', keyId: 'key_synthetic', workspaceId: 'ws_synthetic', scopes: ['orders_read'],
   };

@@ -647,7 +647,7 @@ function errorAnchorScript() {
 // is read. Only subscribable events are listed, in the catalogue's own group order. A row whose text
 // fails the leak rules is withheld like an error-code row. A name that is not the dotted canonical
 // form (a spec exported before the names were canonical) refuses the page, so a refused name is never
-// published as one to subscribe to.
+// published as one to subscribe to. Its first segment may be the resource's camelCase name (`fixSession`).
 const WEBHOOK_OPEN_GROUPS = ['orders', 'settlement', 'credit', 'wallets', 'api_keys', 'webhooks'];
 
 function webhookEventsPage() {
@@ -659,7 +659,7 @@ function webhookEventsPage() {
     return { page: null, withheld: 'no x-tetrafi-webhook-event-catalogue in the full spec', hits: [] };
   }
   const events = catalogue.events.filter((row) => row.subscribable === true);
-  const stale = events.filter((row) => typeof row.event !== 'string' || !/^[a-z][a-z_]*(?:\.[a-z][a-z_]*)+$/.test(row.event));
+  const stale = events.filter((row) => typeof row.event !== 'string' || !/^[a-z][A-Za-z_]*(?:\.[a-z][a-z_]*)+$/.test(row.event));
   if (stale.length) return { page: null, withheld: `event names not canonical: ${stale.slice(0, 5).map((row) => row.event).join(', ')}${stale.length > 5 ? ', …' : ''}`, hits: [] };
   const rules = rulesFor(root, allowedInternalNames(path.join(source, 'integrator', 'openapi.json')));
   const hits = [];
