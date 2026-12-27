@@ -5,26 +5,24 @@ description: "The objects an app works with, the calls it makes, and the refusal
 keywords: ["integration", "app", "customer app", "member app", "On-Behalf-Of", "reference", "POST /api/v1/workspaces", "integration key", "permissions", "sandbox", "production", "tfk_test_", "tfk_live_", "dataScope", "WORKSPACE_NOT_FOUND"]
 ---
 
-Under **Integrations**, create an app with its own permissions and keys. A customer app uses your reference to identify each customer's workspace.
+Create an app under **Integrations** to act for customers or members. Each app has its own permissions and keys.
 
-**Needs:** a person signed in with two-factor and **Manage credentials** to create the app and its keys, and a business workspace for a customer app.
+**Needs:** sign in with two-factor and **Manage credentials**. A customer app needs a business workspace. To switch on `serve`, you also need `manage_abilities`.
 
 <Note>
-**A customer app prices and trades. It doesn't hold or move your customer's money.** No call gives a customer a deposit address, bank details, a balance or a payout. You collect from them and [pay them yourself](/integrations/firm-prices#whose-money-moves).
-
-An app's key can't read your own accounts either: use a member's key with **Treasury read** for [balances](/trade/balances).
+Without a network open for customer funds, you [collect and pay customers yourself](/integrations/firm-prices#whose-money-moves). To read your own [balances](/trade/balances), use a member's key with **Treasasury read**, not an app key.
 </Note>
 
 ## The objects
 
 | Object | What it is | In the API |
 | --- | --- | --- |
-| **Workspace** | Your company, and the owner of everything below | `workspaceId` of `GET /api/v1/me`. An app's key reads its customers by id, and not your own workspace |
-| **Integration** (app) | Keys and permissions that act for others. Its type (`customers` or `members`) and mode (`sandbox` or `production`) never change | `…/integrations/{integrationId}` |
-| **App key** | A key that acts as the app, never as the person who created it | `owner: {kind: "integration", integrationId}` |
-| **Ability** | What your workspace may do: `take`, `make`, `serve`, `issue`. A customer app needs `serve` | `…/abilities/{ability}` |
-| **Customer** | A workspace your customer app created. Its `integration` block has your `reference` and its `management`: `managed` or `full` | `/api/v1/workspaces/{workspaceId}` |
-| **Reference** | Your own id for a customer, unique inside one app. Creating with a reference that exists returns that customer | `reference` |
+| **Workspace** | The [account](/how-it-fits-together#workspace-and-members) that owns the app | `workspaceId` on `GET /api/v1/me` |
+| **Integration** | An app with a fixed type and mode | `customers` or `members`, `sandbox` or `production` |
+| **App key** | Acts as the app, not its creator | `owner: {kind: "integration", integrationId}` |
+| **Ability** | A business needs `serve` for customer apps | `abilities` on the business workspace |
+| **Customer** | A [workspace under your app](/integrations/customers) | `integration.management`: `managed` or `full` |
+| **Reference** | Your customer id, unique within this app | `integration.reference` |
 
 A member app acts for members of your own workspace. Software acting as itself is a [service account](/service-account-tokens).
 
@@ -32,14 +30,14 @@ A member app acts for members of your own workspace. Software acting as itself i
 
 | # | Call | Made by | What it does |
 | --- | --- | --- | --- |
-| 1 | `POST /api/v1/workspaces/{workspaceId}/integrations` | A person | Creates the app. A customer app also accepts the `serve` terms (`acceptedServeTermsVersion`) |
-| 2 | `PUT …/integrations/{integrationId}/permissions` | A person | Sets every permission row, with `If-Match`. Do it before call 3: [some start at none](#permissions-and-keys) |
-| 3 | `POST …/credentials?owner=integration:{integrationId}` | A person | Creates an app key. `expiresAt` is required. To price and order it also needs [venue trading](/integrations/firm-prices) |
-| 4 | [`GET /api/v1/me`](/api-reference/auth/get-current-credential) | The app's key | Shows `caller.signer: integrationKey`, the app's `status` and `needs`, and `dataScope`: `production`, or `sandbox` for a sandbox app's key |
-| 5 | `POST /api/v1/workspaces` | The app's key | Creates a customer with your `reference`, or returns it: `201` when new, `200` when every field sent matches |
-| 6 | `GET /api/v1/workspaces/{workspaceId}`, `GET /api/v1/workspaces` | The app's key | Reads one customer by our id, or lists the app's customers page by page |
+| 1 | `POST /api/v1/workspaces/{workspaceId}/integrations` | Person | Create the app. Accepting the terms here switches on `serve` for a customer app. |
+| 2 | `PUT …/integrations/{integrationId}/permissions` | Person | Set [permissions](#permissions-and-keys) with `If-Match`. |
+| 3 | `POST …/credentials?owner=integration:{integrationId}` | Person | Set `expiresAt`. For firm quotes and orders enable [venue trading](/integrations/firm-prices). |
+| 4 | [`GET /api/v1/me`](/api-reference/auth/get-current-credential) | App key | Check `caller.signer: integrationKey`, `status`, `needs` and `dataScope`. |
+| 5 | `POST /api/v1/workspaces` | App key | Create a customer (`201`) or return a match (`200`). |
+| 6 | `GET /api/v1/workspaces/{workspaceId}`, `GET /api/v1/workspaces` | App key | Read one customer or list them. |
 
-**The terms version in call 1** comes from `GET /api/v1/ability-terms/serve`. It needs no key. Show its `text` and send its `version`:
+**Customer apps:** read `GET /api/v1/ability-terms/serve` without a key. Show the text to the person creating the app. Send the version they accept:
 
 ```json Body of call 1
 { "name": "Checkout", "type": "customers", "mode": "sandbox", "acceptedServeTermsVersion": "<version>" }
@@ -47,20 +45,20 @@ A member app acts for members of your own workspace. Software acting as itself i
 
 ### What `needs` can say
 
-Each entry of `integration.needs` on `/me` has a `message` for a person and a `fix`: the call that mends it, or that lists what a person can choose from. Where a person has to act, the `fix` answers their session, not your key. An empty list means nothing is missing.
+Read `integration.needs` on `/me`. Show each `message`, even for unknown codes. The `fix` names a call to make or a requirement to check. Some fixes need a signed-in person.
 
 | `code` | What waits for it | What to do |
 | --- | --- | --- |
-| `noVenue` | Every price and order | A person [connects a venue](/before-you-trade#connect-a-venue-account) |
-| `keyCannotTrade` | Firm prices and orders | A person creates another key with [venue trading](/integrations/firm-prices) |
-| `noMarkup` | Nothing: customers can trade, and you earn nothing on it | [Set a markup](/monetize) |
-| `permissionsBelowDefault` | The calls of the rows in `cells` | A person raises them, then creates a new key |
-| `noRoles`, `noAudience` | A member app can create no member, or act for nobody | A person chooses the roles, or who may let the app act |
-| `deliveriesWaiting` | The end of a closing app | Wait, or pause that webhook |
+| `serveOff` | Customer actions | Follow `fix`. Check for a hold or new terms before creating another app. |
+| `serveUnknown` | Status unknown | Read again later. |
+| `noVenue` | Prices and orders | [Connect a venue](/before-you-trade#connect-a-venue-account). |
+| `keyCannotTrade` | Firm quotes and orders | Create a key with [venue trading](/integrations/firm-prices). |
+| `noMarkup` | Nothing | [Set a markup](/monetize) to earn one. |
+| `permissionsBelowDefault` | Calls in `cells` | Raise those rows, then create a key. |
+| `noRoles`, `noAudience` | Creating or acting for members | Choose roles or who can authorise the app. |
+| `deliveriesWaiting` | Closure | Wait or pause that webhook. |
 
-New codes can come: show the `message` of one you don't know.
-
-Calls 1 to 3 are also in the app under **Integrations**. To go live, create a production app from your sandbox app with `copyFromIntegrationId`, then repeat calls 3 and 5: keys and customers are never copied.
+For production, copy a sandbox app with `copyFromIntegrationId`. Repeat calls 3 and 5. Keys and customers never copy over.
 
 ### Close the app
 
@@ -78,17 +76,16 @@ Only a person closes an app, never its key: **Controls** in the app, or `PATCH �
 
 ## Permissions and keys
 
-Each row is at none, read or write, and write includes read. [Calls an app key can make](/reference/permissions#calls-an-app-key-can-make) lists each call and its row.
+**Before creating a key**, have a person read `GET …/integrations/{integrationId}/permissions`. Check each row's `offeredLevels` and `scopes`. Send all rows when saving. Write includes read where offered.
 
-A new app starts here:
+| App | Default write | Default read |
+| --- | --- | --- |
+| Customer | `customers`, `customerWallets`, `quotes`, `orders` | `trades` |
+| Member | `members`, `quotes`, `orders` | None |
 
-- **Customer app:** `customers`, `customerWallets`, `quotes` and `orders` at write, `trades` at read. `livePrices`, `delivery`, `pricing`, `pause` and `webhooks` at none.
-- **Member app:** `members`, `quotes` and `orders` at write, `webhooks` at none.
+Other rows start at none. Your rights can lower these defaults. The rows for customer funds appear when a network opens or a grant remains.
 
-**Raise the rows you need before you create the key.** A row starts lower if the app's creator doesn't hold that permission; `needs` on `/me` says so.
-
-- **A key is the app's current table, cut to the key's own.** It loses a permission when the app does, and never gains one: create a new key.
-- **App keys always expire,** at most twelve months ahead. A sandbox app's keys start `tfk_test_`, a production app's `tfk_live_`.
+**Both app and key need access.** To add a [permission](/reference/permissions#calls-an-app-key-can-make), raise the row and create a new key. Keys expire within twelve months.
 
 ## Sandbox and production
 

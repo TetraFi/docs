@@ -53,6 +53,38 @@ Secondary trading stays distinct from redeeming with the issuer. [Instant redemp
 
 [Explore maker analytics](/platform/analytics) · [Why execution comes first](/the-thesis)
 
+### Your own pricing endpoint
+
+<Note>
+**Your endpoint can't quote to production customers yet.** It needs Advanced, which isn't open in production. These steps apply only where Advanced is available. Connecting an existing venue to trade is [a different task](/before-you-trade#connect-a-venue-account).
+</Note>
+
+The API calls your endpoint a *solver*. Use an active [business workspace](/how-it-fits-together#workspace-and-members). Manage endpoints with `manage_solvers`. To switch on `make`, you also need `manage_abilities`.
+
+1. **Accept the terms.** Read `GET /api/v1/ability-terms/make`. Show the text to the person registering the endpoint. Only a signed-in person can accept it, not a key.
+2. **Register.** Send `POST /api/v1/workspaces/{workspaceId}/solvers` with an `Idempotency-Key`. Give it a unique `name` and a public HTTPS base URL in `endpointUrl`. For the TetraFi protocol, set `adapterType` to `tetrafi-v1`. Send the version the person accepted in `acceptedMakeTermsVersion`. The first registration can switch on `make` in the same call.
+3. **Save the returned `id`.** A `201` means registered, not ready. Read `GET /api/v1/workspaces/{workspaceId}/solvers/{solverId}` with that id. The calls below use this path. A workspace key needs `solvers_read` for reads and `solvers_write` for changes.
+
+**What TetraFi checks.** While the endpoint is `validating`, TetraFi checks the connection and the format of your `GET /tokens` response. It also sends `POST /quotes` with `test: true`. A failed test quote alone doesn't fail the check. Read `GET …/conformance-checks` for the results, newest first.
+
+**A pass can still leave the endpoint `inactive`.** Read `statusReason`. A new endpoint needs approved business verification, the owners' full names and completed owner checks. TetraFi checks again when those requirements clear. If the caller's rights couldn't be confirmed, submit again with the right permissions.
+
+| To | What to do |
+| --- | --- |
+| Fix a failed check | Edit with `PATCH` on the endpoint. Changing the URL starts a check unless paused. To test a `registered` or `inactive` endpoint again, use `POST …/conformance-checks`. |
+| Pause | Use `POST …/pause` while `active` or `inactive`. A paused endpoint stays paused even if you edit it. |
+| Resume | Use `POST …/submit`. This starts a new check. Wait for `active`. |
+| Retire | Use `DELETE` on the endpoint. It becomes `disabled` with `retiredAt`. Its history stays. You can't resume it. |
+
+**What stops prices.** Check `adminDisabled` and `rfqSuspended` even on an active endpoint. The first disables the endpoint. The second stops new quote requests and orders, not work in progress. New prices also stop if you switch off `make`, TetraFi holds it or its terms change.
+
+| Code | What to do |
+| --- | --- |
+| `403 ADVANCED_MODE_DISABLED` | You can't register a protocol endpoint here. |
+| `409 ABILITY_TERMS_VERSION_STALE` | Read the latest terms. Have a person accept them when registering or editing the endpoint. |
+| `409 LP_NOT_MAKING` on an earlier quote | Ask for new prices and choose another provider. |
+| `503 SOLVER_RUNTIME_SYNC_PENDING` | Retirement was saved. Repeat the same `DELETE` to finish it. |
+
 **Tell us one workflow you want to improve.**
 
 <Demo />
