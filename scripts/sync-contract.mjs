@@ -570,7 +570,7 @@ function errorCodesPage() {
     '',
     '- **Retry?** is the code\'s `retryable`. "Yes, same key" means wait (`Retry-After` when sent), then send the same request with the same `Idempotency-Key`. "No" means fix what the row says first.',
     '- "Yes, see **Do**" marks a code that arrives inside a `200` answer, such as why an order ended. No call was refused, so there is none to repeat: do what the row says. **A new order needs a new `Idempotency-Key`**; the old key answers with the order that ended.',
-    '- **Placed anything?** "No" marks a code catalogued `definitelyNotSent`. Nothing reached a venue and no order exists, so fix the request and send it again.',
+    '- **Placed anything?** "No" marks a code catalogued `definitelyNotSent`: this request left no order and sent no money. Fix it and send it again. It says nothing of an order you already have: when a cancel, a change or a step of one is refused, read that order first.',
     '- "Check" means there is no such promise. On an order, a timeout or `5xx` leaves the outcome unknown until you [recover the order by its quote](/trade/orders#retries-and-recovery).',
     '- "n/a" means only reads answer with the code, so nothing can have been placed.',
     '- Act on each code\'s own row, not on its status alone. Codes with one status can need different steps.',
