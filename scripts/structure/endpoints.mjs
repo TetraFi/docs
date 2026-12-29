@@ -30,16 +30,17 @@ export const ENDPOINTS = {
     likely: ['INVALID_REQUEST', 'PROTECTION_REQUIRED', 'INSUFFICIENT_SCOPE', 'FUNDING_SHORTFALL', 'QUOTE_EXPIRED', 'VENUE_QUOTE_OUTSIDE_BOUNDS', 'IDEMPOTENCY_CONFLICT', 'ORDER_IN_PROGRESS'],
   },
   'POST /api/v1/orders/preflight': {
-    purpose: 'Check a limit order before placing it: where it would go, what it would hold, what Place will ask.',
+    purpose: 'Preview an order or a change without placing it or reserving funds.',
     useItTo: [
-      'Learn which venue account a limit order would rest on, and what it would hold there.',
-      'Catch a refusal Place would give (a price off tick, too little balance) without placing anything.',
-      'See which steps the check could not judge (`notComputed`), each with its cause.',
+      'Check a limit (including smart routing), market or quote order. Read `notComputed` for steps left to placement.',
+      'See how much each exit of a sell-entry bracket would buy back.',
+      'Compare quantities before and after a change to an order TetraFi watches.',
     ],
-    notThis: 'Ready to trade? Use [Place a limit order](/api-reference/orders/place-limit).',
+    notThis: 'A lone stop is not checked. See [which bodies to send](/trade/orders#check-before-you-send).',
     rate: 'per key',
     next: [
-      ['POST /api/v1/orders', 'place the same body once the plan is what you want'],
+      ['POST /api/v1/orders', 'place a new order once the plan is what you want'],
+      ['POST /api/v1/orders/{orderId}/adjust', 'apply the change without `kind` or `orderId` in the body'],
     ],
     webhooks: [],
     likely: ['INVALID_REQUEST', 'PRICE_NOT_ON_TICK', 'QUANTITY_NOT_ON_LOT', 'INSUFFICIENT_BALANCE', 'CLIENT_ORDER_ID_IN_USE', 'INTEGRATION_ROUTE_NOT_ALLOWED'],
