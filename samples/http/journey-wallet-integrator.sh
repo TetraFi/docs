@@ -216,10 +216,16 @@ done
 
 if [[ -n $quote_id && ${TETRAFI_PLACE_ORDER:-} == 1 ]]; then
 # region journey-wallet-integrator-order
-# A price lasts seconds, so ask again before you order.
-headers=("On-Behalf-Of: qa-run-$RUN_ID-w")
-request x 200 POST /api/v1/quotes "$quote"
-quote_id=$(jq -er '.quotes[0].quoteId' <<<"$reply")
+# A price lasts seconds, so ask again before you order. A venue may skip a request
+# that comes right after the last one: wait a few seconds and ask once more.
+for _ in {1..5}; do
+  headers=("On-Behalf-Of: qa-run-$RUN_ID-w")
+  request x 200 POST /api/v1/quotes "$quote"
+  quote_id=$(jq -r '.quotes[0].quoteId // empty' <<<"$reply")
+  if [[ -n $quote_id ]]; then break; fi
+  sleep 3.5
+done
+[[ -n $quote_id ]]
 order=$(jq -cn --arg id "$quote_id" '{kind:"quote",quoteId:$id}')
 headers=("On-Behalf-Of: qa-run-$RUN_ID-w" "Idempotency-Key: $(uuidgen)")
 request y 202 POST /api/v1/orders "$order"
