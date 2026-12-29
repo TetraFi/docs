@@ -26,12 +26,12 @@ source "$helper"
 # request id, never a body) and stops the script at the first refusal.
 exec 3>&1
 tetrafi() {
-  local answer status request_id
-  answer=$(signed_curl "$1" "$2" "${3:-}" "${@:4}" \
+  local method=$1 path=$2 body=${3:-} answer status request_id
+  answer=$(signed_curl "$method" "$path" "$body" "${@:4}" \
     -w $'\n%{http_code} %header{x-request-id}') || return
   read -r status request_id <<<"${answer##*$'\n'}"
   answer=${answer%$'\n'*}
-  jq -cn --arg step "$step" --arg method "$1" --arg path "$2" --argjson status "$status" \
+  jq -cn --arg step "$step" --arg method "$method" --arg path "$path" --argjson status "$status" \
     --arg requestId "$request_id" --arg code "$(jq -r '.error // empty' <<<"$answer")" '
     {step:$step,method:$method,
      path:($path | split("?")[0] | split("/") | map(
