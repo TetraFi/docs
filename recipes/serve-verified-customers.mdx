@@ -17,16 +17,16 @@ import Close from '/snippets/samples/journey-broker-close.mdx';
 import Erase from '/snippets/samples/journey-broker-erase.mdx';
 import ReferenceKept from '/snippets/samples/journey-broker-reference-kept.mdx';
 
-At the end, a company and a person you verified are customers of your app, with your checks on record and nothing left to do before their first order.
+Create a company and a person as customers, record your checks and see whether they can order. The script closes both and requests erasure at the end.
 
 - You verify your customers with your own provider. TetraFi records what you checked and when, and never asks for a document.
 - TetraFi still checks each customer's name itself. Your record doesn't replace that check.
 
 **Needs:**
 
-- `bash`, `curl`, `jq`, `uuidgen` and `openssl`.
+- `bash`, `jq`, `uuidgen`, `openssl` and `curl` 7.84 or later.
 - A sandbox customer app and key with `customers`, `quotes`, `orders`, `pause` and `delivery` at write, and `trades` at read ([Integrations overview](/integrations/overview)). Even without a pair, the script checks order refusals, reads a statement and tries to record a payment against a trade that doesn't exist. Add `webhooks` at write to [follow orders by webhook](/trade/webhooks).
-- For firm prices and orders: a connected test venue and [venue trading](/integrations/firm-prices). Set `TETRAFI_SIGNING_SECRET` for a signing key. Save `request-helper.sh` beside the script.
+- For firm prices and orders: a connected test venue and [venue trading](/integrations/firm-prices). That key signs every request. Export `TETRAFI_SIGNING_SECRET`. Save `request-helper.sh` beside the script.
 
 The snippets are parts of one script, [`journey-broker.sh`](https://github.com/TetraFi/docs/blob/main/samples/http/journey-broker.sh). If you set `SELL_ASSET`, the script places **two sandbox orders** for one customer. Set `BUY_ASSET` and `SELL_AMOUNT` to choose what to buy and how much to sell each time. The script records the same payment reference on both trades to show how one payment can cover both.
 
@@ -38,7 +38,7 @@ export RUN_ID=...  # new for each run
 
 <Steps>
   <Step title="Create a company">
-    Send your own reference, `kind: "business"` and the registered name in `profile.legalName`.
+    Send your own reference, `kind: "business"` and the registered name in `profile.legalName`. Leave out `On-Behalf-Of`: the reference makes creation safe to retry. For evidence and other changes, the customer is in the URL.
 
     <Business />
 
@@ -60,7 +60,7 @@ export RUN_ID=...  # new for each run
   </Step>
 
   <Step title="Do the same for a person">
-    A person needs `profile.fullName`, and evidence with `subjectKind: "person"`.
+    For a person, send `profile.fullName`. If you record evidence, use `subjectKind: "person"`.
 
     <Person />
   </Step>
@@ -68,7 +68,7 @@ export RUN_ID=...  # new for each run
   <Step title="Wait until each is ready">
     Read the customer with `view=full`. `standing.tier` says what you proved: `verifiedCompany` or `verifiedPerson`. It is a description and allows nothing by itself.
 
-    `standing.requirements` is what holds the customer back. When it is empty, nothing does.
+    Wait for `standing.requirements` to be empty. This checks the customer, not whether your app can trade. Check `integration.needs` on `/me` too.
 
     <Standing />
   </Step>
@@ -78,7 +78,7 @@ export RUN_ID=...  # new for each run
 
     <FirmNeedsCustomer />
 
-    With it, the calls are the same for every customer: [show a price, then place the order](/recipes/serve-wallet-users).
+    Keep that header when you [place and read the order](/recipes/serve-wallet-users). Use a new `Idempotency-Key` per order. [Check who settles](/integrations/firm-prices#whose-money-moves) before paying: the script assumes `outside`.
   </Step>
 
   <Step title="Pause a customer">
@@ -110,7 +110,8 @@ export RUN_ID=...  # new for each run
 | `422 IDENTITY_EVIDENCE_INVALID` | Steps 2 and 3. Correct the field named in `details.field`. For `otherKind`, match `subjectKind` to the customer. |
 | `400 ON_BEHALF_OF_REQUIRED` | Step 5. Add the header with the customer's reference or id. |
 | `403 CAPABILITY_BLOCKED` | Step 5. Read `details.capabilityBlockers`, then go back to step 4. |
+| `403 WORKSPACE_CANNOT_TRADE_NOT_SENT` | Step 5. A check may still be running. For a new customer, retry in a minute. Otherwise [ask support](/support). |
 | `409 TRADING_PAUSED` | Steps 5 and 6. Resume your customer or app pause. For `details.pausedBy` of `tetrafi`, contact support. |
 | `409 WORKSPACE_CLOSE_CONFIRMATION_MISMATCH` | Step 7. Send the reference of the customer you are closing. |
 | `409 WORKSPACE_CLOSED` | Step 5. The customer is closed for good. Create it again under a new reference. |
-| `409 WORKSPACE_REFERENCE_TAKEN` | Step 1. The reference belonged to an erased customer. Use a new one. |
+| `409 WORKSPACE_REFERENCE_TAKEN` | Step 1. The reference is taken, even after erasure. Choose another. |

@@ -68,7 +68,7 @@ Start under **Integrations**. Use the API for what your product does.
 
     <Customer />
 
-    Read `GET /api/v1/workspaces/{customerId}?view=full` and [check its standing](/integrations/customers#check-its-standing). Wait for `standing.requirements` to be empty.
+    Leave `On-Behalf-Of` off creation and `GET /api/v1/workspaces/{customerId}?view=full`. [Check its standing](/integrations/customers#check-its-standing). Wait for `standing.requirements` to be empty.
   </Step>
   <Step title="Show it a live price">
     Use `GET /api/v1/pairs` without a customer header. For this example, check that selling USDT for ETH lists `market` under `orderTypes`. Then ask for the [customer's estimate](/integrations/live-prices):
@@ -76,12 +76,12 @@ Start under **Integrations**. Use the API for what your product does.
     <Estimate />
   </Step>
   <Step title="Order for it">
-    [Set up the webhook](/trade/webhooks#set-up-an-endpoint) **before ordering**. Subscribe only to `order.updated` here, not `order.part.updated`. Check `orderEstimate`, then [order at the market](/integrations/market-orders). The example allows 2% slippage, the most the price may move against you.
+    [Set up the webhook](/trade/webhooks#set-up-an-endpoint) **before ordering**. Subscribe only to `order.updated` here, not `order.part.updated`. Check `orderEstimate` and your funds: the estimate assumes you can pay. [Order at the market](/integrations/market-orders) with the same `On-Behalf-Of` and a fresh `Idempotency-Key`. The example allows 2% slippage.
 
     <Order />
   </Step>
   <Step title="Hear of every change">
-    Keep `orderId` from the `202` response. Check the webhook signature. `order.updated` gives your `reference` and amounts so far. Read the order until `terminal` is true and `confirming` is false:
+    Keep `orderId` from the `202` response. Check the webhook signature. In `order.updated`, `data.reference` names the customer if you gave a reference and it hasn't been erased. `data.done` gives amounts once something trades. Read the order until `terminal` is true and `confirming` is false:
 
     <OrderRead />
   </Step>
@@ -93,7 +93,9 @@ Start under **Integrations**. Use the API for what your product does.
     Leave the header off for payments too. `tradeId` is the returned `orderId`. `route` shows what traded. Keep `dealing` private. [Actual earnings](/monetize#books-for-your-app) aren't shown to keys.
   </Step>
   <Step title="Settle with your customer">
-    Settle only the final amounts in `done`, not the amount requested. If nothing traded, stop here. Record both payments against the customer, not your workspace.
+    If nothing traded, stop. Check `settlementStatus` on the order. With `inAccount`, it's settled: skip both payments and their records. If missing or `unknown`, read again.
+
+    Only with `outside`, settle the final amounts in `done`. Record both payments against the customer, not your workspace.
 
     When the customer's money arrived:
 
@@ -123,11 +125,12 @@ Test exchanges aren't on `https://api.tetrafi.io`: a sandbox app there has custo
 | --- | --- |
 | `401 AUTH_REQUIRED` | Check [request signing](/sign-requests), including the customer header. |
 | `403 INSUFFICIENT_SCOPE` | Check both app and key against the table above. Create a new key for missing permissions. |
+| `403 ABILITY_NOT_LIVE` | When creating a customer, check `details.requirements` and [what your company still needs](/integrations/overview#before-you-take-customers-in-production). |
 | `403 VENUE_TRADE_SCOPE_REQUIRED` | The key was created without venue trading. Create another one. |
 | `422 PAIR_NOT_TRADED` | Choose a pair offering `market`. An empty list alone doesn't mean no venue is connected. |
 | `403 CAPABILITY_BLOCKED` | `CUSTOMER_NAME_MISSING` in `details.capabilityBlockers`: the customer has no name yet. Send it. |
 | `403 WORKSPACE_CANNOT_TRADE_NOT_SENT` | For a new workspace, retry in a minute. Otherwise [ask support](/support). |
-| `409 DEALER_CANNOT_TAKE_ORDER` | No price is within the worst price now, or your side can't take it, such as an exchange account short of funds. Mend it, or send the same request again. |
+| `409 DEALER_CANNOT_TAKE_ORDER` | Check `integration.needs`, prices and funds. Retry the same request. If instead this is an accepted order's `endReason`, check what filled and order only the rest. |
 | `409 TRADING_PAUSED` | Check `details.scope` and `details.pausedBy`. [Resume your pause](/integrations/customers#pause-and-resume) or contact support. |
 
 Every other code: [Error codes](/reference/error-codes).

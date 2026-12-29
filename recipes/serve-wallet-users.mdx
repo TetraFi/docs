@@ -28,9 +28,9 @@ At the end, a person who connected a wallet to your product is a customer of you
 
 **Needs:**
 
-- `bash`, `curl`, `jq`, `uuidgen` and `openssl`.
+- `bash`, `curl` 7.84 or later, `jq`, `uuidgen` and `openssl`.
 - A sandbox customer app and key with `customers`, `customerWallets`, `quotes`, `orders` and `pause` at write ([Integrations overview](/integrations/overview)). Set `pause` before creating the key: it starts at none, and the script pauses and resumes a customer. Add `webhooks` at write to [follow orders by webhook](/trade/webhooks).
-- To place the sample order, connect a test venue that quotes 100 USDT for USD. Use a key with [venue trading](/integrations/firm-prices) and export `TETRAFI_SIGNING_SECRET`. Without a firm quote the script skips the order.
+- To place the sample order, connect a test venue that quotes 100 USDT for USD. A [venue-trading key](/integrations/firm-prices) signs every call: export `TETRAFI_SIGNING_SECRET`. Without a firm quote the script skips the order.
 
 Save [`journey-wallet-integrator.sh`](https://github.com/TetraFi/docs/blob/main/samples/http/journey-wallet-integrator.sh) with `request-helper.sh` beside it. Use only a sandbox key, not the production key in the Quickstart.
 
@@ -44,11 +44,11 @@ export TETRAFI_PLACE_ORDER=1  # place the last step's order
 
 <Steps>
   <Step title="Create the customer from the wallet">
-    Send your own reference and the wallet. The wallet is stored as stated: nobody has signed with it, so it proves nothing about who holds it. Send every wallet now: an app's key can't add one to a customer that exists.
+    Send your own reference and up to 100 wallets. The link doesn't prove who holds them. An app key can't add one later. Omit `On-Behalf-Of` here and when the URL names the customer.
 
     <WalletCreate />
 
-    The answer is `201` with the customer. Its `id` is TetraFi's id for it. Send the same body again and you get `200` with the same customer, so call this each time the person comes back.
+    The answer is `201` with the customer. Its `id` is TetraFi's id for it. The reference takes the place of `Idempotency-Key`. You get `200` on a repeat if the fields you send still match.
 
     **Pick a reference that never changes.** You may use the address itself. References are compared letter by letter, so write an EVM address in lower case every time.
 
@@ -70,15 +70,15 @@ export TETRAFI_PLACE_ORDER=1  # place the last step's order
   </Step>
 
   <Step title="See what it still needs">
-    `view=full` adds `standing`. Each entry of `requirements` says what is missing, who acts next, and which call to make.
+    `view=full` adds `standing`. Each entry of `requirements` says what is missing. Check `awaitingActionFrom` for who acts next and `nextAction` for a call you can make, if there is one.
 
     <NameDue />
 
-    A customer with no name has one: `CUSTOMER_NAME_MISSING`, with `currentlyDue: ["name"]`, waiting for you. `neededFor` says it holds back `order` only.
+    Look for `CUSTOMER_NAME_MISSING`, with `currentlyDue: ["name"]`, waiting for you. Its `neededFor` says it holds back `order` only. Other checks may still be running.
   </Step>
 
   <Step title="Show it a price">
-    Name the customer in `On-Behalf-Of`, by your reference or our id. Prices don't wait for the name.
+    Name the customer in `On-Behalf-Of`, by your reference or our id. A missing name alone doesn't stop a quote. A check in progress can.
 
     <Price />
 
@@ -102,7 +102,7 @@ export TETRAFI_PLACE_ORDER=1  # place the last step's order
   </Step>
 
   <Step title="Place the order">
-    A price lasts seconds, so ask for a new one, then order on it.
+    Ask for a fresh price. Keep the same `On-Behalf-Of` when placing and reading the order. Use a new `Idempotency-Key` per order, the same key and body on a retry.
 
     <Order />
 
@@ -110,7 +110,7 @@ export TETRAFI_PLACE_ORDER=1  # place the last step's order
 
     <OrderRead />
 
-    `filled` means the customer traded, not that you paid them. By default, [you handle both payments](/integrations/firm-prices#whose-money-moves).
+    `filled` confirms a trade. [Check `settlementStatus`](/integrations/firm-prices#whose-money-moves): with `outside` you handle both payments. With `inAccount` the trade has settled already. If missing or `unknown`, read again before paying.
   </Step>
 </Steps>
 
@@ -126,6 +126,6 @@ To rename, pause, close or erase the customer, see [Serve your customers](/integ
 | `409 WALLET_HELD_BY_ANOTHER_WORKSPACE` | Step 3. Use the customer that already holds the wallet. |
 | `404 WORKSPACE_NOT_FOUND` | Steps 4 to 7. The id or reference is not one of this app's customers. |
 | `403 CAPABILITY_BLOCKED` | Steps 5 and 7. Read `details.capabilityBlockers`: with `currentlyDue` `name`, send the name. |
-| `403 WORKSPACE_CANNOT_TRADE_NOT_SENT` | Steps 5 and 7. A customer you created in the last few minutes is still being checked: try again in a minute. If it lasts, [ask support](/support). |
+| `403 WORKSPACE_CANNOT_TRADE_NOT_SENT` | Steps 5 and 7. A new customer may still be under check. Try again in a minute. If it lasts, [ask support](/support). |
 | `409 PRICE_NO_LONGER_AVAILABLE` | Step 7. Nothing was traded. Ask for a new price. |
 | `410 QUOTE_EXPIRED` | Step 7. Ask for a new price and order sooner. |
