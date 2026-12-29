@@ -5,6 +5,17 @@ keywords: ["dealer", "OTC desk", "sell to customers", "markup", "customer app", 
 description: "From an empty workspace to a customer's first trade at your price: exchange account, markup, customer, live price, order, webhook and your books."
 ---
 
+import RequestHelper from '/snippets/samples/request-helper.mdx';
+import App from '/snippets/samples/sell-app.mdx';
+import Markup from '/snippets/samples/sell-markup.mdx';
+import Customer from '/snippets/samples/sell-customer.mdx';
+import Estimate from '/snippets/samples/sell-estimate.mdx';
+import Order from '/snippets/samples/sell-order.mdx';
+import OrderRead from '/snippets/samples/sell-order-read.mdx';
+import Trades from '/snippets/samples/sell-trades.mdx';
+import Received from '/snippets/samples/sell-received.mdx';
+import Paid from '/snippets/samples/sell-paid.mdx';
+
 Sell at your price and check the trade in your books. TetraFi trades on your exchange accounts and, by default, you handle customer payments yourself.
 
 <Note>
@@ -41,90 +52,56 @@ Start under **Integrations**. Use the API for what your product does.
   <Step title="Create the app's key">
     Enable **Venue trading** and list your server's IP addresses. Keep both secrets. [Sign every call](/sign-requests), including this one. Send `X-API-Key` and use `Content-Type: application/json` for JSON bodies.
 
-    ```http
-    GET /api/v1/me
-    ```
+    <RequestHelper />
 
-    Check `dataScope` is `sandbox`. Keep `workspaceId` for your own workspace. Use the `id` under `integration` as the app id. [Resolve missing requirements](/integrations/overview#what-needs-can-say) such as `noVenue` or `keyCannotTrade`.
+    <App />
+
+    Go on only if `dataScope` is `sandbox`. `workspaceId` is your own workspace, `integration.id` the app. [Resolve missing requirements](/integrations/overview#what-needs-can-say) such as `noVenue` or `keyCannotTrade`.
   </Step>
   <Step title="Set your markup">
-    First `GET` this path. Send its quoted `ETag` in `If-Match` to set [your default markup](/monetize) to 0.25%. On `412 REVISION_CHANGED`, read and check it again.
+    Read the price policy, then send its `ETag` in `If-Match` to set [your default markup](/monetize) to 0.25%. On `412 REVISION_CHANGED`, read and check it again.
 
-    ```http
-    PATCH /api/v1/workspaces/{workspaceId}/integrations/{integrationId}/price-policy
-    ```
-    ```json
-    { "markupPpm": 2500 }
-    ```
+    <Markup />
   </Step>
   <Step title="Create the customer">
-    Use a fresh reference in place of `customer-17` throughout. A matching request returns the same customer. On `409 WORKSPACE_FIELDS_DIFFER`, [check the existing customer](/integrations/customers#create-a-customer).
+    `$customer` is your own reference, such as `customer-17`. Use a fresh one. A matching request returns the same customer. On `409 WORKSPACE_FIELDS_DIFFER`, [check the existing customer](/integrations/customers#create-a-customer).
 
-    ```http
-    POST /api/v1/workspaces
-    ```
-    ```json
-    { "reference": "customer-17", "kind": "business", "profile": { "legalName": "Example Imports AG" } }
-    ```
+    <Customer />
 
-    Keep the returned `id` as `{customerId}`. Read `GET /api/v1/workspaces/{customerId}?view=full` and [check its standing](/integrations/customers#check-its-standing). Wait for `standing.requirements` to be empty.
+    Read `GET /api/v1/workspaces/{customerId}?view=full` and [check its standing](/integrations/customers#check-its-standing). Wait for `standing.requirements` to be empty.
   </Step>
   <Step title="Show it a live price">
     Use `GET /api/v1/pairs` without a customer header. For this example, check that selling USDT for ETH lists `market` under `orderTypes`. Then ask for the [customer's estimate](/integrations/live-prices):
 
-    ```http
-    GET /api/v1/prices?base=ETH&quote=USDT&side=buy&sellAmount=30
-    On-Behalf-Of: customer-17
-    ```
+    <Estimate />
   </Step>
   <Step title="Order for it">
-    [Set up the webhook](/trade/webhooks#set-up-an-endpoint) **before ordering**. Subscribe only to `order.updated` here, not `order.part.updated`. Check `orderEstimate`, then [order at the market](/integrations/market-orders). The example allows 2% slippage, the most the price may move against you. Replace the sample `Idempotency-Key` with a fresh one. Reuse it only to retry the same order.
+    [Set up the webhook](/trade/webhooks#set-up-an-endpoint) **before ordering**. Subscribe only to `order.updated` here, not `order.part.updated`. Check `orderEstimate`, then [order at the market](/integrations/market-orders). The example allows 2% slippage, the most the price may move against you.
 
-    ```http
-    POST /api/v1/orders
-    On-Behalf-Of: customer-17
-    Idempotency-Key: 5f0c9f5e-0c0e-4b53-9d0f-0a9b7a1f3c11
-    ```
-    ```json
-    {
-      "kind": "market",
-      "sell": { "asset": "USDT" },
-      "buy": { "asset": "ETH" },
-      "sellAmount": "30",
-      "slippageBps": 200
-    }
-    ```
+    <Order />
   </Step>
   <Step title="Hear of every change">
-    Keep `orderId` from the `202` response. Check the webhook signature. `order.updated` gives your `reference` and amounts so far. Read `GET /api/v1/orders/{orderId}` with `On-Behalf-Of: customer-17`. Wait until `terminal` is true and `confirming` is false.
+    Keep `orderId` from the `202` response. Check the webhook signature. `order.updated` gives your `reference` and amounts so far. Read the order until `terminal` is true and `confirming` is false:
+
+    <OrderRead />
   </Step>
   <Step title="Read the trade in your books">
     Use your own workspace id, without `On-Behalf-Of`:
 
-    ```http
-    GET /api/v1/workspaces/{workspaceId}/trades?customer=customer-17
-    ```
+    <Trades />
 
-    Leave the header off for payments too. Match `tradeId` to the returned `orderId`. `route` shows what traded. Keep `dealing` private. [Actual earnings](/monetize#books-for-your-app) aren't shown to keys.
+    Leave the header off for payments too. `tradeId` is the returned `orderId`. `route` shows what traded. Keep `dealing` private. [Actual earnings](/monetize#books-for-your-app) aren't shown to keys.
   </Step>
   <Step title="Settle with your customer">
     Settle only the final amounts in `done`, not the amount requested. If nothing traded, stop here. Record both payments against the customer, not your workspace.
 
     When the customer's money arrived:
 
-    ```http
-    PUT /api/v1/workspaces/{customerId}/trades/{tradeId}/marks/received
-
-    {"note": "wire 2026-12-24/0042"}
-    ```
+    <Received />
 
     When you paid the customer, which also marks your side as sent:
 
-    ```http
-    PATCH /api/v1/workspaces/{customerId}/trades/{tradeId}
-
-    {"delivery": {"reference": "payment 0042"}}
-    ```
+    <Paid />
 
     For `MARK_NOTE_NOT_YOURS`, send `{}` instead. For `DEAL_NOT_BOOKED`, check the trade before retrying.
 
