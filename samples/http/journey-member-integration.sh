@@ -110,11 +110,11 @@ request h 200 PATCH "$members/$id" "$trader"
 # region journey-member-integration-acting-for
 quote='{"kind":"pair","sell":{"asset":"USDC"},'
 quote+='"buy":{"asset":"USDT"},"sellAmount":"10"}'
-# A new member's name is screened first, usually within seconds.
+# TetraFi checks a new member's name first, usually within seconds.
 for _ in {1..20}; do
   headers=("On-Behalf-Of: $reference")
   if request i 200 POST /api/v1/quotes "$quote"; then break; fi
-  jq -e '.error == "CAPABILITY_BLOCKED"' <<<"$reply" >/dev/null
+  jq -e '.error == "WORKSPACE_CANNOT_TRADE_NOT_SENT"' <<<"$reply" >/dev/null
   sleep 2
 done
 jq -e 'has("quoteRequestId")' <<<"$reply" >/dev/null
