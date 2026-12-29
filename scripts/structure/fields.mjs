@@ -46,7 +46,7 @@ const MARKET_BODY = ranked({
 const QUOTE_BODY = ranked({
   identity: { required: ['kind', 'quoteId'], essential: ['clientOrderId'], rare: ['continuesOrderId', 'onBehalfOf', 'customerRequest', 'tradePreparationId', 'sourceAuthorizationId'] },
   settlement: { common: ['settlementWindowId'], rare: ['funding', 'fundingDepositId', 'wallet'] },
-  links: { common: ['signature', 'stepUpProof'], rare: ['firstStep', 'ownerAuthorization', 'sourceTransaction'] },
+  links: { common: ['signature', 'stepUpProof'], rare: ['firstStep', 'ownerAuthorization', 'signOn', 'sourceTransaction'] },
   diagnostics: { common: ['travelRule'] },
 });
 const LIMIT_BODY = ranked({
@@ -150,7 +150,7 @@ export const SHAPES = {
     ],
     shapes: [
       { key: 'venue', title: 'Venue quote', send: '`quoteId`, and only what its `next` asks for',
-        required: ['kind', 'quoteId'], fields: ['clientOrderId', 'signature', 'settlementWindowId', 'stepUpProof', 'travelRule', 'onBehalfOf', 'funding', 'fundingDepositId', 'tradePreparationId', 'wallet', 'customerRequest'] },
+        required: ['kind', 'quoteId'], fields: ['clientOrderId', 'signature', 'settlementWindowId', 'stepUpProof', 'travelRule', 'onBehalfOf', 'funding', 'fundingDepositId', 'tradePreparationId', 'wallet', 'customerRequest', 'signOn'] },
       { key: 'advanced', title: 'Advanced quote', send: '`quoteId`, and the signature, approval or transaction its `next` asks for',
         required: ['kind', 'quoteId'], fields: ['clientOrderId', 'signature', 'settlementWindowId', 'travelRule', 'onBehalfOf', 'firstStep', 'ownerAuthorization', 'sourceAuthorizationId', 'sourceTransaction', 'continuesOrderId'] },
     ],

@@ -18,7 +18,7 @@ const PAIR_REQUEST = ranked({
   what: { required: ['kind', 'sell', 'buy'], essential: ['types'] },
   howMuch: { essential: ['sellAmount', 'buyAmount'] },
   price: { essential: ['slippageBps'] },
-  settlement: { common: ['deliverTo'] },
+  settlement: { common: ['deliverTo'], rare: ['settlement'] },
   when: { common: ['timeout'], rare: ['subscribe', 'throttle', 'updates'] },
   how: { common: ['filters', 'source', 'intent'], rare: ['composites', 'preferredWallets', 'chosenWalletNetworks'] },
   other: { common: ['sort'] },
@@ -85,7 +85,7 @@ const QUOTE_RECORD = ranked({
 // ---- Body shapes (from rfq's quote request validator) --------------------------------------------------------------
 
 const PAIR_OPTIONAL = ['types', 'slippageBps', 'filters', 'sort', 'intent', 'timeout', 'deliverTo', 'source', 'subscribe', 'throttle', 'updates', 'trigger',
-  'composites', 'preferredWallets', 'chosenWalletNetworks', 'onBehalfOf'];
+  'composites', 'preferredWallets', 'chosenWalletNetworks', 'onBehalfOf', 'settlement'];
 const SHAPES = {
   QuotesRequestBody: {
     rules: [
