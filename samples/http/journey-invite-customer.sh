@@ -4,7 +4,7 @@
 # take it back: end the invitation, close and erase the customer.
 # TetraFi sends one email to INVITEE_EMAIL. Use an address you can read.
 # Needs bash, curl 7.84+, jq, uuidgen and openssl, an app whose site is live, and a key with
-# customers at write. Use a fresh RUN_ID.
+# customers at write. Set TETRAFI_SIGNING_SECRET only for a key that signs. Use a fresh RUN_ID.
 set -euo pipefail
 
 helper="$(dirname "$0")/request-helper.sh"
@@ -16,7 +16,6 @@ source "$helper"
 
 : "${TETRAFI_BASE_URL:?Set TETRAFI_BASE_URL}"
 : "${TETRAFI_API_KEY:?Set TETRAFI_API_KEY}"
-: "${TETRAFI_SIGNING_SECRET:?Set TETRAFI_SIGNING_SECRET}"
 : "${RUN_ID:?Set RUN_ID}"
 : "${INVITEE_EMAIL:?Set INVITEE_EMAIL}"
 [[ $RUN_ID =~ ^[a-zA-Z0-9._-]{1,110}$ ]]
@@ -26,8 +25,16 @@ source "$helper"
 exec 3>&1
 tetrafi() {
   local method=$1 path=$2 body=${3:-} answer status request_id
-  answer=$(signed_curl "$method" "$path" "$body" "${@:4}" \
-    -w $'\n%{http_code} %header{x-request-id}') || return
+  local args=("${@:4}" -w $'\n%{http_code} %header{x-request-id}')
+  if [[ -n ${TETRAFI_SIGNING_SECRET:-} ]]; then
+    answer=$(signed_curl "$method" "$path" "$body" "${args[@]}") || return
+  else
+    if [[ -n $body ]]; then
+      args+=(-H 'Content-Type: application/json' --data-raw "$body")
+    fi
+    answer=$(tetrafi_plain "$method" "$path" \
+      -H "X-API-Key: $TETRAFI_API_KEY" "${args[@]}") || return
+  fi
   read -r status request_id <<<"${answer##*$'\n'}"
   answer=${answer%$'\n'*}
   jq -cn --arg step "$step" --arg method "$method" --arg path "$path" --argjson status "$status" \
