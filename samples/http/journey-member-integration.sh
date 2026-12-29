@@ -30,7 +30,7 @@ members="/api/v1/workspaces/$TETRAFI_WORKSPACE_ID/members"
 headers=()
 request() {
   local step=$1 expected=$2 method=$3 path=$4 body=${5:-} wanted=${6:-}
-  local response status request_id code header
+  local response request_id code header
   local args=(-w $'\n%{http_code}\n%header{x-request-id}')
   for header in "${headers[@]+"${headers[@]}"}"; do args+=(-H "$header"); done
   headers=()
@@ -71,6 +71,7 @@ body=$(jq -cn --arg ref "$reference" \
 headers=("Idempotency-Key: create-$RUN_ID")
 request b 201 POST "$members" "$body"
 id=$(jq -er '.userId' <<<"$reply")
+name_check=$(jq -r '.nameCheck // empty' <<<"$reply")
 [[ $id =~ $uuid ]]
 jq -e '.status == "managed"' <<<"$reply" >/dev/null
 # endregion
@@ -111,10 +112,19 @@ request h 200 PATCH "$members/$id" "$trader"
 quote='{"kind":"pair","sell":{"asset":"USDC"},'
 quote+='"buy":{"asset":"USDT"},"sellAmount":"10"}'
 # TetraFi checks a new member's name first, usually within seconds.
-for _ in {1..20}; do
+for attempt in {1..20}; do
   headers=("On-Behalf-Of: $reference")
   if request i 200 POST /api/v1/quotes "$quote"; then break; fi
-  jq -e '.error == "WORKSPACE_CANNOT_TRADE_NOT_SENT"' <<<"$reply" >/dev/null
+  if [[ $status != 403 || $attempt == 20 ]] ||
+    ! jq -e --arg check "$name_check" '
+      (.error == "WORKSPACE_CANNOT_TRADE_NOT_SENT" and $check == "inProgress")
+      or (.error == "CAPABILITY_BLOCKED" and (.details.capabilityBlockers |
+        length > 0 and all(.code == "SCREENING_PENDING" and
+                           .currentlyDue == ["screening"])))
+    ' <<<"$reply" >/dev/null; then
+    jq -r '.message // .error' <<<"$reply" >&2
+    exit 1
+  fi
   sleep 2
 done
 jq -e 'has("quoteRequestId")' <<<"$reply" >/dev/null
