@@ -688,7 +688,7 @@
                   "key": "slippageBps",
                   "value": "0",
                   "disabled": true,
-                  "description": "Optional, with mode=market instead of limitPrice: the market order's slippage, 0 to 9999. Each venue is bounded from its own estimated price for its share, before fees (fees are charged on top), exactly as the placed order is; each part states its bound (protection)"
+                  "description": "Optional, with mode=market instead of limitPrice: the market order's slippage, 0 to 1000 (10%, the most any order may slip). Each venue is bounded from its own estimated price for its share, before fees (fees are charged on top), exactly as the placed order is; each part states its bound (protection)"
                 },
                 {
                   "key": "desks",
@@ -1399,6 +1399,12 @@
                   "description": "Only orders placed with a key of this workspace's app, by its UUID, within the orders you can read.\nKeys that have since expired, been replaced or been revoked still count."
                 },
                 {
+                  "key": "book",
+                  "value": "own",
+                  "disabled": true,
+                  "description": "Optional, in a company with apps. `own`: what it traded for itself, whoever placed it, without the hedges\nof its customers' trades. Takes View customer deals and View wallets, and a key that also reads Treasury.\nRefused with `origin=external`."
+                },
+                {
                   "key": "from",
                   "value": "<from>",
                   "disabled": true,
@@ -1421,6 +1427,12 @@
                   "value": "<endedTo>",
                   "disabled": true,
                   "description": "Ended before this RFC 3339 instant, which is not part of the window; as `endedFrom`."
+                },
+                {
+                  "key": "updatedFrom",
+                  "value": "<updatedFrom>",
+                  "disabled": true,
+                  "description": "Optional, with `sort=-updatedAt` or `sort=updatedAt` only: orders that last changed at or after this RFC 3339\ninstant. An order placed at a venue directly also counts from when it was seen to have ended (`endedAt`)."
                 },
                 {
                   "key": "sell",
@@ -1574,6 +1586,12 @@
                   "value": "<integrationId>",
                   "disabled": true,
                   "description": "Only orders placed with a key of this workspace's app, within the orders you can read. Applied before the 500-order scan limit."
+                },
+                {
+                  "key": "book",
+                  "value": "own",
+                  "disabled": true,
+                  "description": "Optional, in a company with apps. own: what it traded for itself, whoever placed it, without the hedges of its customers' trades. Takes View customer deals and View wallets, and a key that also reads Treasury. Refused with origin=external."
                 },
                 {
                   "key": "timeInForce",
@@ -1902,7 +1920,7 @@
                 "value": "application/json"
               }
             ],
-            "description": "Submit a step of an order\n\nAnswers a step of an order you sign from your own wallet, while its `next` asks you to sign. Just before opening the wallet, send `kind: aboutToSign` alone to check the step without answering it. A 200 returns the current order, not a guarantee of execution. The check does not extend `signBy`, take an answer or store a replay. For a submitted answer the response is the order once it has moved past the step: usually within seconds of the network taking it, and never later than about 15 seconds after your call, so let your HTTP client wait 20. If the step is still under way by then, the order answers with `next.kind` `wait`: nothing is wrong, read the order until it moves on, and don't sign again.\n\nDeclining a step, or leaving it unanswered, sends nothing, but an order does not always end at once. A declined or missed token approval frees the order at once, unless your wallet approved another amount than the step asked for: then the order stays open, with its funds reserved, until that allowance is zero. An approval your wallet signs after the order ended can still land and let the venue's contract take that amount. Before you place an order again after a token approval step, read `GET /orders/{orderId}/token-approval?read=live`, and place it only when every approval there is `closed`; while one is `open`, set it to zero first. A step that moves funds could still be signed and broadcast by whoever holds the wallet, so the order stays undecided until the network has finalised a block past the step's `signBy` and shows it was never sent: usually 15 to 20 minutes on Ethereum and on networks that settle to it, such as Base, OP Mainnet and Arbitrum, a few minutes or less elsewhere. Until then the funds stay reserved, and an order placed for a customer is not tried at another LP.",
+            "description": "Submit a step of an order\n\nAnswers a step of an order you sign from your own wallet, while its `next` asks you to sign. An app that trades for its customers names one in `On-Behalf-Of` and hands in the signature that the customer's wallet gave for its order (`customerSettlement.method` `directSwap`): `kind: signature`, or `kind: aboutToSign` to check first. It is kept once, and nothing is sent on it yet. Just before opening the wallet, send `kind: aboutToSign` alone to check the step without answering it. A 200 returns the current order, not a guarantee of execution. The check does not extend `signBy`, take an answer or store a replay. For a submitted answer the response is the order once it has moved past the step: usually within seconds of the network taking it, and never later than about 15 seconds after your call, so let your HTTP client wait 20. If the step is still under way by then, the order answers with `next.kind` `wait`: nothing is wrong, read the order until it moves on, and don't sign again.\n\nDeclining a step, or leaving it unanswered, sends nothing, but an order does not always end at once. A declined or missed token approval frees the order at once, unless your wallet approved another amount than the step asked for: then the order stays open, with its funds reserved, until that allowance is zero. An approval your wallet signs after the order ended can still land and let the venue's contract take that amount. Before you place an order again after a token approval step, read `GET /orders/{orderId}/token-approval?read=live`, and place it only when every approval there is `closed`; while one is `open`, set it to zero first. A step that moves funds could still be signed and broadcast by whoever holds the wallet, so the order stays undecided until the network has finalised a block past the step's `signBy` and shows it was never sent: usually 15 to 20 minutes on Ethereum and on networks that settle to it, such as Base, OP Mainnet and Arbitrum, a few minutes or less elsewhere. Until then the funds stay reserved, and an order placed for a customer is not tried at another LP.",
             "url": {
               "raw": "{{baseUrl}}/api/v1/orders/{{orderId}}/steps/{{stepId}}",
               "host": [
@@ -2056,7 +2074,7 @@
                 "description": "Whom this request acts for. An app's API key sends it. On `POST /api/v1/quotes`, `GET /api/v1/prices`, `GET /api/v1/orders/{orderId}`, `POST /api/v1/orders/{orderId}/cancel`, and on `POST /api/v1/orders` for an order at the market or at a limit, a signed-in member of the app's workspace who holds `trade_for_customers` may too, and names a customer by its TetraFi id. Any other credential, and a session on any other call, is refused. On `GET /api/v1/prices` a member app's name is checked and changes nothing in the answer: the prices are the workspace's own. `GET /api/v1/prices/stream` takes it from an app that trades for its customers only."
               }
             ],
-            "description": "List an order's token approvals\n\nWhat each token approval an order made still allows, those of its route parts included: one per contract and token, the ones still open first. `partId` names the part whose trade made it; such an approval is shown without its wallet and without a transaction, which the part's own order has (`parts[].detail.childOrderId`). An approval can move while you follow `nextCursor`: to be sure of every one, read them on one page (`limit=100`). An order can leave one behind: it did not go through, or it needed less than it approved. `remaining` and `noLimit` say what the order itself approved and what is left of that to whoever reads the order; where they say more of the wallet, such as an approval several orders share or one the wallet's owner made, only whoever may see that wallet's balances reads them. While its `status` is `open` and `revocableBy` is `yourWallet`, `nextActions` holds the transaction that sets the approval to zero, for that wallet to sign and send; read this again with `read=live` until it is `closed`. `readAt` says when the network was asked: an answer is at most ten minutes old, and one older than a minute is read again behind yours, so the next read has it. `read=live` asks the network now. An approval the wallet was given and never answered is listed as `unanswered`, since it can still be signed there; an order that only has such a one lists that one. A reading that fails is never an answer: each approval the network could not be asked about is `unread`, all of them where it answers nothing, and when the order's own records could not be read the call is 503 TOKEN_APPROVAL_UNAVAILABLE. While a part of the order is still to be sent, is being sent, has a trade that has not asked its wallet for the payment yet, or was sent and what became of it is not known, another approval may still come: you get those found while one of them is not yet `closed` or `replaced`, and otherwise that 503 with `details.reason` `partOutcomeUnknown`; with `part` it answers for each of the other parts. A part at an exchange approves nothing and is never waited for. While the order's own trade may still ask its wallet for a first approval, the call is that 503 with `details.reason` `approvalStillToCome`; an approval it already made is listed as it stands, so read the order's `status` beside it. These answers never mean that nothing is left.",
+            "description": "List an order's token approvals\n\nWhat each token approval an order made still allows, those of its route parts included: one per contract and token, the ones still open first. `partId` names the part whose trade made it; such an approval is shown without its wallet and without a transaction, which the part's own order has (`parts[].detail.childOrderId`). An approval can move while you follow `nextCursor`: to be sure of every one, read them on one page (`limit=100`). An order can leave one behind: it did not go through, or it needed less than it approved. `remaining` and `noLimit` say what the order itself approved and what is left of that to whoever reads the order; where they say more of the wallet, such as an approval several orders share or one the wallet's owner made, only whoever may see that wallet's balances reads them. A wallet you may not see isn't named: `walletAddress` is absent, `askOwners` is `notPossible` and `nextActions` is empty, unless you asked for that approval yourself and sign its taking back. While its `status` is `open` and `revocableBy` is `yourWallet`, `nextActions` holds the transaction that sets the approval to zero, for that wallet to sign and send; read this again with `read=live` until it is `closed`. `readAt` says when the network was asked: an answer is at most ten minutes old, and one older than a minute is read again behind yours, so the next read has it. `read=live` asks the network now. An approval the wallet was given and never answered is listed as `unanswered`, since it can still be signed there; an order that only has such a one lists that one. A reading that fails is never an answer: each approval the network could not be asked about is `unread`, all of them where it answers nothing, and when the order's own records could not be read the call is 503 TOKEN_APPROVAL_UNAVAILABLE. While a part of the order is still to be sent, is being sent, has a trade that has not asked its wallet for the payment yet, or was sent and what became of it is not known, another approval may still come: you get those found while one of them is not yet `closed` or `replaced`, and otherwise that 503 with `details.reason` `partOutcomeUnknown`; with `part` it answers for each of the other parts. A part at an exchange approves nothing and is never waited for. While the order's own trade may still ask its wallet for a first approval, the call is that 503 with `details.reason` `approvalStillToCome`; an approval it already made is listed as it stands, so read the order's `status` beside it. These answers never mean that nothing is left.",
             "url": {
               "raw": "{{baseUrl}}/api/v1/orders/{{orderId}}/token-approval",
               "host": [
@@ -2406,19 +2424,19 @@
                   "key": "valueUsdMin",
                   "value": "<valueUsdMin>",
                   "disabled": true,
-                  "description": "Lowest USD value (`valueUsd`), a decimal string; a trade with no recorded USD value is not listed"
+                  "description": "Lowest USD value (`valueUsd`), a decimal string; a trade without one is not listed"
                 },
                 {
                   "key": "valueUsdMax",
                   "value": "<valueUsdMax>",
                   "disabled": true,
-                  "description": "Highest USD value (`valueUsd`), a decimal string; a trade with no recorded USD value is not listed"
+                  "description": "Highest USD value (`valueUsd`), a decimal string; a trade without one is not listed"
                 },
                 {
                   "key": "sort",
                   "value": "<sort>",
                   "disabled": true,
-                  "description": "Optional: field or -field. All: createdAt. On a customer app's trades: also tradedAt, and -tradedAt is their order when none is asked. Taker: valueUsd, settlementStatus, corridor, counterparty, member (never for an API key: 400), orderId, settlementSpeedSeconds. Umbrella: valueUsd. Maker: settlementStatus, orderId"
+                  "description": "Optional: field or -field. All: createdAt. On a customer app's trades: also tradedAt, and -tradedAt is their order when none is asked; valueUsd is refused there. Taker: valueUsd, settlementStatus, corridor, counterparty, member (never for an API key: 400), orderId, settlementSpeedSeconds. Umbrella: valueUsd. Maker: settlementStatus, orderId"
                 },
                 {
                   "key": "fields",
@@ -2502,7 +2520,7 @@
                   "key": "month",
                   "value": "<month>",
                   "disabled": true,
-                  "description": "On a customer app's trades, with format=csv: a calendar month such as 2026-12 as a file for your books, a line per trade that traded and a last line, Sum, that adds them up as the app's analytics does for the same month. The month begins and ends in the time zone chosen for the app, which every line names. A file without that line was cut short. Only customer narrows it"
+                  "description": "On a customer app's trades, with format=csv: a calendar month such as 2026-12 as a file for your books, a line per trade that traded and a last line, Sum, that adds them up as the app's analytics does for the same month. The month begins and ends in the time zone chosen for the app, which every line names. A file without that line was cut short. The Unknown column after a figure in USD says why it isn't known, or is known only in part, and on the last line how many lines that is. To a person without View wallets, and to an API key, it says `notTold` for the fee and for what was earned, on every trade alike. Only customer narrows it"
                 }
               ]
             }
@@ -2523,7 +2541,7 @@
                 "value": "application/json"
               }
             ],
-            "description": "Record how you paid a customer for a trade.\n\nTetraFi never pays your customer: a trade's proceeds reach your own account, and you hand them over yourself. Record that here, as a transaction (txHash with network) or as your own reference. It is a note beside the trade and changes no order, amount, bill or webhook. TetraFi reads a transaction once it is final and compares its token transfers with the trade's amounts and the customer's recorded wallets; until then delivery.read is checking. A reference is not checked. Sending the same delivery again changes nothing, another one replaces it, and null removes it. The customer sees it as delivery on its trade. Needs the app's delivery permission at write.",
+            "description": "Record how you paid a customer for a trade.\n\nOnly for a trade that you and your customer settle outside TetraFi (settlementStatus outside): its proceeds reach your own account, and you hand them over yourself. A trade that settles from the customer's account with you (settlementStatus inAccount) is refused: what it brought is on that account already, so don't pay it again. Record the hand-over as a transaction (txHash with network) or as your own reference. It marks your side of the trade sent, unless it was marked already, and changes no order, amount, bill or webhook. TetraFi reads a transaction once it is final and compares its token transfers with the trade's amounts and the customer's recorded wallets; until then delivery.read is checking. A reference is not checked. Sending the same delivery again changes nothing, another one replaces it, and null removes it, and the mark that stood on it alone. The customer sees it as delivery on its trade. Needs the app's delivery permission at write.",
             "url": {
               "raw": "{{baseUrl}}/api/v1/workspaces/{{workspaceId}}/trades/{{tradeId}}",
               "host": [
@@ -2613,7 +2631,7 @@
                 "value": "application/json"
               }
             ],
-            "description": "Mark one side of a trade received or sent.\n\nFor a trade that you and your customer settle yourselves: say that the customer's side arrived (received), or that you sent yours (sent). It is your word: TetraFi doesn't see that money, decides nothing from it and tells the customer nothing. Each side is marked on its own. A side already marked keeps its first mark, and you read that one; a note you send replaces the one an app's key wrote before. A note that a member of your workspace wrote is for their colleagues: a key doesn't read it, is refused when it sends a note or null there, and reads of a member only that one marked the side. Needs the app's delivery permission at write.",
+            "description": "Mark one side of a trade received or sent.\n\nFor a trade that you and your customer settle yourselves: say that the customer's side arrived (received), or that you sent yours (sent). It is your word: TetraFi doesn't see that money, decides nothing from it and tells the customer nothing. Each side is marked on its own. A side already marked keeps its first mark, and you read that one; a note you send replaces the one an app's key wrote before. A note that a member of your workspace wrote is for their colleagues: a key doesn't read it, is refused when it sends a note or null there, and reads of a member only that one marked the side. Needs the app's delivery permission at write and, for the side received, customers at write too: by that mark the customer owes you less and may trade on. A side that a member marked stays theirs.",
             "url": {
               "raw": "{{baseUrl}}/api/v1/workspaces/{{workspaceId}}/trades/{{tradeId}}/marks/{{side}}",
               "host": [
@@ -2658,7 +2676,7 @@
                 "description": "Optional retry key, 1-255 bytes. For 24 hours the same key and body change nothing more, whatever was done to the mark since, and answer the same 204, with Idempotent-Replayed: true; the same key with another body is 409 IDEMPOTENCY_CONFLICT."
               }
             ],
-            "description": "Take a mark back.\n\nThe side is open again, and the note on the mark goes with it, so where a member of your workspace has a note, a member takes the mark back. The other side's mark stays, and a side without a mark answers the same. Needs the app's delivery permission at write.",
+            "description": "Take a mark back.\n\nThe side is open again, and the note on the mark goes with it, and you take back only a mark that a key made, where no member of your workspace has a note: a member takes back the others. The other side's mark stays, and a side without a mark answers the same. Needs the app's delivery permission at write and, for the side received, customers at write too.",
             "url": {
               "raw": "{{baseUrl}}/api/v1/workspaces/{{workspaceId}}/trades/{{tradeId}}/marks/{{side}}",
               "host": [
@@ -4131,7 +4149,7 @@
                   "key": "depositAddressMissing",
                   "value": "<depositAddressMissing>",
                   "disabled": true,
-                  "description": "A person who may see your customers' money, naming integrationId: the customers that pay first and can't pay in for want of an address: address: they have no deposit address; openNetwork: they have one that counts on none of the networks open for new money; or both with a comma between. Each item says which in depositAddressMissing. Closed and paused customers, and ones whose account ended, are left out, and an integration that isn't active or has no open network has none. An API key is refused with 403 ASSURANCE_REQUIRED."
+                  "description": "A person who may see your customers' money, naming integrationId: the customers that pay first and can't pay in for want of an address: address: they have no deposit address; openNetwork: they have one that counts on none of the networks open for new money; bankReference: your app takes money by bank alone, and they have no reference for their transfers; or several with a comma between. Each item says which in depositAddressMissing. Closed and paused customers, and ones whose account ended, are left out, and an integration that isn't active or takes no money now has none. An API key is refused with 403 ASSURANCE_REQUIRED."
                 },
                 {
                   "key": "view",
@@ -4211,7 +4229,7 @@
                 "value": "application/json"
               }
             ],
-            "description": "Pause a customer.\n\nPause a customer under your app: its platformStatus becomes suspended and it stops trading until you resume it. A customer on hold can be paused too, and then reads as paused by your app until you resume it. Its own members see that it is paused and by whom, never why. Pausing a paused workspace changes nothing. Needs the app's pause permission at write.",
+            "description": "Pause a customer.\n\nPause a customer under your app: its platformStatus becomes suspended, and it gets no new quote and places no new order until you resume it. Trades already accepted finish. An order waiting at a limit stays at its exchange and may still fill, so cancel it if it shouldn't. Nobody watches its stops and take-profits until you resume, and a price that is reached and left again in between is missed. A customer on hold can be paused too, and then reads as paused by your app until you resume it. Its own members see that it is paused and by whom, never why. Pausing a paused workspace changes nothing. When a person of your company pauses one that your app's API key paused, the pause becomes theirs: resuming it by key then answers 409 WORKSPACE_PAUSE_PERSON_REQUIRED, and no webhook is sent for it. Needs the app's pause permission at write.",
             "url": {
               "raw": "{{baseUrl}}/api/v1/workspaces/{{workspaceId}}/pause",
               "host": [
@@ -4255,7 +4273,7 @@
                 "value": "application/json"
               }
             ],
-            "description": "Resume a customer.\n\nResume a customer your app paused: its platformStatus becomes active again. One that is also on hold stays suspended with your pause lifted, and the standing in the answer says so: contact TetraFi support. One your app has not paused answers 403 WORKSPACE_SUSPENSION_NOT_LIFTABLE: contact TetraFi support. Resuming an active workspace changes nothing. Needs the app's pause permission at write.",
+            "description": "Resume a customer.\n\nResume a customer your app paused: its platformStatus becomes active again, and its stops and take-profits are watched from that moment's price on. One that is also on hold stays suspended with your pause lifted, and the standing in the answer says so: contact TetraFi support. A pause that a person of your company set, or that isn't known to be a key's, answers 409 WORKSPACE_PAUSE_PERSON_REQUIRED: a person lifts it in the TetraFi app. One your app has not paused answers 403 WORKSPACE_SUSPENSION_NOT_LIFTABLE: contact TetraFi support. Resuming an active workspace changes nothing. Needs the app's pause permission at write.",
             "url": {
               "raw": "{{baseUrl}}/api/v1/workspaces/{{workspaceId}}/resume",
               "host": [
@@ -5110,7 +5128,7 @@
                 "value": "application/json"
               }
             ],
-            "description": "Pause your app's trading.\n\nStop every customer of your app from getting a new quote or placing a new order until you resume: both answer 409 TRADING_PAUSED. Trades already accepted finish, and cancels and reads still work. A customer you paused on its own stays paused after the resume. Pausing a paused app changes nothing. Needs the app's pause permission at write.",
+            "description": "Pause your app's trading.\n\nStop every customer of your app from getting a new quote or placing a new order until you resume: both answer 409 TRADING_PAUSED. Trades already accepted finish, and withdrawals, cancels and reads still work. An order waiting at a limit stays at its exchange and may still fill, so cancel it if it shouldn't. Nobody watches customers' stops and take-profits until you resume, and a price that is reached and left again in between is missed. An order of the app's own that wasn't sent yet ends, and isn't sent later. A customer you paused on its own stays paused after the resume. Pausing a paused app changes nothing. When a person of your company pauses it as well, the pause becomes theirs, and no key lifts it. Needs the app's pause permission at write.",
             "url": {
               "raw": "{{baseUrl}}/api/v1/workspaces/{{workspaceId}}/integrations/{{integrationId}}/pause",
               "host": [
@@ -5139,7 +5157,7 @@
                 "value": "application/json"
               }
             ],
-            "description": "Resume your app's trading.\n\nLift the pause your workspace made on the whole app, by its key or by one of its members. A customer paused on its own stays paused, and only TetraFi lifts a pause TetraFi made. An app that is not paused stays as it is. Needs the app's pause permission at write.",
+            "description": "Resume your app's trading.\n\nLift a pause of the whole app that a key of the app set. One that a person of your company set or took over, or whose setter isn't known, only a person who may pause customer trading lifts. Customers' stops and take-profits are watched from that moment's price on. A customer paused on its own stays paused, and only TetraFi lifts a pause TetraFi made. An app that is not paused stays as it is. Needs the app's pause permission at write.",
             "url": {
               "raw": "{{baseUrl}}/api/v1/workspaces/{{workspaceId}}/integrations/{{integrationId}}/resume",
               "host": [
@@ -6268,7 +6286,7 @@
                 "value": "application/json"
               }
             ],
-            "description": "List the workspace's wallets being created\n\nLists the wallets being created on your workspace's wallet connections, newest first, each with its status and the people who have not approved yet. Use it to find the creations waiting for you.",
+            "description": "List the workspace's wallets being created\n\nLists the wallets being created on your workspace's wallet connections, newest first, each with its status and the people who have not approved yet. Use it to find the creations waiting for you.\n\nOn the workspace of a customer of your app it lists the customer's own wallets instead, the newest first: for your app's key with `customerWallets` at read, for your people with \"View customer wallets\", and for the customer's own person on your site. Each has its `address`, `family`, `name`, `source`, `addedAt`, `verification` (`proven`, `waiting`, `signAgain`, `notProven`), `proofs` with the network, the day and what ended one, and `controlledBy`. **It names no balance in any field**: a missing amount never stands for zero. Only `cursor` and `limit` (1 to 100) are taken there.",
             "url": {
               "raw": "{{baseUrl}}/api/v1/workspaces/{{workspaceId}}/wallets",
               "host": [

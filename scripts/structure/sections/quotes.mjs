@@ -14,7 +14,7 @@ const ranked = (table) => Object.fromEntries(Object.entries(table).flatMap(([gro
 
 // A fresh quote request (`kind: pair`).
 const PAIR_REQUEST = ranked({
-  identity: { rare: ['onBehalfOf', 'trigger'] },
+  identity: { rare: ['trigger'] },
   what: { required: ['kind', 'sell', 'buy'], essential: ['types'] },
   howMuch: { essential: ['sellAmount', 'buyAmount'] },
   price: { essential: ['slippageBps'] },
@@ -85,10 +85,11 @@ const QUOTE_RECORD = ranked({
 // ---- Body shapes (from rfq's quote request validator) --------------------------------------------------------------
 
 const PAIR_OPTIONAL = ['types', 'slippageBps', 'filters', 'sort', 'intent', 'timeout', 'deliverTo', 'source', 'subscribe', 'throttle', 'updates', 'trigger',
-  'composites', 'preferredWallets', 'chosenWalletNetworks', 'onBehalfOf', 'settlement'];
+  'composites', 'preferredWallets', 'chosenWalletNetworks', 'settlement'];
 const SHAPES = {
   QuotesRequestBody: {
     rules: [
+      'To request a quote for a customer, name them in the [`On-Behalf-Of` header](/integrations/overview#the-on-behalf-of-header), not in the body.',
       'A `pair` request sends exactly one of `sellAmount` and `buyAmount`.',
       '`types` names `firm`, `market` or both, each once. Without it, each venue answers once, with its market quote when it has one.',
       '`trigger: auto` asks market quotes only, so it never goes with `firm` in `types`.',
