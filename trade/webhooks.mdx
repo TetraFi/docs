@@ -12,7 +12,22 @@ import WebhookTest from '/snippets/samples/webhook-test.mdx';
 
 TetraFi posts a signed [Standard Webhooks](https://www.standardwebhooks.com) event to your HTTPS endpoint, such as `order.updated` each time one of your orders changes.
 
-**Needs:** Manage webhooks, plus Read orders for order events or Treasury read for payout events ([permissions](/authentication#choose-key-permissions)). An HTTPS endpoint that answers within 10 seconds.
+**Needs:** Manage webhooks (`webhooks_write`) and an HTTPS endpoint that answers within 10 seconds. A key also needs the [read scopes](/authentication#choose-key-permissions) below. The app must still have the corresponding rights when TetraFi sends the event.
+
+| Event | Which app can subscribe | Extra key scope |
+| :--- | :--- | :--- |
+| `order.updated` | Members or Customers | `orders_read` |
+| `order.part.updated` | Members only | `orders_read` |
+| `delegation.changed` | Members only | None |
+| `api_key.*`, `integration.closing` | Members or Customers | None |
+| `workspace.*`, `fixSession.*` | Customers only | `customers_read` |
+| `treasury.*`, `movement.*`, `wallet.session_signer.*`, `credit.*`, `redemption_vault.*` | Workspace endpoint only, not an app | `treasury_read` |
+| `settlement.window.ready`, `settlement.obligation.*`, `settlement.payment.*` | Workspace endpoint only, not an app | `settlements_read` |
+| `direct_user.*` | Workspace endpoint only, not an app | `customers_read` |
+| `compliance.*` | Workspace endpoint only, not an app | `compliance_read` |
+| `member.*` | Workspace endpoint only, not an app | A signed-in member must subscribe, not a key. |
+
+Use the full [event names](/reference/webhook-events) when subscribing. `*` groups related names here. Send `webhook.test` as a test delivery, not a subscription.
 
 **In short**
 
@@ -59,7 +74,7 @@ For an app's key, that is the workspace that owns the app, never a customer's. A
     </Accordion>
   </Step>
   <Step title="Acknowledge, then handle it once">
-    Verify the delivery, store it, and answer `2xx` within 10 seconds. Do the work after that. Deliveries come at least once, in any order: **deduplicate on the body's `id`**. A repeat has the same content, but its bytes can differ (its fields may come in another order), so verify each delivery's own signature and never compare bodies.
+    Verify the delivery, store it, and answer `2xx` within 10 seconds. Do the work after that. Deliveries come at least once, in any order: **deduplicate on the body's `id`**. The `webhook-id` header identifies a delivery: retries to one address keep it, but two endpoints get different delivery ids for the same event. A customer's reference can change between attempts. Verify each delivery's own signature and never compare bodies.
   </Step>
   <Step title="Send a test delivery">
     Send [`POST …/webhooks/{webhookId}/deliveries`](/api-reference/webhooks/send-test-delivery) with `{"kind":"test"}` and a new `Idempotency-Key`. It worked when the delivery record reads `success: true`: your endpoint acknowledged it.
@@ -96,9 +111,9 @@ Each change arrives as `{id, type, occurredAt, data}`. For orders, **a higher `v
 
 - `data` carries the order's `orderId`, `status` and `terminal`, as on the order.
 - It also carries `statusUrl`, `data.kind` and `data.mode`, as on the order.
-- On an order an app placed for its customer, and on every `workspace.*` event, `data.workspaceId` is that customer's workspace and `data.reference` is your own reference for it.
+- On an order your app placed for a customer, `data.workspaceId` identifies that customer. `data.reference` is your current reference for them, omitted if absent or erased. `workspace.*` events use the same fields, but send `null` for a missing reference. FIX events use `data.customerId` and a nullable `data.reference`.
 - Never count fills or orders by deliveries.
-- Every field: [Webhook events](/reference/webhook-events).
+- [Webhook events](/reference/webhook-events) lists event names and what they mean.
 
 </Accordion>
 
@@ -108,7 +123,7 @@ Each change arrives as `{id, type, occurredAt, data}`. For orders, **a higher `v
 
 ```json
 {
-  "id": "3f0c2a5e-7b1d-4c8a-9e46-1d2b7c90a5f3",
+  "id": "a215d9c7-b7d0-40f0-9e4a-a8e93dfe8521",
   "type": "order.part.updated",
   "occurredAt": "2026-12-23T10:02:09.563Z",
   "data": {
