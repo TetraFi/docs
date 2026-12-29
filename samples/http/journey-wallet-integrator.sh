@@ -180,7 +180,7 @@ jq -e '.standing.requirements[] | select(.code == "CUSTOMER_NAME_MISSING")
 # endregion
 
 # region journey-wallet-integrator-price
-quote='{"kind":"pair","sell":{"asset":"USDC"},"buy":{"asset":"USD"},'
+quote='{"kind":"pair","sell":{"asset":"USDT"},"buy":{"asset":"USD"},'
 quote+='"sellAmount":"100","types":["firm"]}'
 headers=("On-Behalf-Of: qa-run-$RUN_ID-w")
 request t 200 POST /api/v1/quotes "$quote"

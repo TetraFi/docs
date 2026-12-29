@@ -161,8 +161,8 @@ check '.standing.requirements[0] | .awaitingActionFrom == "integrator"
   and .nextAction.method == "PATCH"'
 # endregion
 
-pair=$(jq -cn --arg sell "${SELL_ASSET:-USDC}" --arg buy "${BUY_ASSET:-USDT}" \
-  --arg amount "${SELL_AMOUNT:-10}" \
+pair=$(jq -cn --arg sell "${SELL_ASSET:-USDT}" --arg buy "${BUY_ASSET:-USD}" \
+  --arg amount "${SELL_AMOUNT:-100}" \
   '{kind:"pair",sell:{asset:$sell},buy:{asset:$buy},sellAmount:$amount}')
 firm=$(jq -c '.types = ["firm"]' <<<"$pair")
 
