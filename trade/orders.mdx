@@ -57,6 +57,18 @@ Check `asOf` before relying on a plan. `OrderPlan.notComputed` lists steps still
   </Step>
 </Steps>
 
+### How long to wait before you use a new key
+
+Send `X-Refuse-After` with the order: the time after which it must not be placed, such as `2026-12-30T14:00:20Z`. It is not the order's own expiry (`expireAt`). TetraFi's clock decides, so set the time from the `Date` header of a recent answer if your clock may be off.
+
+If no answer arrives, wait until that time has passed. Then send the same request again with the same key and the same time:
+
+- You get your order. It was placed, and its answer was lost.
+- You get `409 ORDER_REFUSE_AFTER_PASSED`. Nothing was placed, and no earlier copy with this time can still place it. A new key is safe.
+- You get `409 ORDER_IN_PROGRESS`. Your first request is still being placed. Wait for `Retry-After`, then send it again.
+
+Without the header, keep the same key: no wait makes a new one safe.
+
 ## Check it worked
 
 Send the same request again with the same key. You get the same order back, with `Idempotent-Replayed: true`, and nothing else is placed.
@@ -75,6 +87,7 @@ In the app, a trade showing **Unknown** has not failed: wait for its final state
 | `status: "outcomeUnknown"` on the order | Maybe traded | Keep reading the order. Never place it again. |
 | `408 REQUEST_TIMEOUT` | Maybe | This request ran out of time, but an earlier copy may have placed the order (`details.placementEffect: "uncertain"`). Wait for `Retry-After`, then send the same request and key, never a new key. The SDK's `order()` does this for you. More than 24 hours after the first send, [look the order up](#more-than-24-hours-later) before you send again. |
 | `409 ORDER_IN_PROGRESS`, `409 IDEMPOTENCY_IN_FLIGHT` | Being placed | After `Retry-After` (5 seconds), send the same request and key. Once recorded, `details.orderId` names it. |
+| `409 ORDER_REFUSE_AFTER_PASSED` | No | The order came after its `X-Refuse-After`. Check the price, then send it with a later time, under the same key or a new one. |
 | `409 IDEMPOTENCY_OUTCOME_UNKNOWN` | Maybe | The key can never tell. [Recover by quote](#recover-an-order-by-its-quote) (`details.readTarget`). |
 | `409 IDEMPOTENCY_CONFLICT` | Not by this request | Another body used this key. Read the order `details.orderId` names first. A new key is for another order. |
 | `409 CLIENT_ORDER_ID_IN_USE` | Not by this request | That reference is taken; `details.orderId` names its order. With `details.readTarget` instead, that placement is unfinished: resend with the same reference. With neither, your key may not read that order: look for your own with `GET /orders?clientOrderId=` before you send a new reference. |
