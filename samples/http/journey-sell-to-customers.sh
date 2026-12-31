@@ -128,6 +128,26 @@ done
 # endregion
 jq -e '.terminal and (.confirming | not) and .status == "filled"' <<<"$order"
 
+# A fill can take a moment to reach the list.
+step=follow
+seen=''
+for _ in {1..20}; do
+  # region sell-follow
+  # $seen is the last executionId you stored, empty on the first run.
+  events="/api/v1/workspaces/$workspace_id/events?source=executions"
+  page=$(tetrafi GET "$events&limit=100${seen:+&cursor=$seen}")
+  jq -c '.items[].data | {executionId, kind, orderId,
+    customerReference, orderOver, paidInAll, receivedInAll}' <<<"$page"
+  # Store the executions first, then the place to read on from.
+  seen=$(jq -r --arg seen "$seen" \
+    '.items[-1].data.executionId // $seen' <<<"$page")
+  jq '.nextCursor' <<<"$page"
+  # endregion
+  if jq -e --arg id "$order_id" 'any(.items[].data; .orderId == $id)' <<<"$page"; then break; fi
+  sleep 1.5
+done
+jq -e --arg id "$order_id" 'any(.items[].data; .orderId == $id)' <<<"$page"
+
 step=trades
 # region sell-trades
 trades=$(tetrafi GET \

@@ -12,6 +12,7 @@ import Customer from '/snippets/samples/sell-customer.mdx';
 import Estimate from '/snippets/samples/sell-estimate.mdx';
 import Order from '/snippets/samples/sell-order.mdx';
 import OrderRead from '/snippets/samples/sell-order-read.mdx';
+import Follow from '/snippets/samples/sell-follow.mdx';
 import Trades from '/snippets/samples/sell-trades.mdx';
 import Received from '/snippets/samples/sell-received.mdx';
 import Paid from '/snippets/samples/sell-paid.mdx';
@@ -85,6 +86,8 @@ Start under **Integrations**. Use the API for what your product does.
 
     <OrderRead />
 
+    With more than a few orders at once, [follow them together](#follow-many-orders) instead.
+
     While `confirming` is true, keep showing any booked amounts and don't send the order again. If the order ends with `status: refused` and `endReason: NO_TRADE_BOOKED`, show exactly: “Your order has ended. No trade was booked to your account.” This describes the customer’s booking, not what happened at the exchange. If part was booked, show the actual amounts and say the rest ended. Any later exchange correction belongs to your own books.
   </Step>
   <Step title="Change an order that waits">
@@ -119,6 +122,34 @@ Start under **Integrations**. Use the API for what your product does.
     - **Wrong transaction:** record the right one instead.
   </Step>
 </Steps>
+
+### Follow many orders
+
+Don't keep reading each order. Every read counts toward the [requests one address may send in a minute](/reference/rate-limits). Follow orders in this order of choice:
+
+1. **The webhook [`order.updated`](/trade/webhooks).** It reports each change of every order, including one that trades nothing.
+2. **One read for all your customers.** `GET /api/v1/workspaces/{workspaceId}/events?source=executions` lists what they traded. Ask about every 1.5 seconds.
+3. **One order by itself,** only when the first two can't tell you.
+
+The read for all customers takes your own workspace id, a key with `orders` at read and no `On-Behalf-Of`:
+
+<Follow />
+
+If `nextCursor` has a value, read on at once. If it's `null`, you have everything so far: wait, then ask again from `$seen`.
+
+- **An order that traded is over** when a fill has `orderOver: true` or an entry of kind `ended` arrives. One of kind `takenBack` can still correct it later.
+- **An order that traded nothing isn't in this list,** whether it still waits or has ended. The webhook tells you. Without one, read that order by itself until `terminal` is true.
+- **The [websocket](/trade/websocket) isn't open to a customer app's key** (`INTEGRATION_ROUTE_NOT_ALLOWED`).
+
+#### After a gap or a restart
+
+| What happened | What to do |
+| --- | --- |
+| Your server was away | Read on from the last `executionId` you stored. Executions are kept for 35 days. For orders that ended without a trade, read [`GET /api/v1/orders`](/api-reference/orders/list-orders) once per customer with open orders, with its `On-Behalf-Of`. |
+| Your webhook endpoint was away | TetraFi [tries again, then pauses it](/trade/webhooks#retries-pauses-and-missed-events). Resume it and redeliver what failed. |
+| The same event came twice | Skip what you have stored. A repeated webhook keeps its `id`, an execution its `executionId`. |
+| `429 RATE_LIMITED` or `503 EVENTS_UNAVAILABLE` | Wait `Retry-After` seconds, then send the same `cursor`. |
+| `410 EXECUTION_NO_LONGER_KEPT` | Leave `cursor` out to start at the oldest that is kept. Read older trades from your books. |
 
 ## Try it first
 
