@@ -1,0 +1,81 @@
+---
+title: "Place a limit or stop order for a customer"
+sidebarTitle: "Limit and stop"
+description: "Place an order that waits for your customer's price, change its price, and read what filled and what still waits."
+keywords: ["customer limit order", "customer stop order", "take-profit", "On-Behalf-Of", "limitPrice", "trigger", "change price", "cancel and place again", "cancelAndPlaceAgain", "notWatchedSince", "TRADING_PAUSED", "ORDER_NOT_CANCELLABLE", "remainingQuantity"]
+---
+
+A limit, stop or take-profit waits until the market reaches your customer's price. To trade at once, use a [market order](/integrations/market-orders).
+
+- **A limit** trades at its price or better.
+- **A stop or take-profit** is watched by TetraFi. At its level, it trades at the market.
+- **Your price is the customer's price.** Your markup and our fee are inside it, so your own order goes out a little better.
+
+**Needs:** the same as a [market order for a customer](/integrations/market-orders).
+
+## Place the order
+
+<Steps>
+  <Step title="Check the pair">
+    `orderTypes` in [`GET /api/v1/pairs`](/api-reference/trading/list-pairs) lists `limit`, `stop` or `takeProfit` where the pair takes them.
+  </Step>
+  <Step title="Send it">
+    Send `POST /api/v1/orders` with `On-Behalf-Of: customer-17` and a fresh `Idempotency-Key`: a [limit](/api-reference/orders/place-limit), a [stop](/api-reference/orders/place-stop) or a [take-profit](/api-reference/orders/place-take-profit).
+
+    ```json Buy 0.01 ETH at 1,600 USDT or better
+    {
+      "kind": "limit",
+      "side": "buy",
+      "base": "ETH",
+      "quote": "USDT",
+      "quantity": "0.01",
+      "limitPrice": "1600",
+      "timeInForce": "gtc"
+    }
+    ```
+
+    ```json Sell 0.01 ETH at the market once it falls to 1,500 USDT
+    {
+      "kind": "stop",
+      "sell": { "asset": "ETH" },
+      "buy": { "asset": "USDT" },
+      "sellAmount": "0.01",
+      "trigger": { "price": "1500" },
+      "then": { "kind": "market" }
+    }
+    ```
+  </Step>
+  <Step title="Follow it">
+    Read [`GET /api/v1/orders/{orderId}`](/api-reference/orders/get-order) with the same customer header, or subscribe to [`order.updated`](/trade/webhooks). `filledQuantity` has traded and `remainingQuantity` still waits. The customer owes only for what filled.
+  </Step>
+</Steps>
+
+## Change its price
+
+An app that trades for its customers can't [adjust an order](/trade/adjust-order). Cancel it and place a new one:
+
+1. **Cancel** with [`POST /api/v1/orders/{orderId}/cancel`](/api-reference/orders/cancel-order). `202` means the exchange has been asked, not that the order is over.
+2. **Read the order until `terminal` is true.** It may still fill before the cancel arrives.
+3. **Place the new order** for what did not fill, with a new `Idempotency-Key`.
+
+<Warning>
+Don't place the new order before the old one is over. Both could fill.
+</Warning>
+
+## When you pause the customer
+
+- **A stop or take-profit is not watched.** `level.notWatchedSince` says since when, and no price triggers it. It still waits and can be cancelled.
+- **After you resume,** the newest price decides. If it is past the level, the order trades then.
+- **A limit already at the exchange stays there** and can still fill. Cancel it if it should not.
+
+## Errors you may see
+
+| Code | What to do |
+| --- | --- |
+| `400 ON_BEHALF_OF_INVALID` or `403 INTEGRATION_ROUTE_NOT_ALLOWED` on an adjust | Cancel the order and place a new one. |
+| `409 ORDER_NOT_CANCELLABLE` | It is over. Read what filled before you order again. |
+| `409 TRADING_PAUSED` | You paused this customer or the app. Resume, then place the order. |
+
+Every other code: [Error codes](/reference/error-codes).
+
+Next: [Follow many orders](/recipes/sell-to-your-customers#follow-many-orders) of your customers at once.
