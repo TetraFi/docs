@@ -104,6 +104,8 @@ Read `next` to learn what to do. Check it even after an order ends: `wait` or `c
 | `next.kind: "contact"` | A person has to look at the order: contact support with `reference`. |
 | `next.kind: "sign"` | Your own wallet signs `next.step` (its `stepId`, `legId` and `signer`): [Sign with your own wallet](/trade/sign-with-your-own-wallet#submit-a-step). |
 | `next.kind: "approve"` | The wallet's owners must approve the step at `next.approvalUrl` before `next.signBy`. |
+| `next.kind: "awaitApproval"` | Somebody else in your workspace has to approve the trade before `next.approveBy`. Read the order again after `retryAfter`. |
+| `next.kind: "confirm"` | The trade was approved, and it waits for you: [confirm it](#when-a-second-person-approves-the-trade) before `next.expiresAt`. |
 
 Without `next`, read the order again when a [webhook](/trade/webhooks) says it changed.
 
@@ -136,6 +138,32 @@ These fields sit beside `status` and never change it.
 - a refused order's `refusalCode`.
 
 </Accordion>
+
+## When a second person approves the trade
+
+Your workspace can ask for a second person on trades. A quote or market order that needs one reads `pending`, and nothing is sent. Once it is approved, whoever placed it confirms it at a new price. A limit, stop or other resting order goes on by itself once approved.
+
+1. Read the order, or wait for its [`order.updated`](/trade/webhooks) event. While `next.kind` is `awaitApproval`, `next.approvers` says who can approve it, by kind and never by name.
+2. Once `next.kind` is `confirm`, send `next.quote` to `POST /api/v1/quotes` as it stands.
+3. Place the quote you get. On a market quote, copy the rest from `next`:
+
+```json
+{
+  "kind": "market",
+  "marketQuoteId": "mq_…",
+  "tradePreparationId": "4df721f9-943c-4cff-a475-f4d42fed33f9",
+  "minReceive": { "asset": "USDC", "amount": "0.020999" },
+  "timeInForce": "fok"
+}
+```
+
+- An order without `tradePreparationId` is a new trade, which needs an approval of its own.
+- `next` has `maxPay` in place of `minReceive` where you fixed the amount to buy. Where the quote's own `maxPay` is lower, send that one.
+- Copy `fundsSource` when `next` has it.
+- A firm quote is ordered with its `quoteId` and `tradePreparationId` alone. Take one only within `minReceive` or `maxPay`.
+- A price outside what was approved is refused and nothing is sent. Ask again before `next.expiresAt`. After that the order ends unsent.
+
+Only whoever placed the order reads `confirm`. Everybody else reads `wait`. A list of orders says neither: read the order itself.
 
 ## What the order did
 
