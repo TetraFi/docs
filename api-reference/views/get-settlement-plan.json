@@ -35,17 +35,19 @@
           {
             "name": "horizonDays",
             "in": "query",
+            "description": "Full plan horizon",
             "required": false,
             "schema": {
               "type": "integer",
               "format": "int32",
-              "minimum": 0
+              "maximum": 90,
+              "minimum": 1
             }
           },
           {
             "name": "venueAccountId",
             "in": "query",
-            "description": "Only this venue account's windows, sources and summary (taker perspective). A venue account that is not one of the workspace's settlement accounts is 404 VENUE_ACCOUNT_NOT_FOUND.",
+            "description": "Taker account and its merged windows",
             "required": false,
             "schema": {
               "type": "string"
@@ -54,7 +56,7 @@
           {
             "name": "perspective",
             "in": "query",
-            "description": "`taker` (default): this workspace's accounts. `maker`: the LP's granted clients' windows.",
+            "description": "Taker by default; maker requires a client grant",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/TradePerspective"
@@ -65,6 +67,63 @@
             "in": "path",
             "description": "Workspace id. `workspaceId` of `GET /api/v1/me` is your key's workspace; `id` of `GET /api/v1/workspaces` lists the ones under your app.",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "description": "Full by default; basic is taker only",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ResourceView"
+            }
+          },
+          {
+            "name": "counterpartyId",
+            "in": "query",
+            "description": "Basic: narrow the cohort to this LP entity",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "asset",
+            "in": "query",
+            "description": "Basic: narrow windows only",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Basic: search windows without changing totals",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Basic: windows per page, default 20",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "maximum": 100,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Basic: signed continuation of this filtered book",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -86,6 +145,7 @@
                   "complete": true,
                   "failedReads": [],
                   "horizonDays": 7,
+                  "nextCursor": null,
                   "nextTransitionAt": null,
                   "accountSummaries": [],
                   "windows": [],
@@ -122,7 +182,7 @@
             }
           },
           "400": {
-            "description": "SETTLEMENT_PLAN_HORIZON_INVALID: horizonDays is outside 1 to 90. SETTLEMENT_PLAN_FILTER_UNSUPPORTED: venueAccountId filters the taker plan only.",
+            "description": "SETTLEMENT_PLAN_HORIZON_INVALID: horizonDays is outside 1 to 90.\n\n<details><summary>What each code means</summary>\n\n- SETTLEMENT_PLAN_FILTER_UNSUPPORTED: this view does not support the requested filters.\n- LIMIT_INVALID: limit must be 1 to 100.\n- CURSOR_INVALID: restart the changed book or correct the filters.\n\n</details>",
             "content": {
               "application/json": {
                 "schema": {
@@ -266,7 +326,7 @@
             }
           },
           "422": {
-            "description": "SETTLEMENT_PLAN_TOO_LARGE: the horizon holds more than 512 windows.",
+            "description": "SETTLEMENT_PLAN_TOO_LARGE: the maker horizon holds more than 512 windows.",
             "content": {
               "application/json": {
                 "schema": {
@@ -799,6 +859,15 @@
           "description": "Any further detail the code carries (for example `stepUpSubject`, `balanceShortfall`, `minimumAmount`), each named in camelCase.\n\n<details><summary>Rules</summary>\n\nA request signature that does not match carries `stringToSign`: the string this API built from the request, to compare with the one you signed.\n\n</details>"
         }
       },
+      "ApprovedTradeDelivery": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ApprovedTradeDeliveryFinancialAccount"
+          }
+        ],
+        "description": "The account an approved trade arrives in.",
+        "x-extensible-enum": true
+      },
       "ApprovedTradeFilters": {
         "type": "object",
         "description": "Keeps the quotes of the venue the trade was approved for.",
@@ -815,6 +884,7 @@
         "type": "object",
         "description": "The quote that confirms an approved trade, in the words of `POST /quotes`: send it as the request body, as it stands.",
         "required": [
+          "kind",
           "sell",
           "buy",
           "types",
@@ -823,6 +893,9 @@
         "properties": {
           "buy": {
             "$ref": "#/components/schemas/OrderAssetSide"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ApprovedTradeQuoteKind"
           },
           "sell": {
             "$ref": "#/components/schemas/OrderAssetSide"
@@ -845,11 +918,23 @@
             "$ref": "#/components/schemas/DecimalAmount",
             "description": "The exact amount the trade sells, where that side was fixed. Exactly one of `sellAmount` and `buyAmount` is present."
           },
+          "deliverTo": {
+            "$ref": "#/components/schemas/ApprovedTradeDelivery",
+            "description": "Where the trade arrives, when it is approved for another wallet than the one that pays, or on another network.\n\nAbsent where it arrives with what pays it, and where `source` names the receiving wallet under its own network."
+          },
           "source": {
             "$ref": "#/components/schemas/ApprovedTradeSource",
-            "description": "What pays the trade.\n\n<details><summary>When it is empty</summary>\n\nAbsent when there is nothing to choose, and for a reader who may not see the wallet that pays it: name then the wallet you placed the order with.\n\n</details>"
+            "description": "What pays the trade. Absent when there is nothing to choose."
           }
         }
+      },
+      "ApprovedTradeQuoteKind": {
+        "type": "string",
+        "enum": [
+          "pair"
+        ],
+        "x-extensible-enum": true,
+        "description": "The kind of `POST /quotes` request that confirms an approved trade: a fresh quote of its pair."
       },
       "ApprovedTradeSource": {
         "type": "object",
@@ -861,7 +946,7 @@
           },
           "tradingWallets": {
             "type": "object",
-            "description": "The wallet that pays, by its CAIP-2 network. Present on a trade a wallet pays.",
+            "description": "The wallet that pays, by its CAIP-2 network, and the one that receives by its own where `deliverTo` doesn't say it.\n\n<details><summary>Rules</summary>\n\nPresent on a trade a wallet pays.\n\n</details>",
             "additionalProperties": {
               "$ref": "#/components/schemas/ApprovedTradeWallet"
             },
@@ -888,7 +973,7 @@
       },
       "ApprovedTradeWallet": {
         "type": "object",
-        "description": "One wallet that pays an approved trade.",
+        "description": "One wallet of an approved trade.",
         "required": [
           "wallet"
         ],
@@ -1065,6 +1150,232 @@
         ],
         "x-extensible-enum": true,
         "description": "Who must act to lift a requirement.\n\n<details><summary>What each value means</summary>\n\n- `integrator`: the integration the workspace lives under.\n- `customer`: the customer itself, such as proving a wallet.\n- `tetrafi`: TetraFi, so contact support unless the message says to wait.\n- An open set: tolerate unknown values.\n\n</details>"
+      },
+      "BookAmounts": {
+        "type": "object",
+        "description": "These fields come together, or not at all.",
+        "properties": {
+          "prices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BookPrice"
+            }
+          },
+          "unpriced": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanTotalAsset"
+            }
+          },
+          "pricedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "unreadAccounts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Visible accounts whose amounts could not all be established."
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BookDay"
+            }
+          },
+          "estimated": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanTotalAsset"
+            }
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BookBucket"
+            }
+          },
+          "notCounted": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BookBucket"
+            }
+          },
+          "receiveUsd": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sendUsd": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "BookBucket": {
+        "type": "object",
+        "required": [
+          "settlements",
+          "byAsset",
+          "sendUsd",
+          "receiveUsd"
+        ],
+        "properties": {
+          "settlements": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "byAsset": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanTotalAsset"
+            }
+          },
+          "receiveUsd": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sendUsd": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "group": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BookGroup"
+              }
+            ],
+            "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "why": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BookExclusion"
+              }
+            ],
+            "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "BookDay": {
+        "type": "object",
+        "required": [
+          "day",
+          "byAsset",
+          "sendUsd",
+          "receiveUsd",
+          "lateSendUsd",
+          "lateReceiveUsd"
+        ],
+        "properties": {
+          "byAsset": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanTotalAsset"
+            }
+          },
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "lateReceiveUsd": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lateSendUsd": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "receiveUsd": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sendUsd": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "BookExclusion": {
+        "type": "string",
+        "enum": [
+          "disputed",
+          "left",
+          "unknown",
+          "notRead"
+        ],
+        "x-extensible-enum": true
+      },
+      "BookGroup": {
+        "type": "string",
+        "enum": [
+          "late",
+          "today",
+          "ahead",
+          "noTime",
+          "anyTime"
+        ],
+        "x-extensible-enum": true
+      },
+      "BookPrice": {
+        "type": "object",
+        "required": [
+          "asset",
+          "unitUsd",
+          "pricedAt",
+          "stale"
+        ],
+        "properties": {
+          "asset": {
+            "type": "string"
+          },
+          "pricedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "stale": {
+            "type": "boolean"
+          },
+          "unitUsd": {
+            "type": "string"
+          }
+        }
+      },
+      "BridgeTransferMode": {
+        "type": "string",
+        "enum": [
+          "fast",
+          "standard"
+        ],
+        "x-extensible-enum": true,
+        "description": "Bridge speed: fast modes cost more and settle in seconds; standard modes wait for hard finality. Forwarding fees apply to both."
       },
       "Caip2Chain": {
         "type": "string",
@@ -2888,6 +3199,43 @@
           }
         }
       },
+      "PlanCheckApplicability": {
+        "type": "string",
+        "enum": [
+          "required",
+          "notRequired",
+          "requirementUnknown"
+        ],
+        "x-extensible-enum": true,
+        "description": "Whether this route requires the evidence, independently of whether it was observed."
+      },
+      "PlanCheckKind": {
+        "type": "string",
+        "enum": [
+          "account",
+          "network",
+          "destination",
+          "source",
+          "sourceAccepted",
+          "balance",
+          "networkFee",
+          "returnDestination",
+          "companyApproval"
+        ],
+        "x-extensible-enum": true,
+        "description": "One prerequisite of a proposed payment, in display order."
+      },
+      "PlanCheckState": {
+        "type": "string",
+        "enum": [
+          "passed",
+          "failed",
+          "unknown",
+          "atReview"
+        ],
+        "x-extensible-enum": true,
+        "description": "A passed observation is not permission to send. Unknown is never a pass."
+      },
       "PlanDestination": {
         "type": "object",
         "required": [
@@ -2934,6 +3282,68 @@
         "x-extensible-enum": true,
         "description": "The kind of a payment destination. Clients must tolerate values added later."
       },
+      "PlanLateTerms": {
+        "type": "object",
+        "description": "Published settings at this obligation's send-by. The supporting reference is not a contact.",
+        "required": [
+          "version",
+          "grace",
+          "rollover",
+          "lateFee",
+          "tradingBlock"
+        ],
+        "properties": {
+          "lateFee": {
+            "$ref": "#/components/schemas/ConsequenceSetting"
+          },
+          "grace": {
+            "$ref": "#/components/schemas/ConsequenceSetting"
+          },
+          "rollover": {
+            "$ref": "#/components/schemas/ConsequenceSetting"
+          },
+          "tradingBlock": {
+            "$ref": "#/components/schemas/ConsequenceSetting"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PlanPaymentCheck": {
+        "type": "object",
+        "required": [
+          "kind",
+          "status"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/PlanCheckKind"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PlanCheckState"
+          },
+          "applicability": {
+            "$ref": "#/components/schemas/PlanCheckApplicability"
+          },
+          "basis": {
+            "type": "string",
+            "description": "Basis for applicability, when known. A missing rule is not a waiver."
+          },
+          "detail": {
+            "type": "string"
+          },
+          "refusal": {
+            "$ref": "#/components/schemas/SettlementRefusal",
+            "description": "The existing primary refusal. Its authorized action remains on the proposal."
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "PlanTotalAsset": {
         "type": "object",
         "description": "One asset's remaining amounts over the plan's days, exact in its own units.",
@@ -2958,49 +3368,59 @@
         }
       },
       "PlanTotals": {
-        "type": "object",
-        "description": "Remaining amounts per asset of windows due in `[dayFrom, dayTo)` (an agreed LP statement is due now): `complete`, `partial` (`reasons` names gaps) or `unavailable`.",
-        "required": [
-          "status",
-          "dayFrom",
-          "dayTo",
-          "byAsset",
-          "reasons"
-        ],
-        "properties": {
-          "status": {
-            "$ref": "#/components/schemas/DueGrossState",
-            "description": "Whether the totals are complete, partial, or unavailable."
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BookAmounts"
           },
-          "dayFrom": {
-            "type": "string",
-            "format": "date-time",
-            "description": "Inclusive start of the totals period at UTC midnight."
-          },
-          "dayTo": {
-            "type": "string",
-            "format": "date-time",
-            "description": "Exclusive end of the totals period at UTC midnight."
-          },
-          "byAsset": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/PlanTotalAsset"
-            },
-            "description": "Remaining amounts to pay and receive by asset, empty when the totals are unavailable."
-          },
-          "reasons": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DueGrossReason"
-            },
-            "description": "Reasons the totals are incomplete or unavailable."
+          {
+            "type": "object",
+            "required": [
+              "status",
+              "dayFrom",
+              "dayTo",
+              "byAsset",
+              "reasons"
+            ],
+            "properties": {
+              "status": {
+                "$ref": "#/components/schemas/DueGrossState",
+                "description": "Whether the totals are complete, partial, or unavailable."
+              },
+              "dayFrom": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Inclusive start of the totals period at UTC midnight."
+              },
+              "dayTo": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Exclusive end of the totals period at UTC midnight."
+              },
+              "byAsset": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PlanTotalAsset"
+                },
+                "description": "Remaining amounts to pay and receive by asset, empty when the totals are unavailable."
+              },
+              "reasons": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/DueGrossReason"
+                },
+                "description": "Reasons the totals are incomplete or unavailable."
+              }
+            }
           }
-        }
+        ],
+        "description": "Basic: whole visible debt before paging, including late and undated residuals.\n\n<details><summary>Rules</summary>\n\n- Full and maker: native amounts due in `[dayFrom, dayTo)`.\n- Missing evidence is never a confirmed zero.\n\n</details>"
       },
       "PlanTransfer": {
         "type": "object",
         "required": [
+          "ifLate",
+          "contact",
+          "usualTime",
           "proposalId",
           "obligationIds",
           "toVenueAccountId",
@@ -3105,6 +3525,20 @@
               "null"
             ]
           },
+          "usualTime": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Null: no observed dispatch-to-credit sample is available. An answer interval is not an estimate."
+          },
+          "contact": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Null: no verified settlement contact is available from the relationship terms."
+          },
           "destination": {
             "allOf": [
               {
@@ -3112,6 +3546,19 @@
               }
             ],
             "description": "What the venue's deposit instructions say for this asset and network or rail (no address: the payment preview reads it), or null when they are unavailable.",
+            "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "ifLate": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PlanLateTerms"
+              }
+            ],
+            "description": "Published late terms for the obligation. Null means not stated or unavailable, never all disabled.",
             "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator.",
             "type": [
               "object",
@@ -3151,6 +3598,13 @@
           "balanceWithheld": {
             "type": "boolean",
             "description": "True when you may know the funding account but not read its balance: no figure of it is given, and a payment that doesn't fit says only that.\n\nAbsent otherwise; a balance that could not be read is null without it."
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanPaymentCheck"
+            },
+            "description": "Full taker plan only. Observations, not permission to send. An unresolved requirement is not a waiver."
           },
           "fix": {
             "$ref": "#/components/schemas/RefusalFix",
@@ -3395,6 +3849,14 @@
             ],
             "format": "date-time",
             "description": "Effective deadline to send payments, or null when there is no known clock deadline."
+          },
+          "sortAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Next recorded action time in the basic view; absent for an undated window."
           },
           "turnSince": {
             "type": [
@@ -4150,6 +4612,14 @@
         "x-extensible-enum": true,
         "description": "A funding or delivery choice a requote needs; none means requote as is. Wallet slots are `wallet:<family>`; an unknown slot cannot be filled."
       },
+      "ResourceView": {
+        "type": "string",
+        "description": "How much of a resource's schema a read populates.",
+        "enum": [
+          "basic",
+          "full"
+        ]
+      },
       "RouteFundsState": {
         "type": "string",
         "enum": [
@@ -4168,6 +4638,23 @@
         ],
         "x-extensible-enum": true,
         "description": "A choice a held route order accepts now: `retry` the second leg, `sellBack` the middle asset, or `keep` it ([how](https://tetrafi.mintlify.app/trade/cancel-order#settle-a-held-route))."
+      },
+      "SettlementBookRows": {
+        "type": "object",
+        "required": [
+          "shown",
+          "counted"
+        ],
+        "properties": {
+          "counted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "shown": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
       },
       "SettlementCadence": {
         "oneOf": [
@@ -4225,6 +4712,68 @@
         ],
         "x-extensible-enum": true,
         "description": "How a delayed trade settles: the schedule's next `window`, or `anytime` (on demand, when either side asks).\n\nAbsent on immediate settlement and on older delayed records, which carry a window."
+      },
+      "SettlementMoment": {
+        "type": "object",
+        "required": [
+          "at",
+          "accountId",
+          "windowId",
+          "kind",
+          "status",
+          "trades",
+          "conditional"
+        ],
+        "properties": {
+          "accountId": {
+            "type": "string"
+          },
+          "windowId": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SettlementMomentKind"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SettlementMomentState",
+            "description": "Confidence in the dated occurrence, including both the calendar and local hour."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "conditional": {
+            "type": "boolean",
+            "description": "A send only if this window produces an obligation."
+          },
+          "trades": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The projected account has no authoritative per-window trade count yet.",
+            "minimum": 0
+          }
+        }
+      },
+      "SettlementMomentKind": {
+        "type": "string",
+        "enum": [
+          "closes",
+          "statement",
+          "weSend",
+          "theySend"
+        ],
+        "x-extensible-enum": true
+      },
+      "SettlementMomentState": {
+        "type": "string",
+        "enum": [
+          "confirmed",
+          "assumed"
+        ],
+        "x-extensible-enum": true
       },
       "SettlementObligation": {
         "allOf": [
@@ -4599,6 +5148,7 @@
       "SettlementPlanResponse": {
         "type": "object",
         "required": [
+          "nextCursor",
           "planId",
           "revision",
           "builtAt",
@@ -4679,6 +5229,61 @@
               "$ref": "#/components/schemas/PlanWindow"
             },
             "description": "Settlement windows included in the plan."
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Continuation of a basic book, null at the end and on every full response."
+          },
+          "comingUp": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/SettlementMoment"
+            },
+            "description": "Up to ten upcoming settlement moments in the next seven days across the scoped book."
+          },
+          "rows": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SettlementBookRows"
+              }
+            ],
+            "description": "Basic taker view only. Funding sources are not evaluated in that view.",
+            "x-undiscriminated-union-reason": "Nullable value: JSON null has no properties and cannot carry a discriminator.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "sourceStamps": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/SettlementSourceStamp"
+            }
+          },
+          "visibilityScope": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "withoutTimes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Visible venue accounts with missing, pending or unreadable times, excluding anytime accounts."
           }
         }
       },
@@ -4692,6 +5297,16 @@
         ],
         "x-extensible-enum": true,
         "description": "A settlement plan's overall status. Clients must tolerate values added later."
+      },
+      "SettlementProjectionStatus": {
+        "type": "string",
+        "enum": [
+          "current",
+          "lagging",
+          "failed",
+          "unread"
+        ],
+        "x-extensible-enum": true
       },
       "SettlementRefusal": {
         "type": "object",
@@ -4742,6 +5357,43 @@
               "object",
               "null"
             ]
+          }
+        }
+      },
+      "SettlementSourceStamp": {
+        "type": "object",
+        "required": [
+          "venueAccountId",
+          "projectedAt",
+          "dirtySince",
+          "lagCause",
+          "status"
+        ],
+        "properties": {
+          "venueAccountId": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SettlementProjectionStatus"
+          },
+          "dirtySince": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "projectedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Last successful settlement projection, not a venue observation time."
+          },
+          "lagCause": {
+            "type": "string",
+            "description": "Unknown until the projection queue preserves change provenance."
           }
         }
       },
@@ -5996,6 +6648,26 @@
         "description": "Known source reasons (status-dependent): `payTokenNotConfirmed`, `statementTimedOut`, `transactionTimedOut`, `statementOutcomeUnknown`, `clockUnavailable`, `assetUnsupported`, `relayDestinationFailed`, `relayOriginSwap`, `referenceUndeclarable`, `referenceNotAdmitted`, `referenceStale`, `referenceDepth`, `marketDataUnavailable`, `calibrationUnavailable`, `livePriceUnavailable`, `venueSitePricesOnly`, `venueKeyIncomplete`, `quoteExecutorUnavailable`, `noMarketPrice`, `lpQuoteUnavailable`, `venueMaintenance`, `venueTradingPaused`, `platformJurisdictionCountryRequired`, `platformJurisdictionUnavailable`, `platformJurisdictionBlocked`, `venueJurisdictionExcluded`, `workspaceJurisdictionRequired`, `jurisdictionRegionRequired`, `jurisdictionUnavailable`, `listingAged`, `listingTooOld`, `venueNoAnswer`, `venueNoAnswerIpAllowlist`, `venueKeyRefusedLikelyIpWhitelist`, `venueWithdrawalDestinationNotWhitelisted`, `quotePayloadNotPrepared`, `basicVenueAccountsUnavailable`, `billingPaymentOverdue`, `hedgeSigningNotSetUp`, `hedgeApprovalNeeded`, `hedgeSignatureNeverExpires`, `hedgeWalletNotGranted`, `hedgeWalletCannotSign`, `hedgeFillsInSteps`, `hedgeVenueNeedsSetup`, `noHedgeVenueConnected`, `priceNotFirm`, `priceEndedTooSoon`, `priceTermsUnread`, `belowLeastMargin`, `noTimeToSign`, `outsideYourPriceRules`, `cannotHedgeForCustomers`, `notWaitedFor`, `paidFromWallet`, `other`, `walletNotOnNetwork`, `venueAccountPathRequired`, `executionStageDisabled`, `jurisdictionUnproven`, `onboardedVenuesUnavailable`, `onchainAccountDefaultWalletRequired`, `onchainAccountDefaultWalletUnavailable`, `onchainAccountWalletRequired`, `onchainAssetDecimalsMismatch`, `onchainAssetIdentityMismatch`, `onchainAssetUnmapped`, `onchainAssetVariantFiltered`, `onchainWalletUnavailable`, `ownerSignedQuorumUnsupported`, `ownerSignedApproverKeyRequired`, `ownerSignedExternalKeyRequired`, `ownerSignedCoOwnerRequired`, `ownerSignedNoOwnerCanApprove`, `ownerSignedOwnerChangeUnavailable`, `ownerSignedRequesterNotAllowed`, `ownerTermsApprovalUnavailable`, `signingMethodUnavailable`, `signingFactsUnreadable`, `walletSigningKindUnavailable`, `ownerSignedOwnersUnrecorded`, `ownerSignedOwnersReadPending`, `ownerSignedOwnersLeft`, `ownerSignedConnectionDisconnected`, `turnkeyConnectionKeyIsRoot`, `turnkeyConnectionRootUnread`, `connectionKeyAwaitingRegistration`, `connectionKeyExpired`, `onchainCatalogueUnavailable`, `onchainDeliverToNotReceivingWallet`, `onchainDeliverToUnverified`, `onchainMarketsUnavailable`, `onchainMarketCatalogUnreadable`, `onchainMarketNetworkMissing`, `onchainMarketVariantRequired`, `onchainMarketTokenRequired`, `onchainSiteNetworkUnreadable`, `onchainWalletNetworkUnreadable`, `onchainWalletInactive`, `onchainWalletNotLinked`, `onchainWalletNotUsable`, `onchainWalletPickAmbiguous`, `onchainWalletWrongNetwork`, `serviceAccountSponsorNotCurrent`, `signerLacksRight`, `walletTradeRightUnavailable`, `walletTradeRightMissing`, `walletNotUsable`, `signingGrantAmbiguous`, `signingGrantExpired`, `signingPermissionNeedsRenewing`, `nativeGrantExpiryReapprovalRequired`, `nativeBalanceUnavailable`, `solanaFinalityUnavailable`, `tronSolidBlockUnavailable`, `signingGrantPolicyUnreadable`, `signingGrantPolicyChecking`, `signingGrantRequired`, `signingGrantTokenNotKept`, `signingGrantTokenNotPayable`, `solverChainUnready`, `walletNetworkMismatch`, `walletNotUsableByYou`, `walletNotVerifiedForAce`, `venueInventoryNotLive`, `walletNotWhitelisted`, `withdrawalNetworkUnsupported`, `rateLimitCapacityExhausted`, `ratePacerCapacityExhausted`, `egressLedgerUnavailable`, `egressAllowancePending`, `nonceStateUnavailable`, `nonceGateCapacityExhausted`, `nonceKeyCapacityExhausted`, `nonceExhausted`, `accountFeeUnavailable`, `noAccount`, `accountFeeUnusable`, `makerFeeNotReported`, `makerFeeUnreadable`, `comparisonCostsUnavailable`, `otherNetwork`, `connectionListingUnavailable`, `feeUnverified`, `feeStale`, `feeBindingChanged`, `feeCheckUnavailable`, `feeBelowCharged`, `noPool`, `poolBelowFloor`, `poolFloorUnread`, `poolStateUnread`, `poolFloorUnreadable`, `networkNotServed`, `noPrice`, `noSize`, `notFilled`, `lotRounding`, `bookUnavailable`, `venueBookEmpty`, `feedDown`, `socketReadFailed`, `socketClosed`, `subscribeRefused`, `heartbeatMissed`, `venueUnqualified`, `venueSiteUnqualified`, `rateBudget`, `readOnView`, `focusRoomReserved`, `hotCapReached`, `hotCapOverflow`, `notYetPublished`, `noRoute`, `connectedOnOtherNetworkClass`, `networksNotServed`, `noTradingWalletOnNetwork`, `noRecentQuote`, `boardUnavailable`, `estimateNotPermitted`, `warming`, `conflated`, `priceArithmetic`, `priceSourceNone`, `referenceMidUnavailable`, `noPricingIdentity`, `referenceUnavailable`, `referenceTimedOut`, `referenceNotPositive`, `ammReferenceUnavailable`, `ammBlockStale`, `ammRegistryUnavailable`, `marketCoreContended`, `ownOrdersUnreadable`, `ownOrdersBeyondBound`, `noFilledPoint`, `ammStateViewMissing`, `chainFeedBehind`, `poolNotFollowed`, `ammObservationTimedOut`, `ammObservationUnavailable`, `outsideReferenceBand`, `depthExhausted`, `pastPriceStop`, `probeFailed`, `probeNotRead`, `variantReferenceUnavailable`, `referencePolicyMissing`, `accountSetupIncomplete`, `admissionUnavailable`, `advancedAccountEligibilityUnavailable`, `advancedAccountStateInconsistent`, `advancedConnectionDisabled`, `advancedConnectionNotConfigured`, `advancedConnectionPaused`, `advancedConnectionUnread`, `advancedSettlementNeedsVerification`, `advancedModeDisabled`, `advancedNotAvailableForAccount`, `advancedNotEnabledForAccount`, `allowanceUnavailable`, `gasPriceUnavailable`, `chainUnknown`, `assetCatalogueUnavailable`, `venuePolicyRefused`, `fastAllowanceExceeded`, `routeCapacityExceeded`, `networkNotCarried`, `transferWalletRequired`, `walletBrowserSigningEvmOnly`, `apiKeyAdvancedWalletUnsupported`, `apiKeyOrganisationWalletScopeRequired`, `grantCapExceeded`, `sizeAboveLimit`, `amountAboveMaximum`, `amountBelowMinimum`, `belowVenueMinimum`, `slippageUnderPrecision`, `priceOutsideVenueBand`, `ownOrderArriving`, `venueRulesUnread`, `amountUnreadable`, `amountsUnreadable`, `askFirst`, `authorityUnavailable`, `automationNeverAsks`, `heldOwnerNeverAsks`, `availabilityUnreadable`, `backgroundNeverAsks`, `balanceUnreadable`, `priceStreamLogonRefused`, `priceStreamSessionInUse`, `balanceNotVisible`, `cold`, `stale`, `notObserved`, `defaultsUnavailable`, `walletHasNoAddress`, `walletUnavailable`, `bondAmountUnreadable`, `bondAssetUnreadable`, `bridgeFeeShareTooHigh`, `catalogueUnavailable`, `networkFamilyUnknown`, `networkNotRecorded`, `clientSessionRequired`, `clockUnreadable`, `compositesOff`, `comingSoon`, `connectionChanged`, `connectionRevoked`, `corridorInvalid`, `venueKeyRequired`, `quarantined`, `parityMismatch`, `ownKeyQuotesOnly`, `routesNotRead`, `publicRate`, `grossOfAccountFee`, `aged`, `settledBlock`, `viewLag`, `syncReadDeadlineExceeded`, `agedOut`, `rateLimited`, `pacerRefused`, `credential`, `deadlineExceeded`, `defaultsLoading`, `deliverToCalldataUnsupported`, `deliverToTagUnsupported`, `deliverToNotPermitted`, `deliverToUnreadable`, `tradingPermissionRequired`, `directPatienceHarvest`, `economicallyInferior`, `exactAmountConflictsWithCard`, `exactAmountConflictsWithQuote`, `exactOutputDeliveryUnsupported`, `exactOutputEstimateUnavailable`, `baseSizingPriceUnavailable`, `baseSizingGridUnavailable`, `nearestStepUnavailable`, `baseSizingFloorUnavailable`, `baseSizingOutsideBounds`, `exactRouteHypothesisUnavailable`, `expiredOnArrival`, `expiryUnknown`, `feeUnreadable`, `filteredOut`, `firmAskRefused`, `firmAskPermissionTimedOut`, `firmAskFundsTimedOut`, `firmAskPreparationTimedOut`, `quotePreparationFailed`, `venueKeyRefused`, `venueMarketOffline`, `venueError`, `firmAskAdmissionTimedOut`, `quoteValidationTimedOut`, `quoteNotAvailable`, `venueQuotingStopped`, `venueQuotingDisabled`, `venueAccountQuotesNotSetUp`, `venueAccountProfileUnavailable`, `venueMarketDisabled`, `amountNotAccepted`, `sideNotAccepted`, `amountAssetNotAccepted`, `amountPrecisionUnsupported`, `amountOffIncrement`, `venueQuoteFailed`, `venueRefusedUnlisted`, `venueOutcomeIndeterminate`, `quoteRequestLost`, `venueRefusedRateLimit`, `venueBodyUnreadable`, `venueResponseUnmapped`, `venueRateLimited`, `workspaceCardReads`, `venueThrottled`, `venueBlocked`, `sizeRefusedBefore`, `automaticShareSpent`, `providerEgressRequestInvalid`, `venueQuoteAdmissionExpired`, `placementSignedPastDeadline`, `venueQuoteOperationBoundsMismatch`, `quoteIdentityConflict`, `symbolUnsupported`, `marketSymbolAmbiguous`, `marketRulesUnreadable`, `firmAskPrincipalRequired`, `indicativeRequested`, `freshnessUnknown`, `workspacePolicyUnavailable`, `defaultSlippageUnavailable`, `fundingWindow`, `insufficientLiquidity`, `venueRelationship`, `venueRelationshipUnavailable`, `lpUnknown`, `mfaEnrolmentRequired`, `mfaRequired`, `minimumUnverified`, `mixedNetworks`, `netReceivedUnavailable`, `networkUnrecorded`, `noAddress`, `noCard`, `noFetcher`, `noInventory`, `noLaneForPair`, `noLegs`, `noOnChainCorridor`, `noPlannedVenue`, `noQuote`, `noRpc`, `notConnected`, `unconnectedPool`, `notEligible`, `notExecutable`, `orderPayloadMissing`, `outsideTopComposites`, `pairUnmapped`, `sellNetworkInvalid`, `permissionsUnreadable`, `credentialExpired`, `workspaceNotOpen`, `verificationIncomplete`, `tradingOnHold`, `treasuryPaused`, `nameCheckUnavailable`, `regionNotServed`, `accountSuspended`, `membershipNotStarted`, `placeOrderNotPermitted`, `prefundingMarkerUnreadable`, `prefundingRequired`, `indicative`, `firmQuoteOnRequest`, `customerNotNamed`, `directSwapNotOffered`, `approvalMissing`, `noFirmPriceNow`, `firmQuoteTooShort`, `timeoutTooShort`, `rarelyBestAtSize`, `declinesPair`, `typeNotRequested`, `notTrade`, `venueWithdrawn`, `priceOnRequest`, `sharedPriceNotIssued`, `sharedPriceNotLicensed`, `priceStreamNotRunning`, `priceStreamNotStarted`, `priceOutOfRange`, `priceProtectionInvalid`, `pricingBookOnly`, `productNotQuoted`, `protocolNetworkMissing`, `providerFeeTreatmentUnknown`, `providerSiteUnrecorded`, `quoteIdUnissuable`, `quoteNotHeld`, `quoteStoreUnavailable`, `buyNetworkInvalid`, `buyAmountUnsupported`, `indicativeExactOutUnsupported`, `exactOutputDebitUnavailable`, `pairNotServed`, `assetVersionNotPriced`, `tokenVersionNotRouted`, `deliveryContractUnverifiable`, `exclusiveFillerUnsupported`, `accountFundingReadUnverified`, `quoteReconfirmationRequired`, `quoteRejected`, `venueMarketsUnavailable`, `discoveryNotRead`, `discoveryNotScheduled`, `discoveryFailed`, `discoveryStale`, `discoveryRegistryChanged`, `venueMarketsStale`, `venueAnsweredAfterQuoteWindow`, `venueQuoteSendWindowClosed`, `venueAnswerMismatch`, `venueQuoteIntentMismatch`, `payExactUnsupported`, `receiveWalletNotServed`, `referenceMidUnreadable`, `referencePriceUnavailable`, `referencePriceMissing`, `registryUnavailable`, `releaseRecheckUnavailable`, `requestUnbuildable`, `routeCostUnreadable`, `routeLegAssetUnknown`, `routeLegNetworkUnknown`, `routeLegUnnamed`, `routeLegUnplanned`, `routeNotOrderable`, `routeUnavailable`, `secondFactorUnreadable`, `shortfallUnmeasured`, `shortfallUnreadable`, `singleNetworkVenue`, `siteNetworkUnreadable`, `sizeNotEligible`, `takerOnboardingIncomplete`, `tierNotQuoted`, `noVenueConnected`, `pairNotOffered`, `tradingPaused`, `tradePaused`, `lpRelationshipPausedByCounterparty`, `lpRelationshipPausedByLp`, `signedInMember`, `walletRead`, `walletAccountMissing`, `walletNetworks`, `signerAuthority`, `linkWrite`, `linkSnapshot`, `ownWalletRead`, `venueAccountUnavailable`, `integrationPermissionMissing`, `venueConnections`, `venueConnectionStorageUnavailable`, `venueConnectionAuthorityUnavailable`, `venueDataStale`, `venueDeclined`, `venueNotConnected`, `venueNotEnabledForWorkspace`, `venueNotListed`, `venueTradeKeyUnavailable`, `venueTradeScopeRequired`, `venueTradeUnreadable`, `venueUnavailable`, `clientSignedVenueUnsupported`, `ownWalletNotTakenHere`, `ownWalletNotVerified`, `signingWalletNetworkUnsupported`, `clientSignedAllowanceUnavailable`, `clientSignedNonceUnavailable`, `clientSignedStepUnavailable`, `walletRefused`, `withdrawalFeeUnread`, `routeNotGranted`, `apiKeyOrganisationWalletNotGranted`, `apiKeyOrganisationWalletNetworkNotGranted`, `walletAccessPolicyUnavailable`, `balanceAvailabilityUnconfirmed`, `bankDestinationUnavailable`, `assetNotTrading`, `assetNotCarried`, `priceImpactTooHigh`, `receivingWalletNotEnabled`, `tradingLinkSnapshotChanged`, `tradingLinkSnapshotUnavailable`, `networkReadUnavailable`, `venueQuoteUnreadable`, `unwrapAboveDailyCap`, `unwrapAboveTradeCap`, `venueNotEnabled`, `laneCannotCarryOrder`, `policyUncompared`, `askLimitReached`, `balanceMeaningUnconfirmed`, `organisationWalletRequired`, `connectionNotConfigured`, `deliveryAccountNetworkUnavailable`, `deliveryAccountUnavailable`, `destinationCannotSendOnChain`, `dexReferencePriceUnavailable`, `firmQuoteLimited`, `fundingAccountNetworkUnavailable`, `ledgerBalanceInsufficient`, `ledgerBalanceUnavailable`, `ledgerPaySourcesUnavailable`, `ledgerAccountNotFound`, `ledgerControllerMismatch`, `ledgerControllerHosted`, `ledgerSiteUnsupported`, `fundingAccountUnavailable`, `insufficientDepth`, `outsideTolerance`, `firmAfterApproval`, `firmTermsMismatch`, `firmAskedOnAnotherCorridor`, `firmAttemptUnrecorded`, `poolPriceHeld`, `poolReadOnRequest`, `poolStarting`, `poolIdle`, `belowObservedSize`, `adversePriceRefused`, `fullCostUnread`, `priceConfirmationRequired`, `priceAboveReference`, `missingPermission`, `needsNativeGas`, `nativeAmountAndGasShortfall`, `needsWallet`, `notPriced`, `payInTermsUnavailable`, `tradeCapRetired`, `executionStopped`, `executionStopsUnavailable`, `platformFeeRateUnavailable`, `pricingBookPairUnserved`, `settlementDeclarationUnavailable`, `settlementNotAvailable`, `marginFundingUnsupported`, `timedOut`, `timedOutBeforeSend`, `tradingSourceNetworkUnavailable`, `tradingSourceNotLinked`, `advancedPaysFromExternalWallet`, `walletOwnershipUnproven`, `walletPaused`, `tradingWalletCapReached`, `lpNotMaking`, `venueEnablementRechecking`, `venueEnablementUnavailable`, `venueListingTimedOut`, `venuePoliciesUnavailable`, `venuePaused`, `walletNotWhitelistedForAsset`, `walletBlacklisted`, `venuePriceInvalid`, `priceOutOfBand`, `venuePrefundUnavailable`, `venueDailyLimitReached`, `eligibilityUnverifiable`, `walletBalanceInsufficient`, `walletFundsInsufficient`, `allowanceInsufficient`, `walletTokenAccountFrozen`, `amountInAboveMaximum`, `amountOutBelowMinimum`, `venueFeeBalanceInsufficient`, `transferFeeTokenUnsupported`, `venueParticipantUnavailable`, `pricingWalletUnavailable`, `walletPolicyUnsupported`, `destinationNotGranted`, `signingGrantNativeOnly`, `quoteRejectedCreditLine`, `quoteRejectedInsufficientBalance`, `walletGateUnreadable`, `policyBlocked`, `ownWalletLimitReached`, `treasuryPolicyApprovalRequired`, `destinationTagRequired`, `destinationTagMismatch`, `destinationTagInvalid`, `venueAccountUnread`, `notShownToCaller`, `balancesNotVisible`, `policyNotConfigured`, `laneNotEnabled`, `creditReadUnavailable`, `creditHoldNotRecorded`, `venueBalanceReadUnavailable`, `exactOutputFirmAskUnsupported`, `exactOutputNativePayUnsupported`, `termsFirstNativeUnsupported`, `grantEndsBeforeVenueFunding`, `jurisdictionNotServed`, `pairUnsupported`, `requesterJurisdictionUnknown`, `venueAccountHasNoKey`, `venueAssessmentRequired`, `venueKeyRefusedPermissionMissing`, `venueKeyIpRestrictionRequired`, `keyIpEvidenceExpired`, `keyDeclaredExpiryPassed`, `venueConnectionRemoving`, `venueConnectionInvalid`, `venueCredentialEnvelopeInvalid`, `venueReenableRequiresNewCredentials`, `balanceNotObserved`, `debitUnderCheck`, `notPermitted`, `balanceNotPermitted`, `walletBusy`, `gasUnchecked`, `gasNotRead`, `walletRegistrationNotRead`, `deliveryNetworkNotRead`, `walletNotApproved`, `overCreditLimit`, `noCreditTerms`, `creditOnHold`, `orderNotValued`, `minimumNotGuaranteed`, `creditNotRead`, `catalogueWaitStateUnavailable`, `routeUpgrading`, `creditOnly`, `quoteAuthorityUnavailable`, `venueRoutingOff`, `venueRoutingStateUnavailable`, `sourcePolicyRefused`, `routerPolicyNotAttached`, `routerPolicyUnverified`, `priceStreamKeyRejected`, `venueRequestsRefused`, `priceStreamNotOpen`, `priceStreamStale`, `priceStreamWarming`, `priceStreamFull`, `pairNotStreamed`, `tokenListingUnavailable`, `feedEnded`, `chainReorganized`, `priceUnavailable`, `refreshRefused`, `autoRefreshPaused`, `refreshFeedsOverlap`, `refreshFeedsUnreadable`, `venueConnectionsUnreadable`, `siteClassUndeclared`, `venueAccountUnlisted`, `environmentClassUnreadable`, `heldRfqUnreadable`, `indicativeUnavailable`, `marketUnavailable`, `noReferenceMid`, `feeUnknown`, `networkFeeUnread`, `recordedBeforeAllIn`, `observationBindingUnavailable`, `quoteIdUnavailable`, `stalePrice`, `staleSource`, `unknownFeeRate`, `belowMinimum`, `noFunds`, `assetNotListed`, `keyRefused`, `tooManyOpenOrders`, `stageCapped`, `accountTradeLimit`, `keyDailyLimit`, `workspaceDailyLimit`, `venueDailyLimit`, `personVenueDailyLimit`, `otherNetworkClass`, `notPlanned`, `quoteOnly`, `liquidityProviderNotPicked`, `sourceUnreadable`, `beyondChildLimit`, `notReached`, `outsideBound`, `offReferencePrice`, `routeNotPricedNow`, `walletBalanceUnreadable`, `walletNotVisible`, `walletReadAtPlace`, `pricedAtPlace`, `notCombinable`, `notExecutableNow`, `venueReviewing`, `confirmedFill`, `fillRequiresReview`, `rfqClosedNoOrder`, `confirmedNoFill`, `adjudicatedNotPlaced`, `bridgeNotSentFundsAtSource`, `bridgeRefundedToSource`, `bridgeDepositNotReturned`, `debitAuthorityExpired`, `awaitingProviderExecution`, `notSent`, `nonceUsedElsewhere`, `providerOutcomeUnknown`, `notReported`, `poolTimedOut`, `finishedInLinkedOrder`, `venueRecovered`, `fundsLocationUnreadable`, `continuationMismatchUnreadable`, `legAttemptsUnreadable`, `decoderFailed`, `invalidMagic`, `noTextLayer`.",
         "x-extensible-enum": true
       },
+      "ApprovedTradeDeliveryFinancialAccount": {
+        "type": "object",
+        "required": [
+          "financialAccountId",
+          "kind"
+        ],
+        "properties": {
+          "financialAccountId": {
+            "type": "string",
+            "description": "The receiving wallet's account (`acct_…`)."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "financialAccount"
+            ],
+            "x-extensible-enum": true
+          }
+        }
+      },
       "AssetAmountDisplayDecimal": {
         "type": "object",
         "description": "The amount in asset units. A source that records its own decimals serves its figure as recorded, so `asset.decimals` may be absent.",
@@ -7068,7 +7740,6 @@
         "description": "Only on an order, and only to whoever placed it: the trade was approved and waits for you.\n\n<details><summary>Rules</summary>\n\n- It is not sent by itself.\n- Before `expiresAt`, send `quote` to `POST /quotes`, then place the quote you take with `POST /orders` and this `tradePreparationId`.\n- A market quote is ordered with `minReceive` or `maxPay`, `timeInForce` and `fundsSource` as they stand here; a firm quote takes none of the four, so take one only when it is within `minReceive` or `maxPay`.\n- A price outside them is refused and nothing is sent: ask again later.\n\n</details>",
         "required": [
           "tradePreparationId",
-          "quote",
           "timeInForce",
           "expiresAt",
           "kind"
@@ -7085,9 +7756,6 @@
             ],
             "x-extensible-enum": true
           },
-          "quote": {
-            "$ref": "#/components/schemas/ApprovedTradeQuote"
-          },
           "expiresAt": {
             "type": "string",
             "format": "date-time",
@@ -7096,17 +7764,29 @@
           "timeInForce": {
             "$ref": "#/components/schemas/OrderTimeInForce"
           },
+          "quote": {
+            "$ref": "#/components/schemas/ApprovedTradeQuote",
+            "description": "Names what pays the trade and where it arrives, as it was approved: a quote for other wallets is refused.\n\n<details><summary>When it is empty</summary>\n\nAbsent where either can't be told, for example because you may not see that wallet: `message` then says so, and you ask for the quote yourself.\n\n</details>"
+          },
           "maxPay": {
             "$ref": "#/components/schemas/QuoteCardAmount",
-            "description": "The most to pay, as it was approved.\n\n<details><summary>Rules</summary>\n\n- Present where `quote` fixes `buyAmount`.\n- Where the quote's own `maxPay` is lower, send that one: it may be up to 0.1% lower than this.\n- Lower still, ask again with a higher `slippageBps`.\n\n</details>"
+            "description": "The most to pay, as it was approved.\n\n<details><summary>Rules</summary>\n\n- Present where the amount to buy is fixed.\n- Where the quote's own `maxPay` is lower, send that one: it may be up to 0.1% lower than this.\n- Lower still, ask again with a higher `slippageBps`.\n\n</details>"
           },
           "minReceive": {
             "$ref": "#/components/schemas/QuoteCardAmount",
-            "description": "The least to receive, as it was approved. Present where `quote` fixes `sellAmount`."
+            "description": "The least to receive, as it was approved. Present where the amount to sell is fixed."
           },
           "fundsSource": {
             "$ref": "#/components/schemas/FundsSource",
             "description": "`memberFunds` where the trade was approved on money set aside for you. Absent otherwise: leave it out of the order too."
+          },
+          "message": {
+            "type": "string",
+            "description": "Why there is no `quote`, and what to do instead. Absent beside one."
+          },
+          "transferMode": {
+            "$ref": "#/components/schemas/BridgeTransferMode",
+            "description": "On a transfer that was approved `fast` or `standard`: take the quote whose `legs[0].transferMode` is the same. Absent on every other trade."
           }
         },
         "title": "Confirm"
