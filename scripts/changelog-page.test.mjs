@@ -26,6 +26,9 @@ test('a bracketed internal reference is dropped from an entry; other brackets st
   assert.equal(changelogEntries(cited)[1].text, '(orders) a new field, kept (see below) on two lines.');
   const led = changelog.replace('(orders) a new field', '(orders) a new field (KO-12, the change that keeps it)');
   assert.equal(changelogEntries(led)[1].text, '(orders) a new field (the change that keeps it) on two lines.');
+  const ids = ['I' + 'B-212', 'I' + 'B-403a'];
+  for (const [bracket, kept] of [[` (${ids.join(', ')})`, ''], [` (\`GET /x\`; ${ids[1]})`, ' (`GET /x`)'], [` (app; ${ids[0]} and more)`, ` (app; ${ids[0]} and more)`]])
+    assert.equal(changelogEntries(changelog.replace('(orders) a new field', `(orders) a new field${bracket}`))[1].text, `(orders) a new field${kept} on two lines.`);
 });
 
 // Catches an entry lost from its date's page, a line with no label, a date out of order, or a link to no page.
@@ -125,10 +128,11 @@ test('an entry naming no operation stays when it names a field, code, value or e
 });
 
 test('a fragment that says it is not in the integrator reference is left out, wherever its lead says so', () => {
-  for (const lead of ['(orders; not in the integrator reference) ', 'in place (absent from the integrator reference). ', '(full API only, not on the integrator reference) ', 'not in the integrator reference (`GET /api/v1/orders`): ']) {
+  for (const lead of ['(orders; not in the integrator reference) ', 'in place (absent from the integrator reference). ', '(full API only, not on the integrator reference) ', 'not in the integrator reference (`GET /api/v1/orders`): ', 'in place (protocol admin only): ', '(admin only): ']) {
     assert.equal(leftOutReason(`${lead}\`endReason\` changes.`, reference), 'markedInternal', lead);
   }
   assert.equal(leftOutReason('(orders) `endReason` changes; `x` is not in the integrator reference.', reference), null);
+  assert.equal(leftOutReason('(workspace admin only) `endReason` changes.', reference), null);
 });
 
 test('the report counts what was left out by reason and lists every Breaking one', () => {

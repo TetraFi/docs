@@ -23,9 +23,11 @@ const capitalise = (word) => word.charAt(0).toUpperCase() + word.slice(1);
 
 // A fragment may cite its internal design record or ticket in brackets, by its number. This page is public, so a
 // bracket holding only such a reference is dropped; the leak gate still refuses one written any other way.
-const INTERNAL_CITATION = /\s*\((?:ADR[ -]?\d{3,4}|(?:KO|AQ|FD|CEX|BACKEND|CHAIN|INFRA|PLAN|FRONTEND)-\d+)\)/gi;
-// The same reference at the start of a bracket that goes on: the reference goes, the words stay.
-const CITATION_BEFORE_WORDS = /\((?:ADR[ -]?\d{3,4}|(?:KO|AQ|FD|CEX|BACKEND|CHAIN|INFRA|PLAN|FRONTEND)-\d+)[,:;]\s+/gi;
+const REFERENCE_ID = '`?(?:ADR[ -]?\\d{3,4}|(?:KO|AQ|FD|CEX|BACKEND|CHAIN|INFRA|PLAN|FRONTEND|IB|WA)-\\d+[a-z]?)`?';
+const INTERNAL_CITATION = new RegExp(`\\s*\\(${REFERENCE_ID}(?:,\\s*${REFERENCE_ID})*\\)`, 'gi');
+// The same reference at the start or the end of a bracket that says more: the reference goes, the words stay.
+const CITATION_BEFORE_WORDS = new RegExp(`\\(${REFERENCE_ID}[,:;]\\s+`, 'gi');
+const CITATION_AFTER_WORDS = new RegExp(`[,;]\\s+${REFERENCE_ID}(?=\\))`, 'gi');
 
 // TetraFi's own admin routes are not part of the public API, so the page never names one.
 const ADMIN_ROUTE = /\/admin\//;
@@ -72,7 +74,7 @@ export function changelogEntries(changelog) {
     if (!text) continue;
     const match = ENTRY.exec(text);
     if (!match) throw new Error(`CHANGELOG_ENTRY_UNREADABLE ${text.slice(0, 80)}`);
-    const words = withoutAdminRoutes(text.slice(match[0].length).replace(/\s*\n\s*/g, ' ').replace(INTERNAL_CITATION, '').replace(CITATION_BEFORE_WORDS, '(').replace(LEADING_SEPARATOR, '').trim());
+    const words = withoutAdminRoutes(text.slice(match[0].length).replace(/\s*\n\s*/g, ' ').replace(INTERNAL_CITATION, '').replace(CITATION_BEFORE_WORDS, '(').replace(CITATION_AFTER_WORDS, '').replace(LEADING_SEPARATOR, '').trim());
     if (words === null) continue;
     entries.push({ date: match[1], label: capitalise((match[2] ?? match[3] ?? 'Change').trim()), text: words });
   }
@@ -110,7 +112,8 @@ function areaAndBody(text) {
 }
 
 // Where an entry says it belongs, in its own brackets or lead-in. The fragment is the owner of that fact.
-const SAYS_INTERNAL = /(?:not (?:(?:in|on) )?|absent from )the integrator (?:reference|spec)/i;
+// `admin only` is TetraFi's own administration; a workspace's admins read their entries here.
+const SAYS_INTERNAL = /(?:not (?:(?:in|on) )?|absent from )the integrator (?:reference|spec)|(?<!workspace )\badmin only\b/i;
 const SAYS_PUBLISHED = /\bintegrator (?:reference|API)\b/i;
 const METHODS = 'GET|POST|PUT|PATCH|DELETE';
 // A code span that is a call: `POST /x`, `GET, PUT /x`, `/api/v1/x`, `…/x`. A bare `/x` is a call only when published.

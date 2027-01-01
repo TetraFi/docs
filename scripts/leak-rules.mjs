@@ -8,6 +8,8 @@ import path from 'node:path';
 const SHAPES = [
   { rule: 'ticket-id', severity: 'hard', re: /\b(?:KO|AQ|FD|CEX|BACKEND|CHAIN|INFRA|PLAN|FRONTEND)-\d+\b/gi },
   { rule: 'ticket-id', severity: 'hard', re: /\bR0-[A-Z0-9]/g },
+  // Read in the current files only: five such numbers are in pages committed before this rule.
+  { rule: 'ticket-id', severity: 'content', re: /\b(?:IB|WA)-\d{2,4}[a-z]?\b/g },
   { rule: 'internal-programme', severity: 'hard', re: /\bURE\b|\bADR[ -]?\d{3,4}\b/g },
   { rule: 'internal-host', severity: 'hard', re: /[a-z0-9-]+\.ts\.net\b|\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b/gi },
   { rule: 'credential', severity: 'hard', re: /\btfk_[A-Za-z0-9_]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bop:\/\/[^\s"')]+/g },
