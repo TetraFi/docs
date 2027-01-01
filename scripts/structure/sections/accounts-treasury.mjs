@@ -466,18 +466,18 @@ const endpoints = {
   },
 
   // Wallets
-  [`POST ${W}/wallets`]: {
+  [`POST ${W}/wallet-creations`]: {
     purpose: 'Start a wallet and get the approval link for its owners.',
     useItTo: [],
     rate: 'per key',
     next: [
-      [`GET ${W}/wallets/{walletId}`, 'follow it until it is `active` or has ended'],
-      [`POST ${W}/wallets/{walletId}/cancel`, 'withdraw it while it is still pending'],
+      [`GET ${W}/wallet-creations/{walletId}`, 'follow it until it is `active` or has ended'],
+      [`POST ${W}/wallet-creations/{walletId}/cancel`, 'withdraw it while it is still pending'],
     ],
     webhooks: [],
     likely: ['INSUFFICIENT_SCOPE', 'INSUFFICIENT_PERMISSION', 'API_KEY_WALLET_FACTORS_REFUSED', 'API_KEY_WALLET_CREATOR_NOT_A_PERSON', 'WALLET_CREATION_PERSONAL_OWNER', 'WALLET_CONNECTION_NOT_FOUND', 'RETURN_URL_NOT_REGISTERED', 'IDEMPOTENCY_CONFLICT'],
   },
-  [`GET ${W}/wallets`]: {
+  [`GET ${W}/wallet-creations`]: {
     purpose: 'Follow the wallets being created and who has not approved them yet.',
     useItTo: [
       'Find creations still waiting, with `status=pending`.',
@@ -485,11 +485,11 @@ const endpoints = {
     ],
     notThis: 'One wallet? Use [Get wallet creation](' + page('wallets', 'get-wallet-creation') + ').',
     rate: 'per key',
-    next: [[`GET ${W}/wallets/{walletId}`, 'follow one creation']],
+    next: [[`GET ${W}/wallet-creations/{walletId}`, 'follow one creation']],
     webhooks: [],
     likely: ['INSUFFICIENT_SCOPE', 'INCLUDE_UNKNOWN', 'CURSOR_INVALID', 'WORKSPACE_NOT_FOUND', 'AUTH_REQUIRED', 'RATE_LIMITED'],
   },
-  [`GET ${W}/wallets/{walletId}`]: {
+  [`GET ${W}/wallet-creations/{walletId}`]: {
     purpose: 'Follow one wallet being created until it is ready or withdrawn.',
     useItTo: [
       'Hand each owner the `approvalUrl`.',
@@ -498,13 +498,13 @@ const endpoints = {
     notThis: 'Every creation? Use [List wallet creations](' + page('wallets', 'list-wallet-creations') + ').',
     rate: 'per key',
     next: [
-      [`POST ${W}/wallets/{walletId}/cancel`, 'withdraw it while it is still pending'],
+      [`POST ${W}/wallet-creations/{walletId}/cancel`, 'withdraw it while it is still pending'],
       [`GET ${W}/balances`, 'read what the new wallet holds'],
     ],
     webhooks: [],
     likely: ['INSUFFICIENT_SCOPE', 'WORKSPACE_NOT_FOUND', 'AUTH_REQUIRED', 'RATE_LIMITED'],
   },
-  [`POST ${W}/wallets/{walletId}/cancel`]: {
+  [`POST ${W}/wallet-creations/{walletId}/cancel`]: {
     purpose: 'Withdraw a wallet that is still being created.',
     useItTo: [
       'Stop a creation nobody will approve.',
@@ -512,9 +512,21 @@ const endpoints = {
     ],
     notThis: 'Only checking on it? Use [Get wallet creation](' + page('wallets', 'get-wallet-creation') + ').',
     rate: 'per key',
-    next: [[`GET ${W}/wallets/{walletId}`, 'read its `failureCode`']],
+    next: [[`GET ${W}/wallet-creations/{walletId}`, 'read its `failureCode`']],
     webhooks: [],
     likely: ['WALLET_CREATION_NOT_CANCELLABLE', 'WALLET_CREATION_EXISTS_AT_PROVIDER', 'WALLET_CREATION_ACTIVITY_EXISTS', 'WALLET_CREATION_ABSENCE_UNPROVEN', 'IDEMPOTENCY_KEY_REQUIRED', 'INSUFFICIENT_SCOPE', 'WALLET_CREATION_CANCEL_UNAVAILABLE', 'RATE_LIMITED'],
+  },
+  [`GET ${W}/wallets`]: {
+    purpose: 'List the wallets one of your app\'s customers has linked or opened, newest first, without balances.',
+    useItTo: [
+      'See whether a wallet is proven to be the customer\'s, in `verification`.',
+      'See who can send from it, in `controlledBy`.',
+    ],
+    notThis: 'Following a company wallet being set up? Use [List wallet creations](' + page('wallets', 'list-wallet-creations') + ').',
+    rate: 'per key',
+    next: [['GET /api/v1/workspaces', 'list your customers, each with the `id` this path takes']],
+    webhooks: [],
+    likely: ['INSUFFICIENT_SCOPE', 'CURSOR_INVALID', 'WORKSPACE_NOT_FOUND', 'AUTH_REQUIRED', 'RATE_LIMITED'],
   },
 };
 
@@ -548,7 +560,7 @@ const parameterOrder = {
   [`GET ${VA}/deposit-instructions`]: ['asset', 'network', 'providerBankId', 'payInLegId'],
   [`GET ${VA}/deposit-history`]: ['asset', 'network', 'from', 'include', 'limit', 'cursor'],
   [`GET ${W}/venue-account-credit`]: ['venueAccountId', 'include', 'limit', 'cursor'],
-  [`GET ${W}/wallets`]: ['status', 'assignee', 'include', 'limit', 'cursor'],
+  [`GET ${W}/wallet-creations`]: ['status', 'assignee', 'include', 'limit', 'cursor'],
 };
 
 const pageExamples = {
@@ -564,10 +576,10 @@ const pageExamples = {
   [`GET ${VA}/credit`]: { answer: ACCOUNT_CREDIT, answerName: 'An account without credit' },
   [`GET ${W}/venue-account-credit`]: { answer: CREDIT_PAGE, answerName: 'One page, the last' },
   [`GET ${W}/venue-connections/{connectionId}`]: { answer: CONNECTION, answerName: 'A Binance testnet connection' },
-  [`POST ${W}/wallets`]: { requests: { 'Organisation wallet': CREATE_WALLET }, answer: CREATED, answerName: 'Waiting for its owner', answerStatus: 202 },
-  [`GET ${W}/wallets`]: { answer: WALLET_PAGE, answerName: 'One creation waiting' },
-  [`GET ${W}/wallets/{walletId}`]: { answer: ACTIVE_WALLET, answerName: 'Approved and active' },
-  [`POST ${W}/wallets/{walletId}/cancel`]: { answer: CANCELLED_WALLET, answerName: 'Withdrawn while pending' },
+  [`POST ${W}/wallet-creations`]: { requests: { 'Organisation wallet': CREATE_WALLET }, answer: CREATED, answerName: 'Waiting for its owner', answerStatus: 202 },
+  [`GET ${W}/wallet-creations`]: { answer: WALLET_PAGE, answerName: 'One creation waiting' },
+  [`GET ${W}/wallet-creations/{walletId}`]: { answer: ACTIVE_WALLET, answerName: 'Approved and active' },
+  [`POST ${W}/wallet-creations/{walletId}/cancel`]: { answer: CANCELLED_WALLET, answerName: 'Withdrawn while pending' },
 };
 
 const ref = (name) => ({ $ref: `#/components/schemas/${name}` });

@@ -165,9 +165,24 @@ export default {
       places: false,
       next: [
         [`POST ${ONE}/deliveries`, 'check that your receiver verifies with the new secret'],
+        [`POST ${ONE}/rotation/cancel`, 'keep the secret before, if the new one was lost'],
       ],
       webhooks: [],
       likely: ['IDEMPOTENCY_KEY_REQUIRED', 'WEBHOOK_NOT_FOUND', 'IDEMPOTENCY_CONFLICT', 'IDEMPOTENCY_UNAVAILABLE', 'INSUFFICIENT_SCOPE'],
+    },
+    [`POST ${ONE}/rotation/cancel`]: {
+      purpose: 'Go back to the signing secret from before the last rotation, while it still verifies.',
+      useItTo: [
+        'Keep the secret you have when the new one was lost or never reached you.',
+      ],
+      notThis: 'Was a secret exposed? Use [Rotate webhook secret](/api-reference/webhooks/rotate-webhook-secret).',
+      rate: 'per key',
+      places: false,
+      next: [
+        [`POST ${ONE}/deliveries`, 'check that your receiver verifies with the secret you kept'],
+      ],
+      webhooks: [],
+      likely: ['WEBHOOK_ROTATION_ENDED', 'WEBHOOK_ROTATION_CHANGED', 'WEBHOOK_NOT_FOUND', 'IDEMPOTENCY_KEY_REQUIRED', 'INSUFFICIENT_SCOPE'],
     },
     [`POST ${ONE}/deliveries`]: {
       purpose: 'Send a signed test event to an endpoint, to check that your receiver verifies and acknowledges it.',

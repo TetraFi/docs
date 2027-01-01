@@ -225,10 +225,11 @@ export const REFERENCE = [
     { resource: 'Fee schedule', guide: '/trade/fees', ops: [[`GET ${W}/fee-schedule`, 'Get fee schedule']] },
     { resource: 'Venue connections', guide: '/trade/balances#read-a-venue-connection', ops: [[`GET ${W}/venue-connections/{connectionId}`, 'Get venue connection']] },
     { resource: 'Wallets', intro: 'api-reference/intros/wallets', object: 'api-reference/wallets/wallet-creation-object', guide: '/trade/create-wallet', ops: [
-      [`POST ${W}/wallets`, 'Create wallet'],
-      [`GET ${W}/wallets/{walletId}`, 'Get wallet creation'],
-      [`GET ${W}/wallets`, 'List wallet creations'],
-      [`POST ${W}/wallets/{walletId}/cancel`, 'Cancel wallet creation'],
+      [`POST ${W}/wallet-creations`, 'Create wallet'],
+      [`GET ${W}/wallet-creations/{walletId}`, 'Get wallet creation'],
+      [`GET ${W}/wallet-creations`, 'List wallet creations'],
+      [`POST ${W}/wallet-creations/{walletId}/cancel`, 'Cancel wallet creation'],
+      [`GET ${W}/wallets`, 'List customer wallets', SUB],
     ] },
     { resource: 'Webhooks', intro: 'api-reference/intros/webhooks', guide: '/trade/webhooks', ops: [
       [`POST ${W}/webhooks`, 'Create webhook'],
@@ -238,6 +239,7 @@ export const REFERENCE = [
       [`DELETE ${W}/webhooks/{webhookId}`, 'Delete webhook'],
       [`POST ${W}/webhooks/{webhookId}/resume`, 'Resume webhook'],
       [`POST ${W}/webhooks/{webhookId}/rotate`, 'Rotate webhook secret'],
+      [`POST ${W}/webhooks/{webhookId}/rotation/cancel`, 'Cancel secret rotation'],
       [`GET ${W}/webhooks/{webhookId}/deliveries`, 'List deliveries', SUB],
       [`POST ${W}/webhooks/{webhookId}/deliveries`, 'Send test delivery', SUB],
       [`POST ${W}/webhooks/{webhookId}/deliveries/{deliveryId}/retry`, 'Retry delivery', SUB],

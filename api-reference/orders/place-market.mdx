@@ -40,7 +40,26 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
   <summary>Rules</summary>
 
   - The `fingerprint` of this order's check (POST /api/v1/orders/preflight), sent with the Idempotency-Key of the order.
-  - An order that would do more than that plan said is refused with 409 ORDER_PLAN_CHANGED and nothing is sent; what the plan's `fingerprint` says is not held is not judged. clientOrderId, stepUpProof and tradePreparationId may be added or changed after the check.
+  - An order that would do more than that plan said is refused with 409 ORDER_PLAN_CHANGED and nothing is sent; what the plan's `fingerprint` says is not held is not judged. clientOrderId and tradePreparationId may be added or changed after the check.
+  - Without the header nothing changes.
+
+  </details>
+</ParamField>
+
+<ParamField header="X-Refuse-After" type="string | null">
+  Optional.
+
+  <details>
+  <summary>What each code means</summary>
+
+  - The time (RFC 3339) after which this order must not be placed, for an order whose answer may get lost; it is not the order's own expiry (`expireAt`).
+  - An order that comes later is refused with 409 ORDER_REFUSE_AFTER_PASSED, nothing is placed and the Idempotency-Key stays unused.
+  - An order already placed under the key is still answered with that order.
+  - TetraFi's clock decides, so set it from the `Date` header of an answer if yours may be off.
+  - Got no answer?
+  - Wait until this time has passed, then send the same request again with the same key and time: it answers your order, or ORDER_REFUSE_AFTER_PASSED, and then a new key is safe.
+  - While it answers 409 ORDER_IN_PROGRESS, wait for its Retry-After and send it again.
+  - A value that is not a time is refused with 400.
   - Without the header nothing changes.
 
   </details>
@@ -75,7 +94,7 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
 - Send at most one protection: `minReceive`, `maxPay` or `slippageBps`. None means no price limit at the venue.
 - A sweep (`routing: smart`) may send two: `slippageBps` with `minReceive` or `maxPay` for the whole order.
 - `minReceive` goes with `sellAmount`, `maxPay` with `buyAmount`.
-- `slippageReference` goes only with `slippageBps`, which runs from 1 to 9999.
+- `slippageReference` goes only with `slippageBps`, which runs from 1 to 1000 (10%).
 - `timeInForce` is `fok` or `ioc`. Without it, an order with a protection is `fok`, one without is `ioc`.
 - `venues` names one account with `routing: venues` (the default), never with `smart` or `best`.
 - `filters` goes only with `routing: smart` or `best`; `smart` never with `fok`.
@@ -177,7 +196,15 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
     </ParamField>
 
     <ParamField body="buyAmount" type="string">
-      A direct order: the exact amount to buy, in the buy asset; exactly one of `sellAmount` and `buyAmount`. Never rounded: [Exact amounts](https://tetrafi.mintlify.app/trade/exact-amounts#decimals).
+      A direct order: the exact amount to buy, in the buy asset; exactly one of `sellAmount` and `buyAmount`.
+
+      <details>
+      <summary>Rules</summary>
+
+      - Never rounded: [Exact amounts](https://tetrafi.mintlify.app/trade/exact-amounts#decimals).
+      - With `routing` `smart`, a part whose `delivers` is `mayExceed` may bring slightly more than its share of it, or less down to its own minimum.
+
+      </details>
 
       Format: a decimal number written as a string, up to 96 characters.
     </ParamField>
@@ -201,7 +228,7 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
     </ParamField>
 
   </Tab>
-  <Tab title="All fields (32)">
+  <Tab title="All fields (30)">
 
     <ParamField body="kind" type="string" required>
       `market`.
@@ -294,7 +321,15 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
     </ParamField>
 
     <ParamField body="buyAmount" type="string">
-      A direct order: the exact amount to buy, in the buy asset; exactly one of `sellAmount` and `buyAmount`. Never rounded: [Exact amounts](https://tetrafi.mintlify.app/trade/exact-amounts#decimals).
+      A direct order: the exact amount to buy, in the buy asset; exactly one of `sellAmount` and `buyAmount`.
+
+      <details>
+      <summary>Rules</summary>
+
+      - Never rounded: [Exact amounts](https://tetrafi.mintlify.app/trade/exact-amounts#decimals).
+      - With `routing` `smart`, a part whose `delivers` is `mayExceed` may bring slightly more than its share of it, or less down to its own minimum.
+
+      </details>
 
       Format: a decimal number written as a string, up to 96 characters.
     </ParamField>
@@ -381,10 +416,6 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
       What `slippageBps` is measured from: `quote` (default) or `mid`, where the route allows it. Send it only with `slippageBps`. [Slippage](https://tetrafi.mintlify.app/trade/slippage#which-price-slippage-is-measured-against).
     </ParamField>
 
-    <ParamField body="acknowledgeHighSlippage" type="boolean">
-      No longer changes anything: a bound more than 10% from the market quote's estimate is refused 422 SLIPPAGE_ABOVE_MAXIMUM whatever this says.
-    </ParamField>
-
     <ParamField body="timeInForce" type="string">
       `fok` (all or nothing) or `ioc` (fill now, cancel the rest) where the venue takes it; never `gtd`.
 
@@ -405,6 +436,18 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
       With `routing` `smart` only: venue ids to include or exclude, as `POST /quotes` takes them.
 
       <Expandable title="fields">
+        <ParamField body="accountIds" type="string[]">
+          With smart routing, send the check's `accountIds` to use only those venue accounts, or an empty list to use none.
+
+          <details>
+          <summary>Rules</summary>
+
+          - Omit it for all eligible accounts.
+          - Wallet-paid routes and sources without a venue account are unaffected.
+
+          </details>
+        </ParamField>
+
         <ParamField body="venues" type="object">
           Venues to keep or drop, as an object (`{"include": ["across-testnet"]}`), never a bare list.
 
@@ -469,10 +512,6 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
       As on a quote order: a venue trade this member already prepared on the quote's connection.
     </ParamField>
 
-    <ParamField body="onBehalfOf" type="string">
-      As on a quote order: the principal a broker's market quote was requested for.
-    </ParamField>
-
     <ParamField body="funding" type="string">
       As on a quote order: `depositFirst` on a fiat venue's market quote whose balance is short.
 
@@ -480,7 +519,7 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
     </ParamField>
 
     <ParamField body="ownerAuthorization" type="object">
-      As on a quote order: the pay wallet owner's approval.
+      As on a quote order: the pay wallet's controller's approval.
 
       <Expandable title="fields">
         <ParamField body="authorizationId" type="string">
@@ -488,7 +527,7 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
         </ParamField>
 
         <ParamField body="authorizationSignature" type="string">
-          An operation-bound RPC owner factor, for a provider without hosted approval.
+          An operation-bound RPC controller's factor, for a provider without hosted approval.
         </ParamField>
 
         <ParamField body="providerBody" type="string">
@@ -496,7 +535,7 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
         </ParamField>
 
         <ParamField body="requestExpiryMs" type="integer">
-          Unix milliseconds from the provider's native request, kept as the owner factor signed them (RFC 3339 would change the signed bytes).
+          Unix milliseconds from the provider's native request, kept as the controller's factor signed them (RFC 3339 would change the signed bytes).
         </ParamField>
 
       </Expandable>
@@ -545,12 +584,20 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
       </details>
     </ParamField>
 
-    <ParamField body="signature" type="string">
-      As on a quote order: the taker's signature, required exactly when the market quote's next step asked the taker to sign.
+    <ParamField body="fundsSource" type="string">
+      Whose money pays the order: `company` (the default), or `memberFunds`, what the company has set aside for you at the venue account or in the wallet that pays.
+
+      <details>
+      <summary>What each code means</summary>
+
+      - A market or limit order at one exchange account takes `memberFunds`, and so does an on-chain swap from one company wallet on one network (MEMBER_FUNDS_NOT_FOR_THIS_ORDER otherwise), and never more than you can use of it (MEMBER_FUNDS_INSUFFICIENT).
+      - It never turns to the company's money by itself.
+
+      </details>
     </ParamField>
 
-    <ParamField body="stepUpProof" type="string">
-      As on a quote order: a `trade_authorization` step-up proof.
+    <ParamField body="signature" type="string">
+      As on a quote order: the taker's signature, required exactly when the market quote's next step asked the taker to sign.
     </ParamField>
 
     <ParamField body="sourceTransaction" type="string">
@@ -564,9 +611,9 @@ Your own price? Use [Place a limit order](/api-reference/orders/place-limit).
   </Tab>
   <Tab title="By shape (2)">
 
-    **From a market quote.** Send `marketQuoteId` and one protection. Must send: `kind`, `marketQuoteId`. Also takes: `slippageBps`, `clientOrderId`, `minReceive`, `maxPay`, `slippageReference`, `acknowledgeHighSlippage`, `timeInForce`, `fundingDepositId`, `continuesOrderId`, `settlementWindowId`, `sourceAuthorizationId`, `tradePreparationId`, `onBehalfOf`, `funding`, `ownerAuthorization`, `wallet`, `signature`, `stepUpProof`, `sourceTransaction`, `firstStep`.
+    **From a market quote.** Send `marketQuoteId` and one protection. Must send: `kind`, `marketQuoteId`. Also takes: `slippageBps`, `clientOrderId`, `minReceive`, `maxPay`, `slippageReference`, `timeInForce`, `fundingDepositId`, `continuesOrderId`, `settlementWindowId`, `sourceAuthorizationId`, `tradePreparationId`, `funding`, `ownerAuthorization`, `wallet`, `signature`, `sourceTransaction`, `firstStep`.
 
-    **Direct.** Send `sell`, `buy`, one amount, `venues` (or `routing`) and one protection. Must send: `kind`, `sell`, `buy`. Also takes: `sellAmount`, `buyAmount`, `slippageBps`, `venues`, `clientOrderId`, `minReceive`, `maxPay`, `slippageReference`, `acknowledgeHighSlippage`, `timeInForce`, `routing`, `filters`, `travelRule`, `payingWallets`, `receivingWallets`.
+    **Direct.** Send `sell`, `buy`, one amount, `venues` (or `routing`) and one protection. Must send: `kind`, `sell`, `buy`. Also takes: `sellAmount`, `buyAmount`, `slippageBps`, `venues`, `clientOrderId`, `minReceive`, `maxPay`, `slippageReference`, `timeInForce`, `routing`, `filters`, `travelRule`, `payingWallets`, `receivingWallets`, `fundsSource`.
 
   </Tab>
 </Tabs>

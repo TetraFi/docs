@@ -51,7 +51,7 @@ body=$(jq -nc --arg c "$connection" --arg n "$network" \
   ownerGroup: {threshold: 2, members: [
     {person: $a, factors: [], needed: 1},
     {person: $b, factors: [], needed: 1}]}}')
-created=$(tetrafi POST "/api/v1/workspaces/$ws/wallets" "$body" \
+created=$(tetrafi POST "/api/v1/workspaces/$ws/wallet-creations" "$body" \
   "Idempotency-Key: $(uuidgen)")
 wallet_id=$(jq -r '.walletId' <<<"$created")
 # Hand this page to each owner.
@@ -60,7 +60,7 @@ jq -r '.signingRequest.approvalUrl' <<<"$created" >&2
 
 # region follow-hosted-wallet
 # Read it until status is active, or failed, expired, cancelled or declined.
-creation=$(tetrafi GET "/api/v1/workspaces/$ws/wallets/$wallet_id")
+creation=$(tetrafi GET "/api/v1/workspaces/$ws/wallet-creations/$wallet_id")
 jq -c '{status}' <<<"$creation" >&2
 # endregion
 

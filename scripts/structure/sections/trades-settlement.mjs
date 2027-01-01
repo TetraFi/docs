@@ -389,7 +389,7 @@ export default {
     TradeDetail: TRADE_ENVELOPE, TradeRecord: TRADE_ENVELOPE, TradeList: TRADE_LIST,
     CompanyVenueOrderListItem: VENUE_ORDER, CompanyVenueTradeListItem: VENUE_TRADE,
     CompanyTradeDetail: ORDER_TRADE_DETAIL, CompanyTradeListItem: ORDER_TRADE_ROW,
-    SnapshotWindow: WINDOW, SettlementObligation: OBLIGATION, Event: EVENT,
+    SnapshotWindow: WINDOW, SettlementObligation: OBLIGATION, EventOrderHistory: EVENT, EventExecutions: EVENT,
   },
   objects: SETTLEMENT_OBJECTS,
   parameterOrder: { ...TRADE_PARAMETERS, ...SETTLEMENT_PARAMETERS,
