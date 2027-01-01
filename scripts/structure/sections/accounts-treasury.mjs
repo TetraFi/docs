@@ -37,12 +37,12 @@ const approvalUrl = (wallet) => `https://app.tetrafi.io/w/${ID.workspace}/treasu
 const BALANCES = {
   items: [
     { id: balanceId('USDT'), accountKind: 'venueAccount', accountId: IDS.account, venueAccountId: IDS.venueAccount, asset: 'USDT', assetKind: 'stablecoin',
-      assetListing: 'listed', partKey: 'spot', networkRef: null, network: null, nativeAssetId: 'USDT', amount: '978.432958', valueUsd: '977.51323102',
+      assetListing: 'listed', partKey: 'spot', network: null, nativeAssetId: 'USDT', amount: '978.432958', valueUsd: '977.51323102',
       valuedAt: '2026-12-13T15:43:01Z', usdPrice: { status: 'current', pricedAt: '2026-12-13T15:43:01+00:00', unitPriceUsd: '0.99906', source: 'market-data' },
       available: null, availableUnstated: { cause: 'withheldUntilRead', expectedAt: '2026-12-13T15:43:09.770234Z' }, locked: '0',
       observedAt: '2026-12-13T15:42:27.512Z', expiresAt: '2026-12-13T15:43:12.508671Z', source: 'providerStream', freshness: 'stale', staleCause: 'fill' },
     { id: balanceId('BTC'), accountKind: 'venueAccount', accountId: IDS.account, venueAccountId: IDS.venueAccount, asset: 'BTC', assetKind: 'crypto',
-      assetListing: 'listed', partKey: 'spot', networkRef: null, network: null, nativeAssetId: 'BTC', amount: '0.00045', valueUsd: '21.567042',
+      assetListing: 'listed', partKey: 'spot', network: null, nativeAssetId: 'BTC', amount: '0.00045', valueUsd: '21.567042',
       valuedAt: '2026-12-13T15:43:01Z', usdPrice: { status: 'current', pricedAt: '2026-12-13T15:43:01+00:00', unitPriceUsd: '47926.76', source: 'market-data' },
       available: '0.00045', locked: '0', observedAt: '2026-12-13T15:43:04.106Z', expiresAt: '2026-12-13T15:48:04.106Z', source: 'providerApi', freshness: 'fresh' },
   ],
@@ -194,7 +194,7 @@ const ranks = {
   // How current a figure is sits beside the figure: a balance is read with its age, and a missing reading is never 0.
   WorkspaceBalance: ranked({
     identity: { essential: ['accountId'], common: ['venueAccountId', 'id'], rare: ['nativeAssetId', 'partKey'] },
-    what: { essential: ['asset', 'accountKind'], common: ['network', 'assetKind'], rare: ['networkRef', 'assetListing'] },
+    what: { essential: ['asset', 'accountKind'], common: ['network', 'assetKind'], rare: ['assetListing'] },
     howMuch: { essential: ['amount', 'available', 'valueUsd'], common: ['locked', 'availableUnstated'] },
     price: { common: ['usdPrice'], rare: ['valuedAt'] },
     status: { essential: ['freshness'], common: ['staleCause'] },
